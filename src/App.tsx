@@ -30,6 +30,7 @@ import type {
   RonaSdStudioSnapshot,
   RonaTagSuggestion,
 } from './rona-sdk';
+import planaRibbonIcon from './assets/lana-ribbon-plana.png';
 
 type StudioTab = 'generate' | 'presets_lora' | 'engine';
 
@@ -129,21 +130,102 @@ const LiveElapsedText: React.FC<{
   return <>{`${(effectiveMs / 1000).toFixed(1)}s`}</>;
 });
 
-const LanaRibbonMark: React.FC = () => (
-  <svg viewBox="0 0 36 36" className="w-7 h-7 shrink-0" fill="none" aria-hidden="true">
-    <defs>
-      <linearGradient id="lanaRibbonGrad" x1="4" y1="4" x2="32" y2="32" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#38BDF8" />
-        <stop offset="100%" stopColor="#F472B6" />
-      </linearGradient>
-    </defs>
-    <path
-      d="M18 15.5C13.5 9.5 6.5 8.5 5.5 13C4.5 17.5 10.5 20.5 16.5 18.5L11 29.5L16.5 27.5L18 30.5L19.5 27.5L25 29.5L19.5 18.5C25.5 20.5 31.5 17.5 30.5 13C29.5 8.5 22.5 9.5 18 15.5Z"
-      fill="url(#lanaRibbonGrad)"
-    />
-    <circle cx="18" cy="16.5" r="3.2" fill="#FFFFFF" />
-  </svg>
+const LanaRibbonMark: React.FC<{ className?: string }> = ({ className = 'w-8 h-8' }) => (
+  <img
+    src={planaRibbonIcon}
+    alt=""
+    draggable={false}
+    aria-hidden="true"
+    className={`${className} shrink-0 object-contain select-none`}
+  />
 );
+
+function resolveLanaProgressPresentation(
+  progress: RonaImageProgress | null,
+  startedAt: number | null
+): {
+  phaseLabel: string;
+  stageBadge: string;
+  percent: number;
+} {
+  const rawPhase = (progress?.phase || '').trim();
+  const elapsedSec =
+    typeof progress?.elapsedMs === 'number' && progress.elapsedMs > 0
+      ? progress.elapsedMs / 1000
+      : startedAt !== null
+        ? Math.max(0, (Date.now() - startedAt) / 1000)
+        : 0;
+  const isTeStage = /TE 인코딩|텍스트 인코더|프롬프트 인코딩|참조 이미지 조건|conditioning/i.test(rawPhase);
+  const isVaeStage =
+    !isTeStage && /vae|타일|최종.*png|이미지 복원|업스케일/i.test(rawPhase);
+  const hasSteps =
+    typeof progress?.totalSteps === 'number' &&
+    progress.totalSteps > 0 &&
+    typeof progress?.step === 'number' &&
+    progress.step >= 0;
+  const isDitStage =
+    !isTeStage &&
+    !isVaeStage &&
+    (/샘플링|sampling/i.test(rawPhase) || (hasSteps && (progress?.step ?? 0) > 0));
+
+  const rawPct = typeof progress?.percent === 'number' ? progress.percent : undefined;
+
+  if (isVaeStage) {
+    const tileMatch = rawPhase.match(/(\d+)\s*\/\s*(\d+)/);
+    const tileRatio =
+      tileMatch && Number(tileMatch[2]) > 0
+        ? Math.min(1, Number(tileMatch[1]) / Number(tileMatch[2]))
+        : null;
+    const computedVaePct =
+      rawPct !== undefined && rawPct >= 85 && rawPct < 100
+        ? rawPct
+        : tileRatio !== null
+          ? 86 + Math.round(tileRatio * 12)
+          : 86 + Math.min(12, Math.round(12 * (1 - Math.exp(-elapsedSec / 18))));
+    return {
+      phaseLabel: rawPhase || 'VAE 디코딩 중 · 이미지 복원...',
+      stageBadge: tileMatch ? `VAE ${tileMatch[1]}/${tileMatch[2]}` : 'VAE 디코딩',
+      percent: Math.min(99, Math.max(86, computedVaePct)),
+    };
+  }
+
+  if (isDitStage) {
+    const step = progress?.step ?? 0;
+    const total = Math.max(1, progress?.totalSteps ?? 1);
+    const mappedStepPct = 25 + Math.round((Math.min(step, total) / total) * 60);
+    const pct =
+      rawPct !== undefined && rawPct >= 25 && rawPct <= 85
+        ? rawPct
+        : mappedStepPct;
+    return {
+      phaseLabel: rawPhase || `DiT 샘플링 중 (${step}/${total})`,
+      stageBadge: hasSteps ? `DiT ${step}/${total}` : 'DiT 샘플링',
+      percent: Math.min(85, Math.max(25, pct)),
+    };
+  }
+
+  if (isTeStage) {
+    const tePct =
+      rawPct !== undefined && rawPct >= 10 && rawPct <= 24
+        ? rawPct
+        : 10 + Math.min(14, Math.round(14 * (1 - Math.exp(-elapsedSec / 35))));
+    return {
+      phaseLabel: rawPhase || 'TE 인코딩 중 · 텍스트 인코더 연산...',
+      stageBadge: 'TE 인코딩',
+      percent: Math.min(24, Math.max(10, tePct)),
+    };
+  }
+
+  const prepPct =
+    rawPct !== undefined && rawPct > 0 && rawPct < 100
+      ? Math.min(9, rawPct)
+      : Math.min(9, 3 + Math.floor(elapsedSec / 3));
+  return {
+    phaseLabel: rawPhase || 'SD 엔진 준비 중...',
+    stageBadge: '엔진 준비',
+    percent: Math.max(3, prepPct),
+  };
+}
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<StudioTab>('generate');
@@ -333,7 +415,7 @@ export const App: React.FC = () => {
     setNotice(null);
     setGenStartedAt(startTs);
     setGenerating(true);
-    setProgress({ phase: 'SD 엔진 준비 중...', percent: 0 });
+    setProgress({ phase: 'SD 엔진 준비 중...', percent: 3 });
 
     if (loraSyncTimerRef.current !== null) {
       window.clearTimeout(loraSyncTimerRef.current);
@@ -532,7 +614,7 @@ export const App: React.FC = () => {
                   Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
                 </h1>
                 <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0284C7] dark:text-[#F472B6] dark:bg-[#F472B6]/15">
-                  OTA v1.0.0
+                  OTA v1.0.1
                 </span>
               </div>
               <p
@@ -933,35 +1015,36 @@ export const App: React.FC = () => {
                       className="w-full h-full object-contain"
                     />
                   ) : (
-                    <div className="text-center space-y-2 p-6 text-slate-400">
-                      <LanaRibbonMark />
+                    <div className="text-center space-y-2.5 p-6 text-slate-400">
+                      <LanaRibbonMark className="w-20 h-20 mx-auto" />
                       <p className="text-xs">프롬프트를 입력하고 이미지를 생성해 보세요</p>
                     </div>
                   )}
 
-                  {generating && (
-                    <div className="absolute inset-x-3 bottom-3 rounded-xl bg-slate-950/95 border border-white/15 p-3 text-white space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
-                        <span className="truncate">{progress?.phase || '생성 중...'}</span>
-                        <span>
-                          {progress?.step && progress?.totalSteps
-                            ? `${progress.step}/${progress.totalSteps} · `
-                            : ''}
-                          <LiveElapsedText
-                            active={generating}
-                            startedAt={genStartedAt}
-                            reportedElapsedMs={progress?.elapsedMs}
+                  {generating && (() => {
+                    const liveProg = resolveLanaProgressPresentation(progress, genStartedAt);
+                    return (
+                      <div className="absolute inset-x-3 bottom-3 rounded-xl bg-slate-950/95 border border-white/15 p-3 text-white space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                          <span className="truncate">{liveProg.phaseLabel}</span>
+                          <span className="shrink-0 whitespace-nowrap">
+                            {`${liveProg.percent}% · ${liveProg.stageBadge} · `}
+                            <LiveElapsedText
+                              active={generating}
+                              startedAt={genStartedAt}
+                              reportedElapsedMs={progress?.elapsedMs}
+                            />
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+                          <div
+                            className="h-full bg-[var(--kora-accent)] transition-[width] duration-200"
+                            style={{ width: `${Math.min(99, Math.max(4, liveProg.percent))}%` }}
                           />
-                        </span>
+                        </div>
                       </div>
-                      <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-[#29B6F6] to-[#F472B6] transition-[width] duration-200"
-                          style={{ width: `${Math.min(100, Math.max(4, progress?.percent || 8))}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
+                    );
+                  })()}
                 </div>
 
                 {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
