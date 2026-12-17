@@ -105,6 +105,30 @@ function buildSliderProgressStyle(value: number, min: number, max: number): Reac
   } as React.CSSProperties;
 }
 
+const LiveElapsedText: React.FC<{
+  active: boolean;
+  startedAt: number | null;
+  reportedElapsedMs?: number;
+}> = React.memo(({ active, startedAt, reportedElapsedMs }) => {
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (!active || startedAt === null) return;
+    setNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [active, startedAt]);
+
+  const wallMs = startedAt !== null ? Math.max(0, nowMs - startedAt) : 0;
+  const effectiveMs =
+    typeof reportedElapsedMs === 'number' && reportedElapsedMs > wallMs
+      ? reportedElapsedMs
+      : wallMs;
+  return <>{`${(effectiveMs / 1000).toFixed(1)}s`}</>;
+});
+
 const LanaRibbonMark: React.FC = () => (
   <svg viewBox="0 0 36 36" className="w-7 h-7 shrink-0" fill="none" aria-hidden="true">
     <defs>
@@ -162,10 +186,10 @@ export const App: React.FC = () => {
   const [newT5Path, setNewT5Path] = useState('');
   const [newClipLPath, setNewClipLPath] = useState('');
 
-  // Active Generation Progress & Elapsed Timing
+  // Active Generation Progress & Elapsed Timing (isolated in LiveElapsedText to avoid root re-renders)
   const [generating, setGenerating] = useState(false);
+  const [genStartedAt, setGenStartedAt] = useState<number | null>(null);
   const [progress, setProgress] = useState<RonaImageProgress | null>(null);
-  const [liveElapsedMs, setLiveElapsedMs] = useState(0);
   const [latestResult, setLatestResult] = useState<{
     dataUrl: string;
     seed: number;
@@ -175,7 +199,6 @@ export const App: React.FC = () => {
     timingSummary?: string;
   } | null>(null);
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
-  const timerRef = useRef<number | null>(null);
   const loraSyncTimerRef = useRef<number | null>(null);
   const pendingLorasRef = useRef<RonaLoraInput[] | null>(null);
 
@@ -306,14 +329,11 @@ export const App: React.FC = () => {
 
   const handleGenerate = async () => {
     if (!window.rona || !prompt.trim()) return;
+    const startTs = Date.now();
     setNotice(null);
+    setGenStartedAt(startTs);
     setGenerating(true);
     setProgress({ phase: 'SD 엔진 준비 중...', percent: 0 });
-    setLiveElapsedMs(0);
-    const startTs = Date.now();
-    timerRef.current = window.setInterval(() => {
-      setLiveElapsedMs(Date.now() - startTs);
-    }, 100);
 
     if (loraSyncTimerRef.current !== null) {
       window.clearTimeout(loraSyncTimerRef.current);
@@ -345,7 +365,6 @@ export const App: React.FC = () => {
         saveToGallery: true,
         onProgress: (p) => {
           setProgress(p);
-          if (typeof p.elapsedMs === 'number') setLiveElapsedMs(p.elapsedMs);
         },
       });
       const finalElapsed = res.elapsedMs || Date.now() - startTs;
@@ -369,11 +388,8 @@ export const App: React.FC = () => {
         setNotice({ kind: 'error', text: msg });
       }
     } finally {
-      if (timerRef.current !== null) {
-        window.clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
       setGenerating(false);
+      setGenStartedAt(null);
       setProgress(null);
     }
   };
@@ -381,6 +397,7 @@ export const App: React.FC = () => {
   const handleCancelGenerate = async () => {
     await window.rona?.images.cancel();
     setGenerating(false);
+    setGenStartedAt(null);
     setProgress(null);
   };
 
@@ -502,7 +519,11 @@ export const App: React.FC = () => {
     <div className="min-h-full bg-slate-50 dark:bg-[#0B0C0F] text-slate-900 dark:text-slate-100 overflow-y-auto">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 space-y-4">
         {/* Lana Ribbon Header */}
-        <header className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131620] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+        <header
+          className={`rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131620] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 ${
+            generating ? '' : 'shadow-sm'
+          }`}
+        >
           <div className="flex items-center gap-2.5 min-w-0">
             <LanaRibbonMark />
             <div className="min-w-0">
@@ -866,7 +887,15 @@ export const App: React.FC = () => {
                     className="w-full h-12 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md"
                   >
                     <Square className="w-4 h-4 fill-current" />
-                    <span>생성 중단 ({formatSeconds(liveElapsedMs)})</span>
+                    <span className="tabular-nums">
+                      생성 중단 (
+                      <LiveElapsedText
+                        active={generating}
+                        startedAt={genStartedAt}
+                        reportedElapsedMs={progress?.elapsedMs}
+                      />
+                      )
+                    </span>
                   </button>
                 ) : (
                   <button
@@ -911,19 +940,23 @@ export const App: React.FC = () => {
                   )}
 
                   {generating && (
-                    <div className="absolute inset-x-3 bottom-3 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/15 p-3 text-white space-y-1.5">
-                      <div className="flex items-center justify-between text-[11px] font-mono">
+                    <div className="absolute inset-x-3 bottom-3 rounded-xl bg-slate-950/95 border border-white/15 p-3 text-white space-y-1.5">
+                      <div className="flex items-center justify-between text-[11px] font-mono tabular-nums">
                         <span className="truncate">{progress?.phase || '생성 중...'}</span>
                         <span>
                           {progress?.step && progress?.totalSteps
                             ? `${progress.step}/${progress.totalSteps} · `
                             : ''}
-                          {formatSeconds(liveElapsedMs)}
+                          <LiveElapsedText
+                            active={generating}
+                            startedAt={genStartedAt}
+                            reportedElapsedMs={progress?.elapsedMs}
+                          />
                         </span>
                       </div>
                       <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
                         <div
-                          className="h-full bg-gradient-to-r from-[#29B6F6] to-[#F472B6] transition-all duration-200"
+                          className="h-full bg-gradient-to-r from-[#29B6F6] to-[#F472B6] transition-[width] duration-200"
                           style={{ width: `${Math.min(100, Math.max(4, progress?.percent || 8))}%` }}
                         />
                       </div>
@@ -1401,7 +1434,11 @@ export const App: React.FC = () => {
 
       {/* Model Picker & Vault Registration Sheet */}
       {modelPickerOpen && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div
+          className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 ${
+            generating ? 'bg-black/80' : 'bg-black/65 backdrop-blur-sm'
+          }`}
+        >
           <div className="w-full sm:max-w-lg max-h-[86dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/12 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold">Lana 로컬 SD 모델 선택 · 등록</h2>
