@@ -33,6 +33,10 @@ interface NumericInputProps {
   className?: string;
   ariaLabel?: string;
   disabled?: boolean;
+  /** true이면 타이핑 중 onChange를 호출하지 않고 blur/Enter/외부 commitRef 실행 시에만 유효 범위로 확정 */
+  commitOnBlurOnly?: boolean;
+  /** 생성/저장 버튼 클릭 직전 아직 blur 되지 않은 입력값을 즉시 확정해 반환하기 위한 ref */
+  commitRef?: React.MutableRefObject<(() => number) | null>;
 }
 
 export const NumericInput: React.FC<NumericInputProps> = ({
@@ -49,6 +53,8 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   className = '',
   ariaLabel,
   disabled = false,
+  commitOnBlurOnly = false,
+  commitRef,
 }) => {
   const canBeNegative = Boolean(allowNegative || allowMinusOne || (min !== undefined && min < 0));
   const [draft, setDraft] = useState<string>(() => String(value));
@@ -85,8 +91,41 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   const clampRef = useRef(clampValue);
   clampRef.current = clampValue;
 
+  const commitDraft = (): number => {
+    const trimmed = draftRef.current.trim();
+    if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') {
+      const next = allowMinusOne && fallbackOnEmpty === -1 ? -1 : clampRef.current(fallbackOnEmpty);
+      onChangeRef.current(next);
+      const nextStr = String(next);
+      setDraft(nextStr);
+      draftRef.current = nextStr;
+      return next;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      const prev = valueRef.current;
+      const prevStr = String(prev);
+      setDraft(prevStr);
+      draftRef.current = prevStr;
+      return prev;
+    }
+    const clamped = clampRef.current(parsed);
+    onChangeRef.current(clamped);
+    const clampedStr = String(clamped);
+    setDraft(clampedStr);
+    draftRef.current = clampedStr;
+    return clamped;
+  };
+
+  if (commitRef) {
+    commitRef.current = commitDraft;
+  }
+
   useEffect(() => {
     return () => {
+      if (commitRef) {
+        commitRef.current = null;
+      }
       if (!focusedRef.current) return;
       const trimmed = draftRef.current.trim();
       if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') {
@@ -99,7 +138,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
         onChangeRef.current(clamped);
       }
     };
-  }, []);
+  }, [commitRef]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = normalizeNumericDraftInput(e.target.value, canBeNegative);
@@ -117,7 +156,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
     if (isValidDraft) {
       setDraft(raw);
       draftRef.current = raw;
-      if (raw !== '' && raw !== '-' && raw !== '.' && raw !== '-.') {
+      if (!commitOnBlurOnly && raw !== '' && raw !== '-' && raw !== '.' && raw !== '-.') {
         const parsed = Number(raw);
         if (Number.isFinite(parsed)) {
           const cleanParsed = Object.is(parsed, -0) ? 0 : parsed;
@@ -142,27 +181,14 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   const handleBlur = () => {
     setFocused(false);
     focusedRef.current = false;
-    const trimmed = draft.trim();
-    if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') {
-      const next = allowMinusOne && fallbackOnEmpty === -1 ? -1 : clampValue(fallbackOnEmpty);
-      onChange(next);
-      const nextStr = String(next);
-      setDraft(nextStr);
-      draftRef.current = nextStr;
-      return;
+    commitDraft();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && commitOnBlurOnly) {
+      commitDraft();
+      e.currentTarget.blur();
     }
-    const parsed = Number(trimmed);
-    if (!Number.isFinite(parsed)) {
-      const prevStr = String(value);
-      setDraft(prevStr);
-      draftRef.current = prevStr;
-      return;
-    }
-    const clamped = clampValue(parsed);
-    onChange(clamped);
-    const clampedStr = String(clamped);
-    setDraft(clampedStr);
-    draftRef.current = clampedStr;
   };
 
   return (
@@ -179,6 +205,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
       }}
       onChange={handleChange}
       onBlur={handleBlur}
+      onKeyDown={handleKeyDown}
       className={className}
     />
   );

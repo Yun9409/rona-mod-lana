@@ -190,15 +190,26 @@ function resolveLanaProgressPresentation(
   const isTeStage = /TE 인코딩|텍스트 인코더|프롬프트 인코딩|참조 이미지 조건|conditioning/i.test(rawPhase);
   const isVaeStage =
     !isTeStage && /vae|타일|최종.*png|이미지 복원|업스케일/i.test(rawPhase);
-  const hasSteps =
-    typeof progress?.totalSteps === 'number' &&
-    progress.totalSteps > 0 &&
-    typeof progress?.step === 'number' &&
-    progress.step >= 0;
+  const rawStepMatch = !isTeStage && !isVaeStage ? rawPhase.match(/(\d+)\s*\/\s*(\d+)/) : null;
+  const parsedStepFromPhase = rawStepMatch ? Number(rawStepMatch[1]) : 0;
+  const parsedTotalFromPhase = rawStepMatch ? Number(rawStepMatch[2]) : 0;
+  const effectiveStep =
+    typeof progress?.step === 'number' && progress.step > 0
+      ? progress.step
+      : parsedStepFromPhase > 0
+        ? parsedStepFromPhase
+        : typeof progress?.step === 'number'
+          ? progress.step
+          : 0;
+  const effectiveTotalSteps =
+    typeof progress?.totalSteps === 'number' && progress.totalSteps > 0
+      ? progress.totalSteps
+      : parsedTotalFromPhase;
+  const hasSteps = effectiveTotalSteps > 0 && effectiveStep >= 0;
   const isDitStage =
     !isTeStage &&
     !isVaeStage &&
-    (/샘플링|sampling/i.test(rawPhase) || (hasSteps && (progress?.step ?? 0) > 0));
+    (/샘플링|sampling/i.test(rawPhase) || (hasSteps && effectiveStep > 0) || Boolean(progress?.previewDataUrl));
 
   const rawPct = typeof progress?.percent === 'number' ? progress.percent : undefined;
 
@@ -222,8 +233,8 @@ function resolveLanaProgressPresentation(
   }
 
   if (isDitStage) {
-    const step = progress?.step ?? 0;
-    const total = Math.max(1, progress?.totalSteps ?? 1);
+    const step = effectiveStep;
+    const total = Math.max(1, effectiveTotalSteps || 1);
     const mappedStepPct = 25 + Math.round((Math.min(step, total) / total) * 60);
     const pct =
       rawPct !== undefined && rawPct >= 25 && rawPct <= 85
@@ -271,6 +282,8 @@ export const App: React.FC = () => {
   const [negativePrompt, setNegativePrompt] = useState(
     'lowres, bad anatomy, bad hands, worst quality, low quality, blurry'
   );
+  const [promptPrefixId, setPromptPrefixId] = useState<string>('');
+  const [promptPrefixText, setPromptPrefixText] = useState<string>('');
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
   const [steps, setSteps] = useState(24);
@@ -278,6 +291,8 @@ export const App: React.FC = () => {
   const [sampler, setSampler] = useState('euler_a');
   const [scheduler, setScheduler] = useState('karras');
   const [seed, setSeed] = useState(-1);
+  const [clipSkip, setClipSkip] = useState<number>(-1);
+  const [vaeTileSize, setVaeTileSize] = useState<number>(0);
   const [initImage, setInitImage] = useState<string>('');
   const [denoise, setDenoise] = useState(0.65);
 
@@ -330,7 +345,18 @@ export const App: React.FC = () => {
   const studioRef = useRef<RonaSdStudioSnapshot | null>(null);
   studioRef.current = studio;
 
+  const widthCommitRef = useRef<(() => number) | null>(null);
+  const heightCommitRef = useRef<(() => number) | null>(null);
+  const stepsCommitRef = useRef<(() => number) | null>(null);
+  const cfgCommitRef = useRef<(() => number) | null>(null);
+  const seedCommitRef = useRef<(() => number) | null>(null);
+  const promptSaveTimerRef = useRef<number | null>(null);
+
   const hydrateStudioInputs = useCallback((snap: RonaSdStudioSnapshot) => {
+    if (promptSaveTimerRef.current !== null) {
+      window.clearTimeout(promptSaveTimerRef.current);
+      promptSaveTimerRef.current = null;
+    }
     setWidth(snap.width || 832);
     setHeight(snap.height || 1216);
     setSteps(snap.steps || 24);
@@ -338,9 +364,35 @@ export const App: React.FC = () => {
     setSampler(snap.sampler || 'default');
     setScheduler(snap.scheduler || 'default');
     setSeed(snap.seed ?? -1);
+    setClipSkip(typeof snap.clipSkip === 'number' && Number.isFinite(snap.clipSkip) ? snap.clipSkip : -1);
+    setVaeTileSize(
+      typeof snap.vaeTileSize === 'number' && Number.isFinite(snap.vaeTileSize) && snap.vaeTileSize >= 64
+        ? snap.vaeTileSize
+        : 0
+    );
+    if (typeof snap.prompt === 'string') setPrompt(snap.prompt);
+    setPromptPrefixId(typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '');
+    setPromptPrefixText(typeof snap.promptPrefixText === 'string' ? snap.promptPrefixText : '');
     if (typeof snap.negativePrompt === 'string') setNegativePrompt(snap.negativePrompt);
     if (typeof snap.denoisingStrength === 'number' && Number.isFinite(snap.denoisingStrength)) {
       setDenoise(snap.denoisingStrength);
+    }
+  }, []);
+
+  const schedulePromptSave = useCallback((nextPrompt: string) => {
+    if (promptSaveTimerRef.current !== null) {
+      window.clearTimeout(promptSaveTimerRef.current);
+    }
+    promptSaveTimerRef.current = window.setTimeout(() => {
+      promptSaveTimerRef.current = null;
+      void window.rona?.images.updateStudioState({ prompt: nextPrompt }).catch(() => undefined);
+    }, 300);
+  }, []);
+
+  const clearPendingPromptSave = useCallback(() => {
+    if (promptSaveTimerRef.current !== null) {
+      window.clearTimeout(promptSaveTimerRef.current);
+      promptSaveTimerRef.current = null;
     }
   }, []);
 
@@ -372,7 +424,9 @@ export const App: React.FC = () => {
         }
         if (hydrateInputs && snap) {
           hydrateStudioInputs(snap);
-          if (savedDraft?.prompt) setPrompt(savedDraft.prompt);
+          if (!snap.prompt && savedDraft?.prompt) {
+            setPrompt(savedDraft.prompt);
+          }
         }
       } catch (err) {
         setNotice({
@@ -536,17 +590,111 @@ export const App: React.FC = () => {
     }
   };
 
+  const buildCurrentWorkState = useCallback(() => {
+    clearPendingPromptSave();
+    const committedWidth = widthCommitRef.current ? widthCommitRef.current() : width;
+    const committedHeight = heightCommitRef.current ? heightCommitRef.current() : height;
+    const committedSteps = stepsCommitRef.current ? stepsCommitRef.current() : steps;
+    const committedCfg = cfgCommitRef.current ? cfgCommitRef.current() : cfgScale;
+    const committedSeed = seedCommitRef.current ? seedCommitRef.current() : seed;
+    const flushedLoras = flushLoraWeightDraft();
+    const effectiveLoras = flushedLoras ?? studioRef.current?.activeLoras ?? [];
+    return {
+      prompt,
+      negativePrompt,
+      promptPrefixId,
+      promptPrefixText,
+      width: committedWidth,
+      height: committedHeight,
+      steps: committedSteps,
+      cfgScale: committedCfg,
+      sampler,
+      scheduler,
+      seed: committedSeed,
+      clipSkip,
+      vaeTileSize: vaeTileSize >= 64 ? vaeTileSize : 0,
+      denoisingStrength: denoise,
+      activeLoras: effectiveLoras,
+    };
+  }, [
+    clearPendingPromptSave,
+    width,
+    height,
+    steps,
+    cfgScale,
+    seed,
+    flushLoraWeightDraft,
+    prompt,
+    negativePrompt,
+    promptPrefixId,
+    promptPrefixText,
+    sampler,
+    scheduler,
+    clipSkip,
+    vaeTileSize,
+    denoise,
+  ]);
+
+  const handleSelectSdModel = useCallback(
+    async (modelId: string) => {
+      if (!window.rona) return;
+      try {
+        const workState = buildCurrentWorkState();
+        const snap = await window.rona.models.selectSdModel(modelId, workState);
+        setStudio(snap);
+        hydrateStudioInputs(snap);
+        setModelPickerOpen(false);
+      } catch (err) {
+        setNotice({
+          kind: 'error',
+          text: err instanceof Error ? err.message : '모델 전환에 실패했습니다.',
+        });
+      }
+    },
+    [buildCurrentWorkState, hydrateStudioInputs]
+  );
+
+  const handleOpenModelConfig = useCallback(
+    async (targetModelId?: string) => {
+      if (!window.rona) return;
+      const workState = buildCurrentWorkState();
+      await commitParamPatch(workState);
+      if (typeof window.rona.models.openSdModelConfig === 'function') {
+        try {
+          const updatedSnap = await window.rona.models.openSdModelConfig({
+            modelId: targetModelId || selectedModel?.id || studioRef.current?.selectedModelId,
+          });
+          if (updatedSnap) {
+            setStudio(updatedSnap);
+            hydrateStudioInputs(updatedSnap);
+          }
+          setModelPickerOpen(false);
+          return;
+        } catch (err) {
+          setNotice({
+            kind: 'error',
+            text: err instanceof Error ? err.message : '모델 설정 모달을 열지 못했습니다.',
+          });
+          return;
+        }
+      }
+      setModelPickerOpen(false);
+      setTab('engine');
+    },
+    [buildCurrentWorkState, commitParamPatch, hydrateStudioInputs, selectedModel?.id]
+  );
+
   const handleGenerate = async () => {
     if (!window.rona || !prompt.trim()) return;
+    const workState = buildCurrentWorkState();
+    void commitParamPatch(workState);
     const startTs = Date.now();
     setNotice(null);
     setGenStartedAt(startTs);
     setGenerating(true);
     setProgress({ phase: 'SD 엔진 준비 중...', percent: 3 });
 
-    const flushedLoras = flushLoraWeightDraft();
-    const effectiveLoras = flushedLoras ?? studioRef.current?.activeLoras ?? [];
-    const payloadLoras = filterEnabledPayloadLoras(effectiveLoras);
+    const payloadLoras = filterEnabledPayloadLoras(workState.activeLoras);
 
     void window.rona.storage.set('lana_draft_v1', { prompt, negativePrompt }).catch(() => undefined);
 
@@ -554,17 +702,21 @@ export const App: React.FC = () => {
       const reqBackend =
         (studio?.imageBackend as RonaImageGenerateRequest['backend']) || 'sd';
       const res = await window.rona.images.generate({
-        prompt,
-        negativePrompt,
+        prompt: workState.prompt,
+        negativePrompt: workState.negativePrompt,
+        promptPrefixId: workState.promptPrefixId || undefined,
+        promptPrefixText: workState.promptPrefixText || undefined,
         backend: reqBackend,
         modelId: selectedModel?.id,
-        width,
-        height,
-        steps,
-        cfgScale,
-        seed,
-        sampler,
-        scheduler,
+        width: workState.width,
+        height: workState.height,
+        steps: workState.steps,
+        cfgScale: workState.cfgScale,
+        seed: workState.seed,
+        sampler: workState.sampler,
+        scheduler: workState.scheduler,
+        clipSkip: workState.clipSkip,
+        vaeTileSize: workState.vaeTileSize >= 64 ? workState.vaeTileSize : undefined,
         loras: payloadLoras,
         initImageDataUrl: initImage || undefined,
         denoisingStrength: initImage ? denoise : undefined,
@@ -796,7 +948,7 @@ export const App: React.FC = () => {
                   Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
                 </h1>
                 <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30">
-                  OTA v1.0.3
+                  OTA v1.0.4
                 </span>
               </div>
               <p
@@ -821,7 +973,7 @@ export const App: React.FC = () => {
               onClick={() => {
                 if (!generating) setModelPickerOpen(true);
               }}
-              className={`h-9 px-3 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 max-w-[190px] transition-colors ${
+              className={`h-9 px-3 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 max-w-[165px] transition-colors ${
                 generating ? 'opacity-80 cursor-default' : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6]'
               }`}
             >
@@ -836,6 +988,16 @@ export const App: React.FC = () => {
 
             {!generating && (
               <>
+                <button
+                  type="button"
+                  onClick={() => void handleOpenModelConfig()}
+                  className="h-9 px-2.5 rounded-xl border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center gap-1 shrink-0 transition-colors"
+                  title="모델 설정"
+                >
+                  <Sliders className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+                  <span>모델 설정</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() =>
@@ -1115,7 +1277,13 @@ export const App: React.FC = () => {
                           }
                           className="w-14 h-14 rounded-xl overflow-hidden border border-slate-200 dark:border-white/12 hover:border-[#29B6F6] dark:hover:border-[#F472B6] shrink-0 transition-colors"
                         >
-                          <img src={g.dataUrl} alt="" className="w-full h-full object-cover" />
+                          <img
+                            src={g.thumbnailDataUrl || g.dataUrl}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            className="w-full h-full object-cover"
+                          />
                         </button>
                       ))}
                     </div>
@@ -1147,7 +1315,15 @@ export const App: React.FC = () => {
                 <textarea
                   rows={4}
                   value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setPrompt(nextVal);
+                    schedulePromptSave(nextVal);
+                  }}
+                  onBlur={() => {
+                    clearPendingPromptSave();
+                    void commitParamPatch({ prompt });
+                  }}
                   placeholder="태그 또는 한국어 묘사를 입력하세요 (예: 은발, 푸른 눈, cinematic lighting)..."
                   className={`w-full p-3 text-xs leading-relaxed ${inputSurfaceCls}`}
                 />
@@ -1186,6 +1362,42 @@ export const App: React.FC = () => {
                     className={`w-full p-2.5 text-xs ${inputSurfaceCls}`}
                   />
                 </div>
+
+                {promptPrefixText && (
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                        활성 프리셋 접두사 (모델별 저장)
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPromptPrefixId('');
+                          setPromptPrefixText('');
+                          void commitParamPatch({ promptPrefixId: '', promptPrefixText: '' });
+                        }}
+                        className="text-[10.5px] text-slate-400 hover:text-[#FB7185] font-semibold"
+                      >
+                        해제
+                      </button>
+                    </div>
+                    <input
+                      type="text"
+                      value={promptPrefixText}
+                      onChange={(e) => {
+                        setPromptPrefixId('custom');
+                        setPromptPrefixText(e.target.value);
+                      }}
+                      onBlur={() =>
+                        void commitParamPatch({
+                          promptPrefixId: promptPrefixId || 'custom',
+                          promptPrefixText,
+                        })
+                      }
+                      className={`w-full h-8 px-2.5 text-[11px] font-mono ${inputSurfaceCls}`}
+                    />
+                  </div>
+                )}
               </section>
 
               {/* Resolution, Sampler, Steps, CFG, Seed */}
@@ -1217,46 +1429,72 @@ export const App: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                   <div>
                     <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">가로 (W)</label>
-                    <input
-                      type="number"
-                      step={64}
+                    <NumericInput
+                      min={64}
+                      max={4096}
+                      roundMultiple={8}
+                      fallbackOnEmpty={512}
+                      commitOnBlurOnly
+                      commitRef={widthCommitRef}
+                      ariaLabel="가로 (W)"
                       value={width}
-                      onChange={(e) => setWidth(Number(e.target.value) || 512)}
-                      onBlur={() => void commitParamPatch({ width })}
+                      onChange={(next) => {
+                        setWidth(next);
+                        void commitParamPatch({ width: next });
+                      }}
                       className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     />
                   </div>
                   <div>
                     <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">세로 (H)</label>
-                    <input
-                      type="number"
-                      step={64}
+                    <NumericInput
+                      min={64}
+                      max={4096}
+                      roundMultiple={8}
+                      fallbackOnEmpty={512}
+                      commitOnBlurOnly
+                      commitRef={heightCommitRef}
+                      ariaLabel="세로 (H)"
                       value={height}
-                      onChange={(e) => setHeight(Number(e.target.value) || 512)}
-                      onBlur={() => void commitParamPatch({ height })}
+                      onChange={(next) => {
+                        setHeight(next);
+                        void commitParamPatch({ height: next });
+                      }}
                       className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     />
                   </div>
                   <div>
                     <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스텝 (Steps)</label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={1}
-                      max={100}
+                      max={150}
+                      fallbackOnEmpty={20}
+                      commitOnBlurOnly
+                      commitRef={stepsCommitRef}
+                      ariaLabel="스텝 (Steps)"
                       value={steps}
-                      onChange={(e) => setSteps(Number(e.target.value) || 20)}
-                      onBlur={() => void commitParamPatch({ steps })}
+                      onChange={(next) => {
+                        setSteps(next);
+                        void commitParamPatch({ steps: next });
+                      }}
                       className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     />
                   </div>
                   <div>
                     <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">CFG Scale</label>
-                    <input
-                      type="number"
-                      step={0.5}
+                    <NumericInput
+                      min={1}
+                      max={30}
+                      allowFloat
+                      fallbackOnEmpty={1}
+                      commitOnBlurOnly
+                      commitRef={cfgCommitRef}
+                      ariaLabel="CFG Scale"
                       value={cfgScale}
-                      onChange={(e) => setCfgScale(Number(e.target.value) || 1)}
-                      onBlur={() => void commitParamPatch({ cfgScale })}
+                      onChange={(next) => {
+                        setCfgScale(next);
+                        void commitParamPatch({ cfgScale: next });
+                      }}
                       className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     />
                   </div>
@@ -1300,11 +1538,18 @@ export const App: React.FC = () => {
                   <div>
                     <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">시드 (-1 랜덤)</label>
                     <div className="flex items-center gap-1">
-                      <input
-                        type="number"
+                      <NumericInput
+                        allowMinusOne
+                        min={-1}
+                        fallbackOnEmpty={-1}
+                        commitOnBlurOnly
+                        commitRef={seedCommitRef}
+                        ariaLabel="시드"
                         value={seed}
-                        onChange={(e) => setSeed(Number(e.target.value))}
-                        onBlur={() => void commitParamPatch({ seed })}
+                        onChange={(next) => {
+                          setSeed(next);
+                          void commitParamPatch({ seed: next });
+                        }}
                         className={`flex-1 min-w-0 h-9 px-2.5 font-mono ${inputSurfaceCls}`}
                       />
                       <button
@@ -1449,13 +1694,20 @@ export const App: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            setPrompt((cur) =>
-                              cur.includes(p.prefix) ? cur : `${p.prefix}, ${cur}`
-                            );
-                            if (p.negative) {
-                              setNegativePrompt(p.negative);
-                              void commitParamPatch({ negativePrompt: p.negative });
-                            }
+                            const nextPrompt = prompt.includes(p.prefix)
+                              ? prompt
+                              : `${p.prefix}, ${prompt}`;
+                            const nextNeg = p.negative || negativePrompt;
+                            setPrompt(nextPrompt);
+                            setPromptPrefixId(p.id);
+                            setPromptPrefixText(p.prefix);
+                            if (p.negative) setNegativePrompt(p.negative);
+                            void commitParamPatch({
+                              prompt: nextPrompt,
+                              promptPrefixId: p.id,
+                              promptPrefixText: p.prefix,
+                              negativePrompt: nextNeg,
+                            });
                             setTab('generate');
                           }}
                           className="h-7 px-2.5 rounded-lg bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[11px] font-semibold transition-colors"
@@ -2274,14 +2526,51 @@ export const App: React.FC = () => {
               </div>
 
               <div className="space-y-1">
+                <label className="font-semibold block">CLIP Skip (-1 = 기본)</label>
+                <NumericInput
+                  allowMinusOne
+                  min={1}
+                  max={12}
+                  fallbackOnEmpty={-1}
+                  commitOnBlurOnly
+                  ariaLabel="CLIP Skip"
+                  value={clipSkip}
+                  onChange={(next) => {
+                    setClipSkip(next);
+                    void commitParamPatch({ clipSkip: next });
+                  }}
+                  className={`w-full h-10 px-3 ${inputSurfaceCls}`}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-semibold block">VAE 타일 크기 (px, 0 = 자동)</label>
+                <NumericInput
+                  min={0}
+                  max={2048}
+                  fallbackOnEmpty={0}
+                  commitOnBlurOnly
+                  ariaLabel="VAE 타일 크기"
+                  value={vaeTileSize}
+                  onChange={(next) => {
+                    const norm = next > 0 && next < 64 ? 64 : next;
+                    setVaeTileSize(norm);
+                    void commitParamPatch({ vaeTileSize: norm >= 64 ? norm : 0 });
+                  }}
+                  className={`w-full h-10 px-3 ${inputSurfaceCls}`}
+                />
+              </div>
+
+              <div className="space-y-1 sm:col-span-2">
                 <label className="font-semibold block">VRAM 예산 상한 (MB, 0 = 자동)</label>
-                <input
-                  type="number"
-                  step={256}
+                <NumericInput
+                  min={0}
+                  max={65536}
+                  fallbackOnEmpty={0}
+                  commitOnBlurOnly
+                  ariaLabel="VRAM 예산 상한"
                   value={studio?.vramBudgetMb || 0}
-                  onChange={(e) =>
-                    void commitParamPatch({ vramBudgetMb: Number(e.target.value) || 0 })
-                  }
+                  onChange={(next) => void commitParamPatch({ vramBudgetMb: next })}
                   className={`w-full h-10 px-3 ${inputSurfaceCls}`}
                 />
               </div>
@@ -2330,7 +2619,7 @@ export const App: React.FC = () => {
                       })}
                     </div>
                     <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                      안전 기본값은 HTP0 단일 세션이며, 멀티 HTP 또는 HTP 초기화 실패 시 HTP0 → Adreno OpenCL로 자동 폴백됩니다.
+                      단일 CDSP 모바일 기기에서는 HTP0 단일 세션이 자동 적용되며, 멀티 CDSP/초기화 실패 시 HTP0 → Adreno OpenCL로 자동 폴백됩니다.
                     </p>
                   </div>
                 );
@@ -2409,13 +2698,15 @@ export const App: React.FC = () => {
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        onClick={() =>
-                          void window.rona?.models.selectSdModel(m.id).then((snap) => {
-                            setStudio(snap);
-                            hydrateStudioInputs(snap);
-                            setModelPickerOpen(false);
-                          })
-                        }
+                        onClick={() => void handleOpenModelConfig(m.id)}
+                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-slate-500 dark:text-slate-300 flex items-center justify-center transition-colors"
+                        title="모델 설정"
+                      >
+                        <Sliders className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSelectSdModel(m.id)}
                         className={`h-8 px-3 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors ${
                           isSel
                             ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
