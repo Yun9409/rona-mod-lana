@@ -30,6 +30,8 @@ import type {
   RonaImageProgress,
   RonaLoraInput,
   RonaLoraMetadataEntry,
+  RonaSdLastRunLog,
+  RonaSdLogsSnapshot,
   RonaSdModelSummary,
   RonaSdStudioSnapshot,
   RonaTagSuggestion,
@@ -269,6 +271,194 @@ function resolveLanaProgressPresentation(
     percent: Math.max(3, prepPct),
   };
 }
+
+const LanaSdLogViewer: React.FC<{ progress: RonaImageProgress | null; generating: boolean }> = React.memo(
+  ({ progress, generating }) => {
+    const [open, setOpen] = useState(false);
+    const [mode, setMode] = useState<'live' | 'last'>('live');
+    const [snap, setSnap] = useState<RonaSdLogsSnapshot | null>(null);
+    const [lastRun, setLastRun] = useState<RonaSdLastRunLog | null>(null);
+    const [copied, setCopied] = useState(false);
+
+    useEffect(() => {
+      if (!open || mode !== 'live') return;
+      let active = true;
+      const poll = () => {
+        window.rona?.models
+          .getSdLogs?.({ includeLogs: true, maxLogLines: 140 })
+          .then((s) => {
+            if (active && s) setSnap(s);
+          })
+          .catch(() => undefined);
+      };
+      poll();
+      const timer = window.setInterval(poll, 1200);
+      return () => {
+        active = false;
+        window.clearInterval(timer);
+      };
+    }, [open, mode]);
+
+    useEffect(() => {
+      if (!open) {
+        setSnap(null);
+        setLastRun(null);
+      }
+    }, [open]);
+
+    const openLast = useCallback(() => {
+      setMode('last');
+      setOpen(true);
+      const reader = window.rona?.models.readLastSdLog;
+      if (!reader) {
+        setLastRun({ ok: false, exists: false, path: '', content: '' });
+        return;
+      }
+      reader()
+        .then((r) => setLastRun(r))
+        .catch(() => setLastRun({ ok: false, exists: false, path: '', content: '' }));
+    }, []);
+
+    const buildText = (s: RonaSdLogsSnapshot | null, lr: RonaSdLastRunLog | null, m: 'live' | 'last') => {
+      const out: string[] = [];
+      if (s) {
+        out.push(
+          `backend=${s.backendKind} ${s.backend}`.trim(),
+          `cli=${s.cliArgsSummary}`,
+          `alive=${s.alive} exit=${s.exitCode} stage=${s.stage} stageElapsedMs=${s.stageElapsedMs}`,
+          `lastLogAgeMs=${s.lastLogAgeMs} poll=HTTP ${s.lastPollHttpStatus} ${s.lastPollError}`.trim(),
+          `timing TE=${s.stageTeMs}ms DiT=${s.stageDitMs}ms VAE=${s.stageVaeMs}ms`
+        );
+        if (s.fallbackReason) out.push(`fallback=${s.fallbackReason}`);
+        if (s.crashReason) out.push(`crash=${s.crashReason}`);
+      }
+      if (m === 'last' && lr) out.push(`--- ${lr.path} ---`, lr.content);
+      else if (s) out.push('--- logs ---', s.fullLogs || s.recentLogs || s.logTail || '');
+      return out.join('\n');
+    };
+
+    const handleCopy = async () => {
+      let s = snap;
+      let lr = lastRun;
+      try {
+        if (mode === 'live') {
+          s = (await window.rona?.models.getSdLogs?.({ includeLogs: true, maxLogLines: 160 })) ?? s;
+        } else if (!lr) {
+          lr = (await window.rona?.models.readLastSdLog?.()) ?? null;
+        }
+      } catch {
+        // use cached snapshot
+      }
+      const text = buildText(s, lr, mode);
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand('copy');
+        } catch {
+          // ignore
+        }
+        document.body.removeChild(ta);
+      }
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+      void window.rona?.ui.toast('SD 로그를 복사했습니다.').catch(() => undefined);
+    };
+
+    const alive = snap?.alive ?? progress?.alive;
+    const exitCode = snap?.exitCode ?? progress?.exitCode;
+    const ageMs = snap?.lastLogAgeMs ?? progress?.lastLogAgeMs;
+    const stageName = snap?.stage || progress?.stage || '';
+    const stageMs = snap?.stageElapsedMs ?? progress?.stageElapsedMs ?? 0;
+    const stageLabel =
+      stageName === 'conditioning'
+        ? 'TE'
+        : stageName === 'sampling'
+          ? 'DiT'
+          : stageName === 'vae_decode' || stageName === 'tiling'
+            ? 'VAE'
+            : stageName;
+    const http = snap?.lastPollHttpStatus ?? progress?.httpStatus;
+    const statusLine = [
+      alive === undefined ? '' : alive ? '실행 중' : `종료(exit=${exitCode ?? '?'})`,
+      typeof ageMs === 'number' && ageMs >= 0 ? `최근 로그 ${(ageMs / 1000).toFixed(1)}s 전` : '',
+      stageLabel ? `${stageLabel} ${(stageMs / 1000).toFixed(1)}s` : '',
+      http ? `HTTP ${http}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+    const btnCls =
+      'h-7 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold transition-colors';
+
+    return (
+      <details
+        className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[10.5px] font-mono text-slate-500 dark:text-slate-400"
+        open={open}
+        onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+      >
+        <summary className="cursor-pointer select-none font-semibold flex items-center justify-between gap-2 hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
+          <span>SD 로그 진단{generating ? ' (생성 중)' : ''}</span>
+          <span className="truncate text-[10px] opacity-80">{statusLine}</span>
+        </summary>
+        <div className="mt-2 space-y-2">
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMode('live');
+                setOpen(true);
+              }}
+              className={btnCls}
+            >
+              실시간 로그 보기
+            </button>
+            <button type="button" onClick={() => void handleCopy()} className={btnCls}>
+              {copied ? '복사됨' : '로그 복사'}
+            </button>
+            <button type="button" onClick={openLast} className={btnCls}>
+              직전 로그 보기
+            </button>
+          </div>
+          {open && (
+            <div className="space-y-1.5">
+              {mode === 'live' && snap && (
+                <div className="space-y-0.5 break-words">
+                  <div className="font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                    {snap.backendKind} {snap.backend}
+                  </div>
+                  {snap.cliArgsSummary && <div>{snap.cliArgsSummary}</div>}
+                  <div>
+                    TE {(snap.stageTeMs / 1000).toFixed(1)}s · DiT {(snap.stageDitMs / 1000).toFixed(1)}s · VAE{' '}
+                    {(snap.stageVaeMs / 1000).toFixed(1)}s
+                  </div>
+                  {(snap.crashReason || snap.fallbackReason || snap.lastPollError) && (
+                    <div className="text-amber-600 dark:text-amber-300">
+                      {snap.crashReason || snap.fallbackReason || snap.lastPollError}
+                    </div>
+                  )}
+                </div>
+              )}
+              {mode === 'last' && lastRun?.path && <div className="opacity-70 break-all">{lastRun.path}</div>}
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-slate-900/[0.05] dark:bg-black/30 p-2 text-[10px] leading-snug">
+                {mode === 'live'
+                  ? snap?.fullLogs || snap?.recentLogs || (window.rona?.models.getSdLogs ? '(로그 대기 중...)' : '(호스트 앱을 업데이트해야 로그를 볼 수 있습니다)')
+                  : lastRun
+                    ? lastRun.exists
+                      ? lastRun.content
+                      : '(저장된 직전 로그가 없습니다)'
+                    : '(불러오는 중...)'}
+              </pre>
+            </div>
+          )}
+        </div>
+      </details>
+    );
+  }
+);
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<StudioTab>('generate');
@@ -722,7 +912,10 @@ export const App: React.FC = () => {
         denoisingStrength: initImage ? denoise : undefined,
         saveToGallery: true,
         onProgress: (p) => {
-          setProgress(p);
+          setProgress((prev) => ({
+            ...p,
+            previewDataUrl: p.previewDataUrl ?? prev?.previewDataUrl,
+          }));
         },
       });
       const finalElapsed = res.elapsedMs || Date.now() - startTs;
@@ -948,7 +1141,7 @@ export const App: React.FC = () => {
                   Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
                 </h1>
                 <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30">
-                  OTA v1.0.4
+                  OTA v1.0.5
                 </span>
               </div>
               <p
@@ -1205,6 +1398,9 @@ export const App: React.FC = () => {
                     })()}
                   </div>
                 )}
+
+                {/* SD log viewer (collapsed by default; polls only while opened) */}
+                <LanaSdLogViewer progress={progress} generating={generating} />
 
                 {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
                 {!generating && latestResult && (
@@ -2662,6 +2858,8 @@ export const App: React.FC = () => {
                 );
               })}
             </div>
+
+            <LanaSdLogViewer progress={progress} generating={generating} />
           </section>
         )}
       </div>
