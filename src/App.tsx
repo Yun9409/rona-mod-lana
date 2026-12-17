@@ -81,6 +81,30 @@ const TRI_STATES = [
   { id: 'off', label: '끔' },
 ] as const;
 
+function summarizeBackendBadge(raw?: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  const head = clean.split('·')[0]?.trim() || clean;
+  if (/^opencl/i.test(head)) {
+    const adrenoMatch = head.match(/Adreno(?:\(TM\))?\s*([0-9A-Za-z]+)/i);
+    if (adrenoMatch?.[1]) return `OpenCL · Adreno ${adrenoMatch[1]}`;
+    if (/adreno/i.test(head)) return 'OpenCL · Adreno';
+    return 'OpenCL GPU';
+  }
+  if (/^vulkan/i.test(head)) return 'Vulkan GPU';
+  if (/^cpu$/i.test(head)) return 'CPU';
+  return head.length > 26 ? `${head.slice(0, 24)}…` : head;
+}
+
+function buildSliderProgressStyle(value: number, min: number, max: number): React.CSSProperties {
+  const span = max - min;
+  const clamped = Math.min(max, Math.max(min, Number.isFinite(value) ? value : min));
+  const pct = span > 0 ? ((clamped - min) / span) * 100 : 0;
+  return {
+    '--lana-slider-progress': `${pct.toFixed(2)}%`,
+  } as React.CSSProperties;
+}
+
 const LanaRibbonMark: React.FC = () => (
   <svg viewBox="0 0 36 36" className="w-7 h-7 shrink-0" fill="none" aria-hidden="true">
     <defs>
@@ -152,6 +176,8 @@ export const App: React.FC = () => {
   } | null>(null);
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
   const timerRef = useRef<number | null>(null);
+  const loraSyncTimerRef = useRef<number | null>(null);
+  const pendingLorasRef = useRef<RonaLoraInput[] | null>(null);
 
   const loadStudioAll = useCallback(async (hydrateInputs = false) => {
     if (!window.rona) return;
@@ -289,6 +315,15 @@ export const App: React.FC = () => {
       setLiveElapsedMs(Date.now() - startTs);
     }, 100);
 
+    if (loraSyncTimerRef.current !== null) {
+      window.clearTimeout(loraSyncTimerRef.current);
+      loraSyncTimerRef.current = null;
+    }
+    const effectiveLoras = pendingLorasRef.current ?? studio?.activeLoras;
+    if (pendingLorasRef.current) {
+      pendingLorasRef.current = null;
+      void commitParamPatch({ activeLoras: effectiveLoras });
+    }
     void window.rona.storage.set('lana_draft_v1', { prompt, negativePrompt }).catch(() => undefined);
 
     try {
@@ -304,7 +339,7 @@ export const App: React.FC = () => {
         seed,
         sampler,
         scheduler,
-        loras: studio?.activeLoras,
+        loras: effectiveLoras,
         initImageDataUrl: initImage || undefined,
         denoisingStrength: initImage ? denoise : undefined,
         saveToGallery: true,
@@ -351,7 +386,7 @@ export const App: React.FC = () => {
 
   const handleToggleLora = async (loraFile: { name: string; path: string }) => {
     if (!studio) return;
-    const cleanName = loraFile.name.replace(/\.(safetensors|ckpt|pt|bin)$/i, '');
+    const cleanName = loraFile.name.replace(/\.(safetensors|ckpt|pt|bin|gguf)$/i, '');
     const existing = studio.activeLoras.find(
       (l) => l.path === loraFile.path || l.name === cleanName
     );
@@ -364,20 +399,48 @@ export const App: React.FC = () => {
       : [
           ...studio.activeLoras,
           {
-            id: `lora-${Date.now()}`,
+            id: `lora-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             name: cleanName,
             path: loraFile.path,
             weight: meta?.preferredWeight ?? 0.8,
             enabled: true,
           },
         ];
+    pendingLorasRef.current = null;
+    setStudio((prev) => (prev ? { ...prev, activeLoras: nextLoras } : prev));
     await commitParamPatch({ activeLoras: nextLoras });
   };
 
-  const handleUpdateLoraWeight = async (idx: number, weight: number) => {
-    if (!studio) return;
-    const nextLoras = studio.activeLoras.map((l, i) => (i === idx ? { ...l, weight } : l));
-    await commitParamPatch({ activeLoras: nextLoras });
+  const flushPendingLoraSync = useCallback(() => {
+    if (loraSyncTimerRef.current !== null) {
+      window.clearTimeout(loraSyncTimerRef.current);
+      loraSyncTimerRef.current = null;
+    }
+    if (pendingLorasRef.current) {
+      const toCommit = pendingLorasRef.current;
+      pendingLorasRef.current = null;
+      void commitParamPatch({ activeLoras: toCommit });
+    }
+  }, [commitParamPatch]);
+
+  const handleUpdateLoraWeight = (idx: number, weight: number) => {
+    setStudio((prev) => {
+      if (!prev) return prev;
+      const nextLoras = prev.activeLoras.map((l, i) => (i === idx ? { ...l, weight } : l));
+      pendingLorasRef.current = nextLoras;
+      return { ...prev, activeLoras: nextLoras };
+    });
+    if (loraSyncTimerRef.current !== null) {
+      window.clearTimeout(loraSyncTimerRef.current);
+    }
+    loraSyncTimerRef.current = window.setTimeout(() => {
+      loraSyncTimerRef.current = null;
+      if (pendingLorasRef.current) {
+        const toCommit = pendingLorasRef.current;
+        pendingLorasRef.current = null;
+        void commitParamPatch({ activeLoras: toCommit });
+      }
+    }, 180);
   };
 
   const handlePickVaultFileForSlot = async (
@@ -451,9 +514,14 @@ export const App: React.FC = () => {
                   OTA v1.0.0
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <p
+                className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+                title={engineStatus?.sdActiveBackend || undefined}
+              >
                 {engineStatus?.sdRunning
-                  ? `엔진 가동 중 (${engineStatus.sdActiveBackend || 'OpenCL/Vulkan'}) · ${engineStatus.sdLoadedModel || ''}`
+                  ? `엔진 가동 중 (${summarizeBackendBadge(engineStatus.sdActiveBackend) || 'OpenCL/Vulkan'})${
+                      engineStatus.sdLoadedModel ? ` · ${engineStatus.sdLoadedModel}` : ''
+                    }`
                   : `내장 SD OpenCL/Vulkan 엔진 대기 중${
                       engineStatus?.freeRamGB ? ` · 여유 RAM ${engineStatus.freeRamGB.toFixed(1)}GB` : ''
                     }`}
@@ -464,39 +532,48 @@ export const App: React.FC = () => {
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               type="button"
-              onClick={() => setModelPickerOpen(true)}
-              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-100/80 dark:bg-white/[0.05] text-xs font-semibold flex items-center gap-1.5 max-w-[190px]"
+              disabled={generating}
+              onClick={() => {
+                if (!generating) setModelPickerOpen(true);
+              }}
+              className={`h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-100/80 dark:bg-white/[0.05] text-xs font-semibold flex items-center gap-1.5 max-w-[190px] ${
+                generating ? 'opacity-80 cursor-default' : ''
+              }`}
             >
-              <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+              <Cpu className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
               <span className="truncate">
                 {studio?.imageBackend !== 'sd'
                   ? studio?.imageBackend?.toUpperCase()
                   : selectedModel?.name || '모델 선택'}
               </span>
-              <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />
+              {!generating && <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />}
             </button>
 
-            <button
-              type="button"
-              onClick={() =>
-                void window.rona?.models.openModelHub({ tab: 'huggingface', mode: 'image' })
-              }
-              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 text-xs font-semibold flex items-center gap-1"
-              title="모델 허브 열기"
-            >
-              <Download className="w-3.5 h-3.5 text-pink-500" />
-              <span className="hidden sm:inline">허브</span>
-            </button>
+            {!generating && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void window.rona?.models.openModelHub({ tab: 'huggingface', mode: 'image' })
+                  }
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 text-xs font-semibold flex items-center gap-1"
+                  title="모델 허브 열기"
+                >
+                  <Download className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                  <span className="hidden sm:inline">허브</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => void window.rona?.gallery.open()}
-              className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 text-xs font-semibold flex items-center gap-1"
-              title="통합 갤러리 열기"
-            >
-              <Images className="w-3.5 h-3.5 text-sky-500" />
-              <span className="hidden sm:inline">갤러리</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => void window.rona?.gallery.open()}
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 text-xs font-semibold flex items-center gap-1"
+                  title="통합 갤러리 열기"
+                >
+                  <Images className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                  <span className="hidden sm:inline">갤러리</span>
+                </button>
+              </>
+            )}
           </div>
         </header>
 
@@ -766,8 +843,9 @@ export const App: React.FC = () => {
                         max={1}
                         step={0.05}
                         value={denoise}
+                        style={buildSliderProgressStyle(denoise, 0.1, 1)}
                         onChange={(e) => setDenoise(Number(e.target.value))}
-                        className="w-24 accent-sky-500"
+                        className="lana-range-slider w-24"
                       />
                       <button
                         type="button"
@@ -853,11 +931,11 @@ export const App: React.FC = () => {
                   )}
                 </div>
 
-                {/* Elapsed Time & Stage Timing Summary Badge */}
-                {latestResult && (
+                {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
+                {!generating && latestResult && (
                   <div className="rounded-xl bg-slate-100/90 dark:bg-white/[0.04] px-3 py-2 text-[11px] space-y-1">
                     <div className="flex items-center justify-between gap-2 font-semibold">
-                      <span className="flex items-center gap-1.5 text-[#0284C7] dark:text-[#F472B6]">
+                      <span className="flex items-center gap-1.5 text-[var(--kora-accent-text)]">
                         <Clock className="w-3.5 h-3.5" />
                         총 소요 시간: {formatSeconds(latestResult.elapsedMs)}
                       </span>
@@ -873,25 +951,39 @@ export const App: React.FC = () => {
                         Seed {latestResult.seed} 고정
                       </button>
                     </div>
-                    {(latestResult.timingSummary || engineStatus?.sdTimingSummary) && (
-                      <p className="font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
-                        단계별: {latestResult.timingSummary || engineStatus?.sdTimingSummary}
-                      </p>
+                    {(latestResult.timingSummary ||
+                      engineStatus?.sdTimingSummary ||
+                      engineStatus?.sdActiveBackend) && (
+                      <details className="pt-0.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                        <summary className="cursor-pointer select-none font-semibold hover:text-[var(--kora-accent-text)]">
+                          상세 타이밍 · 엔진 정보
+                        </summary>
+                        <div className="mt-1 space-y-0.5 break-words">
+                          {engineStatus?.sdActiveBackend && (
+                            <p className="font-semibold text-[var(--kora-accent-text)]">
+                              {engineStatus.sdActiveBackend}
+                            </p>
+                          )}
+                          {(latestResult.timingSummary || engineStatus?.sdTimingSummary) && (
+                            <p>단계별: {latestResult.timingSummary || engineStatus?.sdTimingSummary}</p>
+                          )}
+                        </div>
+                      </details>
                     )}
                   </div>
                 )}
 
-                {/* Recent Gallery Strip */}
-                {recentGallery.length > 0 && (
+                {/* Recent Gallery Strip (collapsed/hidden during active generation) */}
+                {!generating && recentGallery.length > 0 && (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between text-[11px] text-slate-500">
                       <span>최근 생성 보관함</span>
                       <button
                         type="button"
                         onClick={() => void window.rona?.gallery.open()}
-                        className="text-sky-500 font-semibold"
+                        className="text-[var(--kora-accent-text)] font-semibold"
                       >
-                        전체 보기
+                        갤러리에서 보기
                       </button>
                     </div>
                     <div className="flex items-center gap-2 overflow-x-auto pb-1">
@@ -1023,7 +1115,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handlePickVaultFileForSlot('loras')}
-                  className="h-9 px-3 rounded-xl bg-pink-500 hover:bg-pink-600 text-white text-xs font-semibold flex items-center gap-1"
+                  className="h-9 px-3 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-xs font-semibold flex items-center gap-1"
                 >
                   <FolderPlus className="w-3.5 h-3.5" />
                   <span>LoRA 추가</span>
@@ -1033,15 +1125,15 @@ export const App: React.FC = () => {
               {/* Active LoRAs Weight Sliders */}
               {studio?.activeLoras && studio.activeLoras.length > 0 && (
                 <div className="space-y-2 pb-2 border-b border-slate-200 dark:border-white/10">
-                  <p className="text-[11px] font-bold text-pink-500">활성 LoRA 스택</p>
+                  <p className="text-[11px] font-bold text-[var(--kora-accent-text)]">활성 LoRA 스택</p>
                   {studio.activeLoras.map((l, idx) => (
                     <div
-                      key={l.id || l.name}
-                      className="rounded-xl bg-pink-500/[0.07] border border-pink-500/25 p-2.5 space-y-1.5"
+                      key={l.id || `${l.name}-${idx}`}
+                      className="rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-border-hover)] p-2.5 space-y-1.5"
                     >
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold truncate">{l.name}</span>
-                        <span className="font-mono font-bold text-pink-600 dark:text-pink-300">
+                        <span className="font-mono font-bold text-[var(--kora-accent-text)]">
                           {l.weight.toFixed(2)}
                         </span>
                       </div>
@@ -1050,9 +1142,14 @@ export const App: React.FC = () => {
                         min={-1}
                         max={2}
                         step={0.05}
-                        value={l.weight}
-                        onChange={(e) => void handleUpdateLoraWeight(idx, Number(e.target.value))}
-                        className="w-full accent-pink-500"
+                        value={Math.min(2, Math.max(-1, l.weight))}
+                        style={buildSliderProgressStyle(l.weight, -1, 2)}
+                        onChange={(e) => handleUpdateLoraWeight(idx, Number(e.target.value))}
+                        onPointerUp={() => flushPendingLoraSync()}
+                        onTouchEnd={() => flushPendingLoraSync()}
+                        onKeyUp={() => flushPendingLoraSync()}
+                        onBlur={() => flushPendingLoraSync()}
+                        className="lana-range-slider w-full"
                       />
                     </div>
                   ))}
@@ -1067,7 +1164,7 @@ export const App: React.FC = () => {
               ) : (
                 <div className="space-y-2 max-h-80 overflow-y-auto">
                   {vaultLoras.map((lf) => {
-                    const cleanName = lf.name.replace(/\.(safetensors|ckpt|pt|bin)$/i, '');
+                    const cleanName = lf.name.replace(/\.(safetensors|ckpt|pt|bin|gguf)$/i, '');
                     const isActive = studio?.activeLoras.some(
                       (a) => a.path === lf.path || a.name === cleanName
                     );
@@ -1106,7 +1203,7 @@ export const App: React.FC = () => {
                               onClick={() => void handleToggleLora(lf)}
                               className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold ${
                                 isActive
-                                  ? 'bg-pink-500 text-white'
+                                  ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                   : 'bg-slate-200/80 dark:bg-white/10'
                               }`}
                             >
@@ -1156,7 +1253,7 @@ export const App: React.FC = () => {
                                     return loadStudioAll(false);
                                   });
                               }}
-                              className="h-8 px-2.5 rounded-lg bg-pink-500 text-white text-[11px] font-semibold"
+                              className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[11px] font-semibold"
                             >
                               저장
                             </button>
