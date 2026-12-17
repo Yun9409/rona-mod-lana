@@ -7,6 +7,55 @@ export interface LoraRef {
   fileName?: string;
 }
 
+export type ModelVariantTag = 'base' | 'sft';
+
+export function normalizeModelVariantTag(raw?: string | null): ModelVariantTag | undefined {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (clean === 'base' || clean === 'sft') return clean;
+  return undefined;
+}
+
+export function inferModelVariantTag(hints: {
+  explicitVariant?: string | null;
+  baseModel?: string;
+  name?: string;
+  filePath?: string;
+  fileName?: string;
+  tags?: string[];
+}): ModelVariantTag | undefined {
+  const explicit = normalizeModelVariantTag(hints.explicitVariant);
+  if (explicit) return explicit;
+
+  if (Array.isArray(hints.tags) && hints.tags.length > 0) {
+    const tagSet = new Set(hints.tags.map((t) => String(t || '').trim().toLowerCase()));
+    const tagHasBase = tagSet.has('base');
+    const tagHasSft = tagSet.has('sft');
+    if (tagHasBase !== tagHasSft) return tagHasSft ? 'sft' : 'base';
+  }
+
+  const stripExt = (raw?: string): string => {
+    const base = String(raw || '').trim().split(/[\\/]/).pop() || '';
+    return base.replace(/\.(safetensors|sft|gguf|ckpt|pt|pth|bin|mnn|json|onnx)$/i, '');
+  };
+
+  const parts = [
+    stripExt(hints.filePath),
+    stripExt(hints.fileName),
+    String(hints.name || '').replace(/\.(safetensors|sft|gguf|ckpt|pt|pth|bin)$/i, ''),
+    String(hints.baseModel || '').replace(/\bbase_model\s*:/gi, ' '),
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  if (!parts.trim()) return undefined;
+  const hasSft = /(?:^|[\s._\-/(\[])sft(?:$|[\s._\-/)\]]|v?\d)/i.test(parts);
+  const hasBase = /(?:^|[\s._\-/(\[])base(?:$|[\s._\-/)\]]|v?\d)/i.test(parts);
+  if (hasSft && hasBase) return undefined;
+  if (hasSft) return 'sft';
+  if (hasBase) return 'base';
+  return undefined;
+}
+
 export function stripModelFileExtension(nameOrPath: string): string {
   const base = nameOrPath.split(/[\\/]/).pop() || nameOrPath;
   return base.replace(/\.(safetensors|gguf|ckpt|pt|pth|bin|mnn|json|onnx)$/i, '').trim() || base;
@@ -105,6 +154,10 @@ export function resolveLoraMetadata(
     (typeof localHit?.baseModel === 'string' && localHit.baseModel.trim()) ||
     (typeof hostHit?.baseModel === 'string' && hostHit.baseModel.trim()) ||
     undefined;
+  const modelVariant =
+    normalizeModelVariantTag(hostHit?.modelVariant) ||
+    normalizeModelVariantTag(localHit?.modelVariant) ||
+    undefined;
   const displayName =
     (typeof hostHit?.displayName === 'string' && hostHit.displayName.trim()) ||
     (typeof localHit?.displayName === 'string' && localHit.displayName.trim()) ||
@@ -122,6 +175,7 @@ export function resolveLoraMetadata(
     triggerWords,
     ...(preferredWeight !== undefined ? { preferredWeight, recommendedStrength: preferredWeight } : {}),
     ...(baseModel ? { baseModel } : {}),
+    ...(modelVariant ? { modelVariant } : {}),
     ...(displayName ? { displayName } : {}),
     ...(notes ? { notes } : {}),
     ...(sourceUrl ? { sourceUrl } : {}),

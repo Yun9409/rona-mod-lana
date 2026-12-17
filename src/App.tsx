@@ -42,17 +42,20 @@ import {
   buildLocalLoraMetaKeys,
   computeDynamicLoraSliderBounds,
   filterEnabledPayloadLoras,
+  inferModelVariantTag,
   insertAllPromptTriggers,
   isPromptTriggerIncluded,
   normalizeHtpDevices,
   normalizeLoraTriggerWords,
   normalizeModelMatchKey,
+  normalizeModelVariantTag,
   resolveLoraDisplayName,
   resolveLoraMetadata,
   stepLoraWeight,
   stripModelFileExtension,
   toggleHtpDeviceSelection,
   togglePromptTrigger,
+  type ModelVariantTag,
 } from './utils/loraHelpers';
 import {
   getSamplerOptionsForBackend,
@@ -506,6 +509,7 @@ export const App: React.FC = () => {
   const [editLoraTriggersText, setEditLoraTriggersText] = useState('');
   const [editLoraRecStrength, setEditLoraRecStrength] = useState('');
   const [editLoraBaseModel, setEditLoraBaseModel] = useState('');
+  const [editLoraVariant, setEditLoraVariant] = useState<'' | ModelVariantTag>('');
   const [editLoraSourceUrl, setEditLoraSourceUrl] = useState('');
   const [editLoraNotes, setEditLoraNotes] = useState('');
 
@@ -1043,6 +1047,7 @@ export const App: React.FC = () => {
     const parsedRec = editLoraRecStrength.trim() ? Number(editLoraRecStrength.trim()) : NaN;
     const validRec = Number.isFinite(parsedRec) ? parsedRec : undefined;
     const cleanBase = editLoraBaseModel.trim() || undefined;
+    const cleanVariant = editLoraVariant || undefined;
     const cleanDisplayName = editLoraDisplayName.trim() || undefined;
     const cleanSourceUrl = editLoraSourceUrl.trim() || undefined;
     const cleanNotes = editLoraNotes.trim() || undefined;
@@ -1051,6 +1056,7 @@ export const App: React.FC = () => {
       triggerWords: words,
       ...(validRec !== undefined ? { preferredWeight: validRec, recommendedStrength: validRec } : {}),
       ...(cleanBase ? { baseModel: cleanBase } : {}),
+      ...(cleanVariant ? { modelVariant: cleanVariant } : {}),
       ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
       ...(cleanSourceUrl ? { sourceUrl: cleanSourceUrl } : {}),
       ...(cleanNotes ? { notes: cleanNotes } : {}),
@@ -1074,6 +1080,7 @@ export const App: React.FC = () => {
           triggerWords: words,
           preferredWeight: validRec,
           baseModel: cleanBase,
+          modelVariant: cleanVariant,
           displayName: cleanDisplayName ?? existingMeta?.displayName,
           sourceUrl: cleanSourceUrl ?? existingMeta?.sourceUrl,
           notes: cleanNotes ?? existingMeta?.notes,
@@ -1177,7 +1184,7 @@ export const App: React.FC = () => {
                   Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
                 </h1>
                 <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30">
-                  OTA v1.0.6
+                  OTA v1.0.7
                 </span>
               </div>
               <p
@@ -1212,6 +1219,28 @@ export const App: React.FC = () => {
                   ? studio?.imageBackend?.toUpperCase()
                   : selectedModel?.name || '모델 선택'}
               </span>
+              {studio?.imageBackend === 'sd' &&
+                selectedModel &&
+                (() => {
+                  const sv =
+                    normalizeModelVariantTag(selectedModel.modelVariant) ||
+                    inferModelVariantTag({
+                      name: selectedModel.name,
+                      filePath: selectedModel.ditModelPath || selectedModel.checkpointPath,
+                      tags: selectedModel.tags,
+                    });
+                  return sv ? (
+                    <span
+                      className={`px-1 py-0.2 rounded text-[9px] font-mono font-bold uppercase shrink-0 ${
+                        sv === 'sft'
+                          ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                          : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                      }`}
+                    >
+                      {sv}
+                    </span>
+                  ) : null;
+                })()}
               {!generating && <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />}
             </button>
 
@@ -2032,7 +2061,15 @@ export const App: React.FC = () => {
                         const ref = { name: stripModelFileExtension(lf.name), path: lf.path, fileName: lf.name };
                         const hm = resolveLoraMetadata(ref, studio?.loraMetadata, loraExtMetaMap);
                         const dn = resolveLoraDisplayName(ref, hm, activeLoras, lf.displayName);
-                        return `${dn} ${lf.name} ${lf.path} ${hm?.baseModel || ''}`.toLowerCase().includes(q);
+                        const vt =
+                          normalizeModelVariantTag(hm?.modelVariant || lf.modelVariant) ||
+                          inferModelVariantTag({
+                            baseModel: hm?.baseModel,
+                            name: ref.name,
+                            filePath: lf.path,
+                            fileName: lf.name,
+                          });
+                        return `${dn} ${lf.name} ${lf.path} ${hm?.baseModel || ''} ${vt || ''}`.toLowerCase().includes(q);
                       }).map((lf) => {
                         const fallbackName = stripModelFileExtension(lf.name);
                         const fMeta = resolveLoraMetadata(
@@ -2046,6 +2083,14 @@ export const App: React.FC = () => {
                           activeLoras,
                           lf.displayName
                         );
+                        const fVariant =
+                          normalizeModelVariantTag(fMeta?.modelVariant || lf.modelVariant) ||
+                          inferModelVariantTag({
+                            baseModel: fMeta?.baseModel,
+                            name: fallbackName,
+                            filePath: lf.path,
+                            fileName: lf.name,
+                          });
                         const recStrength = fMeta?.preferredWeight ?? fMeta?.recommendedStrength;
                         const alreadyAdded = activeLoras.some(
                           (l) =>
@@ -2084,6 +2129,17 @@ export const App: React.FC = () => {
                                 >
                                   {fMeta?.baseModel || '베이스 모델 미지정'}
                                 </span>
+                                {fVariant && (
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold uppercase ${
+                                      fVariant === 'sft'
+                                        ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
+                                        : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
+                                    }`}
+                                  >
+                                    {fVariant}
+                                  </span>
+                                )}
                                 <span className="text-[10px] text-slate-500 dark:text-slate-400">
                                   {(lf.sizeBytes / (1024 * 1024)).toFixed(1)} MB
                                 </span>
@@ -2192,6 +2248,13 @@ export const App: React.FC = () => {
                       activeLoras,
                       vaultLf?.displayName
                     );
+                    const loraVariant =
+                      normalizeModelVariantTag(meta?.modelVariant || vaultLf?.modelVariant) ||
+                      inferModelVariantTag({
+                        baseModel: meta?.baseModel,
+                        name: l.name,
+                        filePath: l.path,
+                      });
                     const triggers = meta?.triggerWords || [];
                     const recStrength = meta?.preferredWeight ?? meta?.recommendedStrength;
                     const sourceUrl =
@@ -2283,15 +2346,28 @@ export const App: React.FC = () => {
                                     {l.path.split(/[\\/]/).pop()}
                                   </span>
                                 )}
-                              <span
-                                className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
-                                  meta?.baseModel
-                                    ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
-                                    : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
-                                }`}
-                              >
-                                {meta?.baseModel || '베이스 모델 미지정'}
-                              </span>
+                              <div className="flex items-center gap-1 flex-wrap">
+                                <span
+                                  className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
+                                    meta?.baseModel
+                                      ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                      : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  {meta?.baseModel || '베이스 모델 미지정'}
+                                </span>
+                                {loraVariant && (
+                                  <span
+                                    className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold uppercase ${
+                                      loraVariant === 'sft'
+                                        ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
+                                        : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
+                                    }`}
+                                  >
+                                    {loraVariant}
+                                  </span>
+                                )}
+                              </div>
                             </div>
 
                             <button
@@ -2465,6 +2541,7 @@ export const App: React.FC = () => {
                                       typeof recStrength === 'number' ? String(recStrength) : ''
                                     );
                                     setEditLoraBaseModel(meta?.baseModel || '');
+                                    setEditLoraVariant(normalizeModelVariantTag(meta?.modelVariant) || '');
                                     setEditLoraSourceUrl(meta?.sourceUrl || '');
                                     setEditLoraNotes(meta?.notes || '');
                                   }}
@@ -2544,6 +2621,32 @@ export const App: React.FC = () => {
                                       placeholder="예: Illustrious, Pony, Flux.1 D"
                                       className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
                                     />
+                                    <div className="grid grid-cols-3 gap-1 mt-1">
+                                      {(
+                                        [
+                                          { id: '', label: '자동' },
+                                          { id: 'base', label: 'base' },
+                                          { id: 'sft', label: 'sft' },
+                                        ] as const
+                                      ).map((opt) => (
+                                        <button
+                                          key={opt.id || 'auto'}
+                                          type="button"
+                                          onClick={() => setEditLoraVariant(opt.id)}
+                                          className={`h-6 rounded-md text-[10px] font-mono font-semibold border transition-colors ${
+                                            editLoraVariant === opt.id
+                                              ? opt.id === 'sft'
+                                                ? 'bg-amber-500 border-amber-500 text-white'
+                                                : opt.id === 'base'
+                                                  ? 'bg-sky-500 border-sky-500 text-white'
+                                                  : 'bg-slate-700 border-slate-700 text-white dark:bg-white/20 dark:border-white/30'
+                                              : 'border-slate-200 dark:border-white/12 text-slate-600 dark:text-slate-300'
+                                          }`}
+                                        >
+                                          {opt.label}
+                                        </button>
+                                      ))}
+                                    </div>
                                   </div>
                                 </div>
                                 <div>
@@ -2953,11 +3056,25 @@ export const App: React.FC = () => {
               {(studio?.models || []).filter((m) => {
                 const q = modelPickerSearch.trim().toLowerCase();
                 if (!q) return true;
-                return `${m.name} ${m.originalFileName || ''} ${m.checkpointPath || ''} ${m.ditModelPath || ''}`
+                const mv =
+                  normalizeModelVariantTag(m.modelVariant) ||
+                  inferModelVariantTag({
+                    name: m.name,
+                    filePath: m.ditModelPath || m.checkpointPath,
+                    tags: m.tags,
+                  });
+                return `${m.name} ${mv || ''} ${(m.tags || []).join(' ')} ${m.originalFileName || ''} ${m.checkpointPath || ''} ${m.ditModelPath || ''}`
                   .toLowerCase()
                   .includes(q);
               }).map((m) => {
                 const isSel = m.id === selectedModel?.id && studio?.imageBackend === 'sd';
+                const mVariant =
+                  normalizeModelVariantTag(m.modelVariant) ||
+                  inferModelVariantTag({
+                    name: m.name,
+                    filePath: m.ditModelPath || m.checkpointPath,
+                    tags: m.tags,
+                  });
                 return (
                   <div
                     key={m.id}
@@ -2973,9 +3090,22 @@ export const App: React.FC = () => {
                         normalizeModelMatchKey(m.originalFileName) !== normalizeModelMatchKey(m.name) && (
                           <p className="text-[9.5px] font-mono text-slate-400 truncate">{m.originalFileName}</p>
                         )}
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {m.kind.toUpperCase()} {m.weightType ? `· ${m.weightType}` : ''}
-                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {m.kind.toUpperCase()} {m.weightType ? `· ${m.weightType}` : ''}
+                        </span>
+                        {mVariant && (
+                          <span
+                            className={`px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold uppercase ${
+                              mVariant === 'sft'
+                                ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
+                                : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
+                            }`}
+                          >
+                            {mVariant}
+                          </span>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button

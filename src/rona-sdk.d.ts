@@ -238,6 +238,7 @@ export interface RonaSdModelSummary {
   vramBudgetMb?: number;
   tags?: string[];
   originalFileName?: string;
+  modelVariant?: 'base' | 'sft';
 }
 
 export interface RonaLoraMetadataEntry {
@@ -245,6 +246,7 @@ export interface RonaLoraMetadataEntry {
   preferredWeight?: number;
   recommendedStrength?: number;
   baseModel?: string;
+  modelVariant?: 'base' | 'sft';
   displayName?: string;
   notes?: string;
   sourceUrl?: string;
@@ -271,7 +273,7 @@ export interface RonaSdStudioSnapshot {
   denoisingStrength: number;
   activeLoras: RonaLoraInput[];
   models: RonaSdModelSummary[];
-  vaultFiles: Array<{ path: string; name: string; sizeBytes: number; category: string; displayName?: string }>;
+  vaultFiles: Array<{ path: string; name: string; sizeBytes: number; category: string; displayName?: string; modelVariant?: 'base' | 'sft' }>;
   loraMetadata: Record<string, RonaLoraMetadataEntry>;
   backendAccelerator?: string;
   hexagonDevices?: string;
@@ -365,6 +367,7 @@ export interface RonaCharacterSummary {
   avatar?: string;
   tags?: string[];
   originalFileName?: string;
+  modelVariant?: 'base' | 'sft';
 }
 
 export interface RonaActiveChatContext {
@@ -555,7 +558,7 @@ export interface RonaSdk {
     listSdVault: () => Promise<{
       models: RonaSdModelSummary[];
       selectedModelId: string;
-      vaultFiles: Array<{ path: string; name: string; sizeBytes: number; category: string; displayName?: string }>;
+      vaultFiles: Array<{ path: string; name: string; sizeBytes: number; category: string; displayName?: string; modelVariant?: 'base' | 'sft' }>;
       loraMetadata: Record<string, RonaLoraMetadataEntry>;
     }>;
     pickSdFile: (opts?: {
