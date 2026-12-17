@@ -106,8 +106,8 @@ export function resolveLoraMetadata(
     (typeof hostHit?.baseModel === 'string' && hostHit.baseModel.trim()) ||
     undefined;
   const displayName =
-    (typeof localHit?.displayName === 'string' && localHit.displayName.trim()) ||
     (typeof hostHit?.displayName === 'string' && hostHit.displayName.trim()) ||
+    (typeof localHit?.displayName === 'string' && localHit.displayName.trim()) ||
     undefined;
   const notes =
     (typeof localHit?.notes === 'string' && localHit.notes.trim()) ||
@@ -131,9 +131,11 @@ export function resolveLoraMetadata(
 export function resolveLoraDisplayName(
   ref: LoraRef,
   meta: RonaLoraMetadataEntry | null | undefined,
-  activeLoras?: RonaLoraInput[]
+  activeLoras?: RonaLoraInput[],
+  vaultDisplayName?: string
 ): string {
   if (meta?.displayName?.trim()) return meta.displayName.trim();
+  if (vaultDisplayName?.trim()) return vaultDisplayName.trim();
   const refPathKey = normalizeModelMatchKey(ref.path || ref.fileName);
   if (refPathKey && Array.isArray(activeLoras)) {
     const matched = activeLoras.find(

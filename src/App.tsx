@@ -511,6 +511,8 @@ export const App: React.FC = () => {
 
   // Model Picker Sheet
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [modelPickerSearch, setModelPickerSearch] = useState('');
+  const [loraPickerSearch, setLoraPickerSearch] = useState('');
   const [addingModelKind, setAddingModelKind] = useState<'checkpoint' | 'dit'>('checkpoint');
   const [newModelName, setNewModelName] = useState('');
   const [newModelPath, setNewModelPath] = useState('');
@@ -636,6 +638,27 @@ export const App: React.FC = () => {
     });
   }, [loadStudioAll]);
 
+  // Pick up Model Hub renames (main model / LoRA display names) when returning to Lana.
+  useEffect(() => {
+    let timer: number | undefined;
+    const refresh = () => {
+      if (generating || document.visibilityState === 'hidden') return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void loadStudioAll(false), 250);
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [generating, loadStudioAll]);
+
+  useEffect(() => {
+    if (modelPickerOpen || loraPickerOpen) void loadStudioAll(false);
+  }, [modelPickerOpen, loraPickerOpen, loadStudioAll]);
+
   // Korean Danbooru tag autocomplete for last comma-separated token
   useEffect(() => {
     if (!window.rona) return;
@@ -681,6 +704,19 @@ export const App: React.FC = () => {
       null
     );
   }, [studio]);
+
+  const loadedModelDisplayName = useMemo(() => {
+    const raw = (engineStatus?.sdLoadedModel || '').trim();
+    if (!raw) return '';
+    const rawKey = normalizeModelMatchKey(raw);
+    const matched = (studio?.models || []).find((m) => {
+      const keys = [m.name, m.originalFileName, m.checkpointPath, m.ditModelPath]
+        .map((v) => normalizeModelMatchKey(v))
+        .filter(Boolean);
+      return (rawKey && keys.includes(rawKey)) || m.name.trim().toLowerCase() === raw.toLowerCase();
+    });
+    return matched?.name || raw;
+  }, [engineStatus?.sdLoadedModel, studio?.models]);
 
   const vaultLoras = useMemo(
     () => (studio?.vaultFiles || []).filter((f) => f.category === 'loras'),
@@ -1141,7 +1177,7 @@ export const App: React.FC = () => {
                   Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
                 </h1>
                 <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30">
-                  OTA v1.0.5
+                  OTA v1.0.6
                 </span>
               </div>
               <p
@@ -1150,7 +1186,7 @@ export const App: React.FC = () => {
               >
                 {engineStatus?.sdRunning
                   ? `엔진 가동 중 (${summarizeBackendBadge(engineStatus.sdActiveBackend) || 'OpenCL/Vulkan'})${
-                      engineStatus.sdLoadedModel ? ` · ${engineStatus.sdLoadedModel}` : ''
+                      engineStatus.sdLoadedModel ? ` · ${loadedModelDisplayName}` : ''
                     }`
                   : `내장 SD OpenCL/Vulkan 엔진 대기 중${
                       engineStatus?.freeRamGB ? ` · 여유 RAM ${engineStatus.freeRamGB.toFixed(1)}GB` : ''
@@ -1981,8 +2017,23 @@ export const App: React.FC = () => {
                   </div>
 
                   {vaultLoras.length > 0 ? (
+                    <div className="space-y-1.5">
+                    <input
+                      type="text"
+                      value={loraPickerSearch}
+                      onChange={(e) => setLoraPickerSearch(e.target.value)}
+                      placeholder="LoRA 표시명 · 원본 파일명 · 베이스 모델 검색..."
+                      className={`w-full h-8 px-2.5 text-[11px] ${inputSurfaceCls}`}
+                    />
                     <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
-                      {vaultLoras.map((lf) => {
+                      {vaultLoras.filter((lf) => {
+                        const q = loraPickerSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        const ref = { name: stripModelFileExtension(lf.name), path: lf.path, fileName: lf.name };
+                        const hm = resolveLoraMetadata(ref, studio?.loraMetadata, loraExtMetaMap);
+                        const dn = resolveLoraDisplayName(ref, hm, activeLoras, lf.displayName);
+                        return `${dn} ${lf.name} ${lf.path} ${hm?.baseModel || ''}`.toLowerCase().includes(q);
+                      }).map((lf) => {
                         const fallbackName = stripModelFileExtension(lf.name);
                         const fMeta = resolveLoraMetadata(
                           { name: fallbackName, path: lf.path, fileName: lf.name },
@@ -1992,13 +2043,15 @@ export const App: React.FC = () => {
                         const displayName = resolveLoraDisplayName(
                           { name: fallbackName, path: lf.path, fileName: lf.name },
                           fMeta,
-                          activeLoras
+                          activeLoras,
+                          lf.displayName
                         );
                         const recStrength = fMeta?.preferredWeight ?? fMeta?.recommendedStrength;
                         const alreadyAdded = activeLoras.some(
                           (l) =>
                             (l.path || '').trim().toLowerCase() === lf.path.trim().toLowerCase() ||
-                            normalizeModelMatchKey(l.name) === normalizeModelMatchKey(displayName)
+                            normalizeModelMatchKey(l.name) === normalizeModelMatchKey(displayName) ||
+                            normalizeModelMatchKey(l.name) === normalizeModelMatchKey(fallbackName)
                         );
                         return (
                           <button
@@ -2018,6 +2071,9 @@ export const App: React.FC = () => {
                           >
                             <div className="min-w-0 space-y-0.5">
                               <p className="text-xs font-mono font-semibold truncate">{displayName}</p>
+                              {normalizeModelMatchKey(displayName) !== normalizeModelMatchKey(lf.name) && (
+                                <p className="text-[9.5px] font-mono text-slate-400 truncate">{lf.name}</p>
+                              )}
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span
                                   className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
@@ -2050,6 +2106,7 @@ export const App: React.FC = () => {
                           </button>
                         );
                       })}
+                    </div>
                     </div>
                   ) : (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 py-1">
@@ -2126,10 +2183,14 @@ export const App: React.FC = () => {
                       studio?.loraMetadata,
                       loraExtMetaMap
                     );
+                    const vaultLf = vaultLoras.find(
+                      (v) => l.path && v.path.trim().toLowerCase() === l.path.trim().toLowerCase()
+                    );
                     const displayName = resolveLoraDisplayName(
                       { id: l.id, name: l.name, path: l.path },
                       meta,
-                      activeLoras
+                      activeLoras,
+                      vaultLf?.displayName
                     );
                     const triggers = meta?.triggerWords || [];
                     const recStrength = meta?.preferredWeight ?? meta?.recommendedStrength;
@@ -2216,6 +2277,12 @@ export const App: React.FC = () => {
                               >
                                 {displayName}
                               </span>
+                              {l.path &&
+                                normalizeModelMatchKey(displayName) !== normalizeModelMatchKey(l.path) && (
+                                  <span className="block text-[9.5px] font-mono text-slate-400 truncate">
+                                    {l.path.split(/[\\/]/).pop()}
+                                  </span>
+                                )}
                               <span
                                 className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
                                   meta?.baseModel
@@ -2876,7 +2943,20 @@ export const App: React.FC = () => {
             </div>
 
             <div className="space-y-2">
-              {(studio?.models || []).map((m) => {
+              <input
+                type="text"
+                value={modelPickerSearch}
+                onChange={(e) => setModelPickerSearch(e.target.value)}
+                placeholder="모델 표시명 · 원본 파일명 검색..."
+                className={`w-full h-9 px-3 text-xs ${inputSurfaceCls}`}
+              />
+              {(studio?.models || []).filter((m) => {
+                const q = modelPickerSearch.trim().toLowerCase();
+                if (!q) return true;
+                return `${m.name} ${m.originalFileName || ''} ${m.checkpointPath || ''} ${m.ditModelPath || ''}`
+                  .toLowerCase()
+                  .includes(q);
+              }).map((m) => {
                 const isSel = m.id === selectedModel?.id && studio?.imageBackend === 'sd';
                 return (
                   <div
@@ -2889,6 +2969,10 @@ export const App: React.FC = () => {
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-bold truncate">{m.name}</p>
+                      {m.originalFileName &&
+                        normalizeModelMatchKey(m.originalFileName) !== normalizeModelMatchKey(m.name) && (
+                          <p className="text-[9.5px] font-mono text-slate-400 truncate">{m.originalFileName}</p>
+                        )}
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
                         {m.kind.toUpperCase()} {m.weightType ? `· ${m.weightType}` : ''}
                       </p>
