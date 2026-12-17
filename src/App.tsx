@@ -86,6 +86,11 @@ function summarizeBackendBadge(raw?: string): string {
   const clean = (raw || '').trim();
   if (!clean) return '';
   const head = clean.split('·')[0]?.trim() || clean;
+  if (/^hexagon|htp/i.test(head)) {
+    const htpMatch = head.match(/\((HTP[^)]+)\)/i);
+    if (htpMatch?.[1]) return `Hexagon NPU · ${htpMatch[1]}`;
+    return 'Hexagon NPU (HTP)';
+  }
   if (/^opencl/i.test(head)) {
     const adrenoMatch = head.match(/Adreno(?:\(TM\))?\s*([0-9A-Za-z]+)/i);
     if (adrenoMatch?.[1]) return `OpenCL · Adreno ${adrenoMatch[1]}`;
@@ -1389,9 +1394,9 @@ export const App: React.FC = () => {
           <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131620] p-5 space-y-4 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold">이미지 백엔드 & 내장 SD(OpenCL/Vulkan) 가속</h2>
+                <h2 className="text-sm font-bold">이미지 백엔드 & 내장 SD(Hexagon NPU/OpenCL/Vulkan) 가속</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  네이티브 OpenCL/Vulkan 엔진 및 메모리 오프로딩 정책을 제어합니다.
+                  네이티브 Hexagon NPU · OpenCL · Vulkan 엔진 및 메모리 오프로딩 정책을 제어합니다.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1447,14 +1452,15 @@ export const App: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-white/10 text-xs">
               <div className="space-y-1">
-                <label className="font-semibold block">네이티브 GPU 백엔드 가속기</label>
+                <label className="font-semibold block">네이티브 가속 백엔드</label>
                 <select
                   value={studio?.backendAccelerator || 'auto'}
                   onChange={(e) => void commitParamPatch({ backendAccelerator: e.target.value })}
                   className="w-full h-10 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-3"
                 >
-                  <option value="auto">자동 선택 (Adreno OpenCL / Vulkan)</option>
-                  <option value="opencl">OpenCL 우선</option>
+                  <option value="auto">자동 선택 (Hexagon NPU / Adreno OpenCL / Vulkan)</option>
+                  <option value="hexagon">Hexagon NPU 우선 (HTP · OpenCL 폴백)</option>
+                  <option value="opencl">OpenCL 우선 (Adreno GPU)</option>
                   <option value="vulkan">Vulkan 우선</option>
                   <option value="cpu">CPU 안전 모드</option>
                 </select>
@@ -1473,6 +1479,61 @@ export const App: React.FC = () => {
                 />
               </div>
             </div>
+
+            {studio?.hasHexagon !== false &&
+              ['auto', 'default', 'hexagon', 'npu'].includes((studio?.backendAccelerator || 'auto').toLowerCase()) && (() => {
+                const availableHtp =
+                  studio?.detectedHtpDevices && studio.detectedHtpDevices.length > 0
+                    ? studio.detectedHtpDevices
+                    : ['HTP0', 'HTP1', 'HTP2', 'HTP3'];
+                const selectedTokens = (studio?.hexagonDevices || '')
+                  .toUpperCase()
+                  .split(/[,&+\s]+/)
+                  .filter((t) => /^HTP[0-3]$/.test(t));
+                const activeHtp = selectedTokens.length > 0 ? selectedTokens : [availableHtp[0] || 'HTP0'];
+                const toggleHtp = (dev: string) => {
+                  const has = activeHtp.includes(dev);
+                  const next = has
+                    ? activeHtp.filter((d) => d !== dev)
+                    : [...activeHtp, dev].sort();
+                  const finalList = next.length > 0 ? next : [availableHtp[0] || 'HTP0'];
+                  void commitParamPatch({ hexagonDevices: finalList.join(',') });
+                };
+                return (
+                  <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-white/10 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">Hexagon NPU 장치 (HTP0~HTP3)</span>
+                      <span className="text-[10.5px] text-slate-500">
+                        {studio?.detectedHtpDevices?.length
+                          ? `감지됨: ${studio.detectedHtpDevices.join(', ')}`
+                          : '기본: HTP0'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {availableHtp.map((dev) => {
+                        const isSel = activeHtp.includes(dev);
+                        return (
+                          <button
+                            key={dev}
+                            type="button"
+                            onClick={() => toggleHtp(dev)}
+                            className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors ${
+                              isSel
+                                ? 'bg-[#29B6F6] border-[#29B6F6] text-white'
+                                : 'border-slate-200 dark:border-white/12 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {dev}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                      안전 기본값은 HTP0 단일 세션이며, 멀티 HTP 또는 HTP 초기화 실패 시 HTP0 → Adreno OpenCL로 자동 폴백됩니다.
+                    </p>
+                  </div>
+                );
+              })()}
 
             <div className="space-y-2 pt-1">
               {(
