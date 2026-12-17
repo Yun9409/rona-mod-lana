@@ -1,0 +1,185 @@
+import React, { useEffect, useRef, useState } from 'react';
+
+export function stripLeadingZerosNumericDraft(raw: string): string {
+  return raw.replace(/^(-?)0+(\d)/, '$1$2');
+}
+
+export function normalizeNumericDraftInput(raw: string, allowNegative = true): string {
+  let normalized = raw
+    .replace(/[−–—－]/g, '-')
+    .replace(/．/g, '.')
+    .replace(/^\+/, '');
+  if (allowNegative) {
+    if (/^\d*\.?\d*-$/.test(normalized) && normalized !== '-') {
+      normalized = `-${normalized.slice(0, -1)}`;
+    } else if (/^-\d*\.?\d*-$/.test(normalized)) {
+      normalized = normalized.slice(1, -1);
+    }
+  }
+  return stripLeadingZerosNumericDraft(normalized);
+}
+
+interface NumericInputProps {
+  value: number;
+  onChange: (next: number) => void;
+  min?: number;
+  max?: number;
+  roundMultiple?: number;
+  allowMinusOne?: boolean;
+  allowNegative?: boolean;
+  allowFloat?: boolean;
+  fallbackOnEmpty?: number;
+  placeholder?: string;
+  className?: string;
+  ariaLabel?: string;
+  disabled?: boolean;
+}
+
+export const NumericInput: React.FC<NumericInputProps> = ({
+  value,
+  onChange,
+  min,
+  max,
+  roundMultiple,
+  allowMinusOne = false,
+  allowNegative = false,
+  allowFloat = false,
+  fallbackOnEmpty = 0,
+  placeholder,
+  className = '',
+  ariaLabel,
+  disabled = false,
+}) => {
+  const canBeNegative = Boolean(allowNegative || allowMinusOne || (min !== undefined && min < 0));
+  const [draft, setDraft] = useState<string>(() => String(value));
+  const [focused, setFocused] = useState(false);
+
+  const focusedRef = useRef(false);
+  const draftRef = useRef(draft);
+  const valueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
+
+  draftRef.current = draft;
+  valueRef.current = value;
+  onChangeRef.current = onChange;
+
+  useEffect(() => {
+    if (!focused) {
+      const nextStr = String(value);
+      setDraft(nextStr);
+      draftRef.current = nextStr;
+    }
+  }, [value, focused]);
+
+  const clampValue = (n: number): number => {
+    if (allowMinusOne && n === -1) return -1;
+    let res = allowFloat ? n : Math.trunc(n);
+    if (!allowFloat && roundMultiple && roundMultiple > 1) {
+      res = Math.round(res / roundMultiple) * roundMultiple;
+    }
+    if (min !== undefined && res < min) res = min;
+    if (max !== undefined && res > max) res = max;
+    return res;
+  };
+
+  const clampRef = useRef(clampValue);
+  clampRef.current = clampValue;
+
+  useEffect(() => {
+    return () => {
+      if (!focusedRef.current) return;
+      const trimmed = draftRef.current.trim();
+      if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') {
+        return;
+      }
+      const parsed = Number(trimmed);
+      if (!Number.isFinite(parsed)) return;
+      const clamped = clampRef.current(parsed);
+      if (clamped !== valueRef.current) {
+        onChangeRef.current(clamped);
+      }
+    };
+  }, []);
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = normalizeNumericDraftInput(e.target.value, canBeNegative);
+    if (!canBeNegative && raw.includes('-')) {
+      return;
+    }
+    const isValidDraft = canBeNegative
+      ? raw === '' ||
+        raw === '-' ||
+        (allowFloat && (raw === '.' || raw === '-.' || /^-?\d*\.?\d*$/.test(raw))) ||
+        /^-?\d+$/.test(raw)
+      : raw === '' ||
+        (allowFloat && (raw === '.' || /^\d*\.?\d*$/.test(raw))) ||
+        /^\d+$/.test(raw);
+    if (isValidDraft) {
+      setDraft(raw);
+      draftRef.current = raw;
+      if (raw !== '' && raw !== '-' && raw !== '.' && raw !== '-.') {
+        const parsed = Number(raw);
+        if (Number.isFinite(parsed)) {
+          const cleanParsed = Object.is(parsed, -0) ? 0 : parsed;
+          if (allowMinusOne && cleanParsed === -1) {
+            onChange(-1);
+          } else if (
+            (min === undefined || cleanParsed >= min) &&
+            (max === undefined || cleanParsed <= max)
+          ) {
+            const normalized = allowFloat
+              ? cleanParsed
+              : roundMultiple && roundMultiple > 1
+                ? Math.round(cleanParsed / roundMultiple) * roundMultiple
+                : Math.trunc(cleanParsed);
+            onChange(Object.is(normalized, -0) ? 0 : normalized);
+          }
+        }
+      }
+    }
+  };
+
+  const handleBlur = () => {
+    setFocused(false);
+    focusedRef.current = false;
+    const trimmed = draft.trim();
+    if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') {
+      const next = allowMinusOne && fallbackOnEmpty === -1 ? -1 : clampValue(fallbackOnEmpty);
+      onChange(next);
+      const nextStr = String(next);
+      setDraft(nextStr);
+      draftRef.current = nextStr;
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      const prevStr = String(value);
+      setDraft(prevStr);
+      draftRef.current = prevStr;
+      return;
+    }
+    const clamped = clampValue(parsed);
+    onChange(clamped);
+    const clampedStr = String(clamped);
+    setDraft(clampedStr);
+    draftRef.current = clampedStr;
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode={canBeNegative ? 'text' : allowFloat ? 'decimal' : 'numeric'}
+      value={draft}
+      disabled={disabled}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      onFocus={() => {
+        setFocused(true);
+        focusedRef.current = true;
+      }}
+      onChange={handleChange}
+      onBlur={handleBlur}
+      className={className}
+    />
+  );
+};

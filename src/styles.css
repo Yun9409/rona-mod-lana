@@ -1,27 +1,50 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   /* Arona Light Theme Tokens */
   color-scheme: light;
   accent-color: #29B6F6;
+  --lana-bg: #FFFFFF;
+  --lana-surface: #F4F9FD;
+  --lana-surface-elevated: #FFFFFF;
+  --lana-modal-bg: #FFFFFF;
+  --lana-text: #1E293B;
+  --lana-border: rgba(30, 41, 59, 0.10);
+
   --kora-accent: #29B6F6;
   --kora-accent-hover: #38BDF8;
+  --kora-accent-border: #0EA5E9;
+  --kora-accent-secondary: #38BDF8;
   --kora-accent-ink: #FFFFFF;
-  --kora-accent-text: #0284C7;
+  --kora-accent-text: #0EA5E9;
   --kora-accent-soft: rgba(41, 182, 246, 0.14);
-  --kora-border-hover: rgba(41, 182, 246, 0.42);
+  --kora-border-hover: rgba(41, 182, 246, 0.50);
+  --kora-danger: #FB7185;
+  --lana-track-bg: rgba(41, 182, 246, 0.22);
 }
 
 .dark {
   /* Plana Dark Theme Tokens */
   color-scheme: dark;
   accent-color: #F472B6;
+  --lana-bg: #0F1117;
+  --lana-surface: #181B24;
+  --lana-surface-elevated: #202431;
+  --lana-modal-bg: #0F1218;
+  --lana-text: #F1F5F9;
+  --lana-border: rgba(241, 245, 249, 0.10);
+
   --kora-accent: #F472B6;
-  --kora-accent-hover: #FB7185;
+  --kora-accent-hover: #E879F9;
+  --kora-accent-border: #F472B6;
+  --kora-accent-secondary: #E879F9;
   --kora-accent-ink: #1F0714;
   --kora-accent-text: #F472B6;
-  --kora-accent-soft: rgba(244, 114, 182, 0.15);
-  --kora-border-hover: rgba(244, 114, 182, 0.38);
+  --kora-accent-soft: rgba(244, 114, 182, 0.16);
+  --kora-border-hover: rgba(244, 114, 182, 0.48);
+  --kora-danger: #FB7185;
+  --lana-track-bg: rgba(244, 114, 182, 0.24);
 }
 
 html,
@@ -29,11 +52,12 @@ body,
 #root {
   height: 100%;
   margin: 0;
+  background-color: var(--lana-bg);
+  color: var(--lana-text);
   font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans KR", system-ui, sans-serif;
 }
 
 input[type="range"].lana-range-slider {
-  --lana-track-bg: rgba(148, 163, 184, 0.28);
   -webkit-appearance: none;
   appearance: none;
   accent-color: var(--kora-accent);
@@ -58,7 +82,7 @@ input[type="range"].lana-range-slider::-webkit-slider-runnable-track {
   background: linear-gradient(
     to right,
     var(--kora-accent) 0%,
-    var(--kora-accent) var(--lana-slider-progress, 50%),
+    var(--kora-accent-hover) var(--lana-slider-progress, 50%),
     var(--lana-track-bg) var(--lana-slider-progress, 50%),
     var(--lana-track-bg) 100%
   );
@@ -72,8 +96,8 @@ input[type="range"].lana-range-slider::-webkit-slider-thumb {
   margin-top: -5px;
   border-radius: 9999px;
   background: var(--kora-accent);
-  border: 2px solid var(--kora-accent-ink);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.24);
+  border: 2px solid var(--lana-bg);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
 }
 
 input[type="range"].lana-range-slider::-moz-range-track {
@@ -86,7 +110,7 @@ input[type="range"].lana-range-slider::-moz-range-track {
 input[type="range"].lana-range-slider::-moz-range-progress {
   height: 6px;
   border-radius: 9999px;
-  background: var(--kora-accent);
+  background: linear-gradient(to right, var(--kora-accent), var(--kora-accent-hover));
 }
 
 input[type="range"].lana-range-slider::-moz-range-thumb {
@@ -94,6 +118,6 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
   height: 16px;
   border-radius: 9999px;
   background: var(--kora-accent);
-  border: 2px solid var(--kora-accent-ink);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.24);
+  border: 2px solid var(--lana-bg);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
 }

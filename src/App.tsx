@@ -6,7 +6,9 @@ import {
   Cpu,
   Dices,
   Download,
-  FolderPlus,
+  Edit3,
+  ExternalLink,
+  GripVertical,
   Image as ImageIcon,
   Images,
   Layers,
@@ -24,12 +26,37 @@ import type {
   RonaEngineStatusSnapshot,
   RonaGalleryItem,
   RonaImageBackendInfo,
+  RonaImageGenerateRequest,
   RonaImageProgress,
   RonaLoraInput,
+  RonaLoraMetadataEntry,
   RonaSdModelSummary,
   RonaSdStudioSnapshot,
   RonaTagSuggestion,
 } from './rona-sdk';
+import { NumericInput, normalizeNumericDraftInput } from './components/NumericInput';
+import { useLongPressReorder } from './hooks/useLongPressReorder';
+import {
+  buildLocalLoraMetaKeys,
+  computeDynamicLoraSliderBounds,
+  filterEnabledPayloadLoras,
+  insertAllPromptTriggers,
+  isPromptTriggerIncluded,
+  normalizeHtpDevices,
+  normalizeLoraTriggerWords,
+  normalizeModelMatchKey,
+  resolveLoraDisplayName,
+  resolveLoraMetadata,
+  stepLoraWeight,
+  stripModelFileExtension,
+  toggleHtpDeviceSelection,
+  togglePromptTrigger,
+} from './utils/loraHelpers';
+import {
+  getSamplerOptionsForBackend,
+  getSchedulerOptionsForBackend,
+} from './utils/samplingOptions';
+import aronaRibbonIcon from './assets/lana-ribbon-arona.png';
 import planaRibbonIcon from './assets/lana-ribbon-plana.png';
 
 type StudioTab = 'generate' | 'presets_lora' | 'engine';
@@ -74,13 +101,13 @@ const RESOLUTION_PRESETS = [
   { label: '모바일 정방형 (768×768)', w: 768, h: 768 },
 ];
 
-const SAMPLERS = ['euler_a', 'euler', 'dpm++2m', 'dpm++2s_a', 'heun', 'lcm'];
-const SCHEDULERS = ['discrete', 'karras', 'exponential', 'sgm_uniform', 'simple'];
 const TRI_STATES = [
   { id: 'default', label: '기본' },
   { id: 'on', label: '켬' },
   { id: 'off', label: '끔' },
 ] as const;
+
+const LORA_EXT_META_STORAGE_KEY = 'lana_lora_meta_ext_v1';
 
 function summarizeBackendBadge(raw?: string): string {
   const clean = (raw || '').trim();
@@ -132,7 +159,7 @@ const LiveElapsedText: React.FC<{
     typeof reportedElapsedMs === 'number' && reportedElapsedMs > wallMs
       ? reportedElapsedMs
       : wallMs;
-  return <>{`${(effectiveMs / 1000).toFixed(1)}s`}</>;
+  return <>{`총 ${(effectiveMs / 1000).toFixed(1)}초`}</>;
 });
 
 const LanaRibbonMark: React.FC<{ className?: string }> = ({ className = 'w-8 h-8' }) => (
@@ -261,8 +288,21 @@ export const App: React.FC = () => {
   // Presets & LoRA
   const [presets, setPresets] = useState<PromptPreset[]>(DEFAULT_PRESETS);
   const [newPresetName, setNewPresetName] = useState('');
-  const [editingLoraTriggerKey, setEditingLoraTriggerKey] = useState<string | null>(null);
-  const [loraTriggerDraft, setLoraTriggerDraft] = useState('');
+  const [loraPickerOpen, setLoraPickerOpen] = useState(false);
+  const [newLoraInput, setNewLoraInput] = useState('');
+  const [newLoraWeightInput, setNewLoraWeightInput] = useState('1.0');
+  const [loraExtMetaMap, setLoraExtMetaMap] = useState<Record<string, RonaLoraMetadataEntry>>({});
+  const [loraWeightDrafts, setLoraWeightDrafts] = useState<Record<string, number>>({});
+  const loraWeightDraftsRef = useRef<Record<string, number>>({});
+  loraWeightDraftsRef.current = loraWeightDrafts;
+
+  const [editingLoraMetaId, setEditingLoraMetaId] = useState<string | null>(null);
+  const [editLoraDisplayName, setEditLoraDisplayName] = useState('');
+  const [editLoraTriggersText, setEditLoraTriggersText] = useState('');
+  const [editLoraRecStrength, setEditLoraRecStrength] = useState('');
+  const [editLoraBaseModel, setEditLoraBaseModel] = useState('');
+  const [editLoraSourceUrl, setEditLoraSourceUrl] = useState('');
+  const [editLoraNotes, setEditLoraNotes] = useState('');
 
   // Model Picker Sheet
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
@@ -286,48 +326,63 @@ export const App: React.FC = () => {
     timingSummary?: string;
   } | null>(null);
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
-  const loraSyncTimerRef = useRef<number | null>(null);
-  const pendingLorasRef = useRef<RonaLoraInput[] | null>(null);
 
-  const loadStudioAll = useCallback(async (hydrateInputs = false) => {
-    if (!window.rona) return;
-    try {
-      const [info, snap, st, bks, gal, savedPresets, savedDraft] = await Promise.all([
-        window.rona.info.get(),
-        window.rona.images.getStudioState(),
-        window.rona.models.getStatus(),
-        window.rona.images.listBackends(),
-        window.rona.gallery.list({ limit: 12 }),
-        window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
-        window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
-      ]);
-      document.documentElement.classList.toggle('dark', info.theme === 'dark');
-      setStudio(snap);
-      setEngineStatus(st);
-      setBackends(bks || []);
-      setRecentGallery(gal || []);
-      if (Array.isArray(savedPresets) && savedPresets.length > 0) {
-        const customOnly = savedPresets.filter((p) => !p.builtin);
-        setPresets([...DEFAULT_PRESETS, ...customOnly]);
-      }
-      if (hydrateInputs && snap) {
-        setWidth(snap.width || 832);
-        setHeight(snap.height || 1216);
-        setSteps(snap.steps || 24);
-        setCfgScale(snap.cfgScale ?? 6.0);
-        setSampler(snap.sampler || 'euler_a');
-        setScheduler(snap.scheduler || 'karras');
-        setSeed(snap.seed ?? -1);
-        if (snap.negativePrompt) setNegativePrompt(snap.negativePrompt);
-        if (savedDraft?.prompt) setPrompt(savedDraft.prompt);
-      }
-    } catch (err) {
-      setNotice({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Lana 스튜디오 상태를 불러오지 못했습니다.',
-      });
+  const studioRef = useRef<RonaSdStudioSnapshot | null>(null);
+  studioRef.current = studio;
+
+  const hydrateStudioInputs = useCallback((snap: RonaSdStudioSnapshot) => {
+    setWidth(snap.width || 832);
+    setHeight(snap.height || 1216);
+    setSteps(snap.steps || 24);
+    setCfgScale(snap.cfgScale ?? 6.0);
+    setSampler(snap.sampler || 'default');
+    setScheduler(snap.scheduler || 'default');
+    setSeed(snap.seed ?? -1);
+    if (typeof snap.negativePrompt === 'string') setNegativePrompt(snap.negativePrompt);
+    if (typeof snap.denoisingStrength === 'number' && Number.isFinite(snap.denoisingStrength)) {
+      setDenoise(snap.denoisingStrength);
     }
   }, []);
+
+  const loadStudioAll = useCallback(
+    async (hydrateInputs = false) => {
+      if (!window.rona) return;
+      try {
+        const [info, snap, st, bks, gal, savedPresets, savedDraft, savedLoraExt] = await Promise.all([
+          window.rona.info.get(),
+          window.rona.images.getStudioState(),
+          window.rona.models.getStatus(),
+          window.rona.images.listBackends(),
+          window.rona.gallery.list({ limit: 12 }),
+          window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
+          window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
+          window.rona.storage.get<Record<string, RonaLoraMetadataEntry>>(LORA_EXT_META_STORAGE_KEY),
+        ]);
+        document.documentElement.classList.toggle('dark', info.theme === 'dark');
+        setStudio(snap);
+        setEngineStatus(st);
+        setBackends(bks || []);
+        setRecentGallery(gal || []);
+        if (savedLoraExt && typeof savedLoraExt === 'object' && !Array.isArray(savedLoraExt)) {
+          setLoraExtMetaMap(savedLoraExt);
+        }
+        if (Array.isArray(savedPresets) && savedPresets.length > 0) {
+          const customOnly = savedPresets.filter((p) => !p.builtin);
+          setPresets([...DEFAULT_PRESETS, ...customOnly]);
+        }
+        if (hydrateInputs && snap) {
+          hydrateStudioInputs(snap);
+          if (savedDraft?.prompt) setPrompt(savedDraft.prompt);
+        }
+      } catch (err) {
+        setNotice({
+          kind: 'error',
+          text: err instanceof Error ? err.message : 'Lana 스튜디오 상태를 불러오지 못했습니다.',
+        });
+      }
+    },
+    [hydrateStudioInputs]
+  );
 
   useEffect(() => {
     void loadStudioAll(true);
@@ -364,7 +419,11 @@ export const App: React.FC = () => {
     if (!window.rona) return;
     try {
       const next = await window.rona.images.updateStudioState(patch);
-      setStudio(next);
+      const mergedNext: RonaSdStudioSnapshot =
+        typeof patch.hexagonDevices === 'string' && !next.hexagonDevices && !next.selectedModelId
+          ? { ...next, hexagonDevices: patch.hexagonDevices }
+          : next;
+      setStudio(mergedNext);
     } catch {
       // Non-fatal sync
     }
@@ -383,6 +442,69 @@ export const App: React.FC = () => {
     () => (studio?.vaultFiles || []).filter((f) => f.category === 'loras'),
     [studio]
   );
+
+  const activeLoras = useMemo(() => studio?.activeLoras || [], [studio]);
+  const enabledLoraCount = useMemo(
+    () => activeLoras.filter((l) => l.enabled !== false).length,
+    [activeLoras]
+  );
+
+  const samplerOptions = useMemo(
+    () => getSamplerOptionsForBackend(studio?.imageBackend, sampler),
+    [studio?.imageBackend, sampler]
+  );
+
+  const schedulerOptions = useMemo(
+    () => getSchedulerOptionsForBackend(studio?.imageBackend, scheduler),
+    [studio?.imageBackend, scheduler]
+  );
+
+  const updateActiveLoras = useCallback(
+    (nextLoras: RonaLoraInput[]) => {
+      setStudio((prev) => (prev ? { ...prev, activeLoras: nextLoras } : prev));
+      void commitParamPatch({ activeLoras: nextLoras });
+    },
+    [commitParamPatch]
+  );
+
+  const flushLoraWeightDraft = useCallback(
+    (loraId?: string): RonaLoraInput[] | null => {
+      const drafts = loraWeightDraftsRef.current;
+      const keys = loraId ? (loraId in drafts ? [loraId] : []) : Object.keys(drafts);
+      if (keys.length === 0) return null;
+      const curLoras = studioRef.current?.activeLoras || [];
+      let changed = false;
+      const nextLoras = curLoras.map((item, i) => {
+        const key = item.id || `${item.name}-${i}`;
+        if (
+          keys.includes(key) &&
+          typeof drafts[key] === 'number' &&
+          Number.isFinite(drafts[key]) &&
+          drafts[key] !== item.weight
+        ) {
+          changed = true;
+          return { ...item, weight: drafts[key] };
+        }
+        return item;
+      });
+      setLoraWeightDrafts((prev) => {
+        const copy = { ...prev };
+        for (const k of keys) delete copy[k];
+        return copy;
+      });
+      if (changed) {
+        updateActiveLoras(nextLoras);
+        return nextLoras;
+      }
+      return null;
+    },
+    [updateActiveLoras]
+  );
+
+  const loraDragReorder = useLongPressReorder(activeLoras, updateActiveLoras, {
+    delayMs: 280,
+    moveThresholdPx: 8,
+  });
 
   const handleApplyTagSuggestion = (tag: string) => {
     const parts = prompt.split(',');
@@ -422,22 +544,19 @@ export const App: React.FC = () => {
     setGenerating(true);
     setProgress({ phase: 'SD 엔진 준비 중...', percent: 3 });
 
-    if (loraSyncTimerRef.current !== null) {
-      window.clearTimeout(loraSyncTimerRef.current);
-      loraSyncTimerRef.current = null;
-    }
-    const effectiveLoras = pendingLorasRef.current ?? studio?.activeLoras;
-    if (pendingLorasRef.current) {
-      pendingLorasRef.current = null;
-      void commitParamPatch({ activeLoras: effectiveLoras });
-    }
+    const flushedLoras = flushLoraWeightDraft();
+    const effectiveLoras = flushedLoras ?? studioRef.current?.activeLoras ?? [];
+    const payloadLoras = filterEnabledPayloadLoras(effectiveLoras);
+
     void window.rona.storage.set('lana_draft_v1', { prompt, negativePrompt }).catch(() => undefined);
 
     try {
+      const reqBackend =
+        (studio?.imageBackend as RonaImageGenerateRequest['backend']) || 'sd';
       const res = await window.rona.images.generate({
         prompt,
         negativePrompt,
-        backend: (studio?.imageBackend as 'sd') || 'sd',
+        backend: reqBackend,
         modelId: selectedModel?.id,
         width,
         height,
@@ -446,7 +565,7 @@ export const App: React.FC = () => {
         seed,
         sampler,
         scheduler,
-        loras: effectiveLoras,
+        loras: payloadLoras,
         initImageDataUrl: initImage || undefined,
         denoisingStrength: initImage ? denoise : undefined,
         saveToGallery: true,
@@ -488,74 +607,125 @@ export const App: React.FC = () => {
     setProgress(null);
   };
 
-  const handleToggleLora = async (loraFile: { name: string; path: string }) => {
-    if (!studio) return;
-    const cleanName = loraFile.name.replace(/\.(safetensors|ckpt|pt|bin|gguf)$/i, '');
-    const existing = studio.activeLoras.find(
-      (l) => l.path === loraFile.path || l.name === cleanName
+  const handleAddLoraToStack = (
+    nameOrPath: string,
+    weightVal?: number,
+    explicitPath?: string,
+    options?: { useRecommendedIfDefault?: boolean }
+  ) => {
+    const clean = nameOrPath.trim();
+    const resolvedPath = (explicitPath || clean).trim();
+    if (!clean && !resolvedPath) return;
+
+    const fallbackName = clean
+      ? stripModelFileExtension(clean)
+      : stripModelFileExtension(resolvedPath);
+    const meta = resolveLoraMetadata(
+      { name: fallbackName, path: resolvedPath },
+      studio?.loraMetadata,
+      loraExtMetaMap
     );
-    const meta =
-      studio.loraMetadata[loraFile.path] ||
-      studio.loraMetadata[loraFile.name] ||
-      studio.loraMetadata[cleanName];
-    const nextLoras: RonaLoraInput[] = existing
-      ? studio.activeLoras.filter((l) => l !== existing)
-      : [
-          ...studio.activeLoras,
-          {
-            id: `lora-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            name: cleanName,
-            path: loraFile.path,
-            weight: meta?.preferredWeight ?? 0.8,
-            enabled: true,
-          },
-        ];
-    pendingLorasRef.current = null;
-    setStudio((prev) => (prev ? { ...prev, activeLoras: nextLoras } : prev));
-    await commitParamPatch({ activeLoras: nextLoras });
+    const displayName = resolveLoraDisplayName(
+      { name: fallbackName, path: resolvedPath },
+      meta,
+      activeLoras
+    );
+
+    const recStrength = meta?.preferredWeight ?? meta?.recommendedStrength;
+    const useRec =
+      (weightVal === undefined || options?.useRecommendedIfDefault) &&
+      typeof recStrength === 'number' &&
+      Number.isFinite(recStrength);
+    const w = useRec
+      ? recStrength
+      : typeof weightVal === 'number' && Number.isFinite(weightVal)
+        ? weightVal
+        : 1;
+
+    const newItem: RonaLoraInput = {
+      id: `lora-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      name: displayName,
+      path: resolvedPath || clean,
+      weight: w,
+      enabled: true,
+    };
+    updateActiveLoras([...activeLoras, newItem]);
   };
 
-  const flushPendingLoraSync = useCallback(() => {
-    if (loraSyncTimerRef.current !== null) {
-      window.clearTimeout(loraSyncTimerRef.current);
-      loraSyncTimerRef.current = null;
-    }
-    if (pendingLorasRef.current) {
-      const toCommit = pendingLorasRef.current;
-      pendingLorasRef.current = null;
-      void commitParamPatch({ activeLoras: toCommit });
-    }
-  }, [commitParamPatch]);
+  const handleSaveLoraEditorMeta = async (
+    lora: RonaLoraInput,
+    idx: number,
+    existingMeta: RonaLoraMetadataEntry | null
+  ) => {
+    if (!window.rona) return;
+    const words = normalizeLoraTriggerWords(editLoraTriggersText);
+    const parsedRec = editLoraRecStrength.trim() ? Number(editLoraRecStrength.trim()) : NaN;
+    const validRec = Number.isFinite(parsedRec) ? parsedRec : undefined;
+    const cleanBase = editLoraBaseModel.trim() || undefined;
+    const cleanDisplayName = editLoraDisplayName.trim() || undefined;
+    const cleanSourceUrl = editLoraSourceUrl.trim() || undefined;
+    const cleanNotes = editLoraNotes.trim() || undefined;
 
-  const handleUpdateLoraWeight = (idx: number, weight: number) => {
-    setStudio((prev) => {
-      if (!prev) return prev;
-      const nextLoras = prev.activeLoras.map((l, i) => (i === idx ? { ...l, weight } : l));
-      pendingLorasRef.current = nextLoras;
-      return { ...prev, activeLoras: nextLoras };
+    const nextEntry: RonaLoraMetadataEntry = {
+      triggerWords: words,
+      ...(validRec !== undefined ? { preferredWeight: validRec, recommendedStrength: validRec } : {}),
+      ...(cleanBase ? { baseModel: cleanBase } : {}),
+      ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
+      ...(cleanSourceUrl ? { sourceUrl: cleanSourceUrl } : {}),
+      ...(cleanNotes ? { notes: cleanNotes } : {}),
+    };
+
+    const metaKey = lora.path || lora.name;
+    const nextExtMap = { ...loraExtMetaMap };
+    const localKeys = buildLocalLoraMetaKeys({
+      id: lora.id,
+      name: cleanDisplayName || lora.name,
+      path: lora.path,
     });
-    if (loraSyncTimerRef.current !== null) {
-      window.clearTimeout(loraSyncTimerRef.current);
+    for (const k of localKeys) {
+      nextExtMap[k] = nextEntry;
     }
-    loraSyncTimerRef.current = window.setTimeout(() => {
-      loraSyncTimerRef.current = null;
-      if (pendingLorasRef.current) {
-        const toCommit = pendingLorasRef.current;
-        pendingLorasRef.current = null;
-        void commitParamPatch({ activeLoras: toCommit });
+    setLoraExtMetaMap(nextExtMap);
+
+    try {
+      await Promise.all([
+        window.rona.models.saveLoraMeta(metaKey, {
+          triggerWords: words,
+          preferredWeight: validRec,
+          baseModel: cleanBase,
+          displayName: cleanDisplayName ?? existingMeta?.displayName,
+          sourceUrl: cleanSourceUrl ?? existingMeta?.sourceUrl,
+          notes: cleanNotes ?? existingMeta?.notes,
+        }),
+        window.rona.storage.set(LORA_EXT_META_STORAGE_KEY, nextExtMap),
+      ]);
+
+      if (cleanDisplayName && cleanDisplayName !== lora.name) {
+        const nextLoras = activeLoras.map((item, i) =>
+          i === idx ? { ...item, name: cleanDisplayName } : item
+        );
+        updateActiveLoras(nextLoras);
       }
-    }, 180);
+
+      setEditingLoraMetaId(null);
+      await loadStudioAll(false);
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'LoRA 메타데이터 저장 실패',
+      });
+    }
   };
 
   const handlePickVaultFileForSlot = async (
-    category: 'checkpoints' | 'loras' | 'vae' | 'encoders',
+    category: 'checkpoints' | 'vae' | 'encoders',
     setter?: (path: string, name: string) => void
   ) => {
     if (!window.rona) return;
     try {
       const res = await window.rona.models.pickSdFile({
         category,
-        multiple: category === 'loras',
+        multiple: false,
       });
       const first = res.picked?.[0];
       if (first && setter) {
@@ -588,6 +758,7 @@ export const App: React.FC = () => {
         ...(newClipLPath ? { clipLPath: newClipLPath } : {}),
       });
       setStudio(snap);
+      hydrateStudioInputs(snap);
       setNewModelName('');
       setNewModelPath('');
       setNewVaePath('');
@@ -600,14 +771,20 @@ export const App: React.FC = () => {
     }
   };
 
-  const formatSeconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
+  const formatSeconds = (ms: number) => `총 ${(ms / 1000).toFixed(1)}초`;
+
+  const inputSurfaceCls =
+    'rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-[#1E293B] dark:text-[#F1F5F9] focus:outline-none focus:border-[#0EA5E9] dark:focus:border-[#F472B6]';
+
+  const cardSurfaceCls =
+    'rounded-2xl border border-slate-200/80 dark:border-white/10 bg-[#F4F9FD] dark:bg-[#181B24]';
 
   return (
-    <div className="min-h-full bg-slate-50 dark:bg-[#0B0C0F] text-slate-900 dark:text-slate-100 overflow-y-auto">
+    <div className="min-h-full bg-[#FFFFFF] dark:bg-[#0F1117] text-[#1E293B] dark:text-[#F1F5F9] overflow-y-auto">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 space-y-4">
-        {/* Lana Ribbon Header */}
+        {/* Lana Ribbon Header (Title icon strictly preserved) */}
         <header
-          className={`rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131620] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 ${
+          className={`${cardSurfaceCls} px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 ${
             generating ? '' : 'shadow-sm'
           }`}
         >
@@ -618,8 +795,8 @@ export const App: React.FC = () => {
                 <h1 className="text-base sm:text-lg font-bold tracking-tight">
                   Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
                 </h1>
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0284C7] dark:text-[#F472B6] dark:bg-[#F472B6]/15">
-                  OTA v1.0.1
+                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30">
+                  OTA v1.0.3
                 </span>
               </div>
               <p
@@ -644,11 +821,11 @@ export const App: React.FC = () => {
               onClick={() => {
                 if (!generating) setModelPickerOpen(true);
               }}
-              className={`h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-100/80 dark:bg-white/[0.05] text-xs font-semibold flex items-center gap-1.5 max-w-[190px] ${
-                generating ? 'opacity-80 cursor-default' : ''
+              className={`h-9 px-3 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 max-w-[190px] transition-colors ${
+                generating ? 'opacity-80 cursor-default' : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6]'
               }`}
             >
-              <Cpu className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
+              <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
               <span className="truncate">
                 {studio?.imageBackend !== 'sd'
                   ? studio?.imageBackend?.toUpperCase()
@@ -664,20 +841,20 @@ export const App: React.FC = () => {
                   onClick={() =>
                     void window.rona?.models.openModelHub({ tab: 'huggingface', mode: 'image' })
                   }
-                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 text-xs font-semibold flex items-center gap-1"
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center gap-1 transition-colors"
                   title="모델 허브 열기"
                 >
-                  <Download className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                  <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
                   <span className="hidden sm:inline">허브</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => void window.rona?.gallery.open()}
-                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 text-xs font-semibold flex items-center gap-1"
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center gap-1 transition-colors"
                   title="통합 갤러리 열기"
                 >
-                  <Images className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
+                  <Images className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
                   <span className="hidden sm:inline">갤러리</span>
                 </button>
               </>
@@ -686,22 +863,29 @@ export const App: React.FC = () => {
         </header>
 
         {/* 3-Tab Studio Switcher */}
-        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-200/70 dark:bg-[#131620] border border-slate-200/80 dark:border-white/10">
+        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200/80 dark:border-white/10">
           {(
             [
               { id: 'generate', label: '생성 스튜디오', icon: Sparkles },
-              { id: 'presets_lora', label: `프리셋 · LoRA (${studio?.activeLoras.length || 0})`, icon: Layers },
-              { id: 'engine', label: '엔진 · 고급', icon: Sliders },
+              {
+                id: 'presets_lora',
+                label:
+                  activeLoras.length > 0
+                    ? `프리셋 · LoRA (${enabledLoraCount}/${activeLoras.length})`
+                    : '프리셋 · LoRA (0)',
+                icon: Layers,
+              },
+              { id: 'engine', label: '엔진 · 세부 설정', icon: Sliders },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors ${
+              className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors border ${
                 tab === id
-                  ? 'bg-white dark:bg-[#1E2333] text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-[#FFFFFF] dark:bg-[#202431] border-[#29B6F6]/55 dark:border-[#F472B6]/55 text-[#0EA5E9] dark:text-[#F472B6] shadow-sm'
+                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-[#F1F5F9]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -714,8 +898,8 @@ export const App: React.FC = () => {
           <div
             className={`rounded-xl px-4 py-2.5 text-xs flex items-center justify-between gap-2 border ${
               notice.kind === 'error'
-                ? 'bg-rose-500/10 border-rose-500/25 text-rose-700 dark:text-rose-200'
-                : 'bg-emerald-500/10 border-emerald-500/25 text-emerald-800 dark:text-emerald-200'
+                ? 'bg-[#FB7185]/14 border-[#FB7185]/35 text-[#E11D48] dark:text-[#FB7185]'
+                : 'bg-[#29B6F6]/12 border-[#29B6F6]/35 text-[#0EA5E9] dark:bg-[#F472B6]/14 dark:border-[#F472B6]/35 dark:text-[#F472B6]'
             }`}
           >
             <span>{notice.text}</span>
@@ -728,16 +912,228 @@ export const App: React.FC = () => {
         {/* ==================== TAB 1: GENERATE ==================== */}
         {tab === 'generate' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Left: Prompt & Sampling Controls */}
-            <div className="lg:col-span-7 space-y-4">
-              <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131620] p-4 space-y-3 shadow-sm">
+            {/* Top on mobile / Right on desktop: 1:1 Empty Preview Box, Live Preview & Recent Filmstrip */}
+            <div className="order-first lg:order-last lg:col-span-5 space-y-4">
+              <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
+                {(generating && progress?.previewDataUrl) || latestResult?.dataUrl ? (
+                  <div
+                    role={!generating ? 'button' : undefined}
+                    tabIndex={!generating ? 0 : undefined}
+                    onClick={!generating ? () => void window.rona?.gallery.open() : undefined}
+                    onKeyDown={(e) => {
+                      if (!generating && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault();
+                        void window.rona?.gallery.open();
+                      }
+                    }}
+                    title={!generating ? '탭하여 통합 갤러리 열기' : undefined}
+                    className={`aspect-[3/4] w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 overflow-hidden flex flex-col items-center justify-center relative ${
+                      !generating ? 'cursor-pointer group' : ''
+                    }`}
+                  >
+                    {generating && progress?.previewDataUrl ? (
+                      <img
+                        src={progress.previewDataUrl}
+                        alt="Diffusion Preview"
+                        className="w-full h-full object-contain opacity-90"
+                      />
+                    ) : (
+                      <img
+                        src={latestResult?.dataUrl}
+                        alt="Generated Result"
+                        className="w-full h-full object-contain"
+                      />
+                    )}
+
+                    {!generating && latestResult?.dataUrl && (
+                      <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-black/75 border border-white/15 text-[11px] font-semibold text-white flex items-center gap-1 opacity-90 group-hover:opacity-100">
+                        <Images className="w-3 h-3 text-[#38BDF8] dark:text-[#F472B6]" />
+                        갤러리 열기
+                      </span>
+                    )}
+
+                    {generating && (() => {
+                      const liveProg = resolveLanaProgressPresentation(progress, genStartedAt);
+                      return (
+                        <div className="absolute inset-x-3 bottom-3 rounded-xl bg-[#0F1117]/95 border border-white/15 p-3 text-[#F1F5F9] space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                            <span className="truncate">{liveProg.phaseLabel}</span>
+                            <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
+                              <span>{`${liveProg.percent}% · ${liveProg.stageBadge}`}</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/20 text-[#38BDF8] dark:bg-[#F472B6]/20 dark:text-[#F472B6] font-bold">
+                                <LiveElapsedText
+                                  active={generating}
+                                  startedAt={genStartedAt}
+                                  reportedElapsedMs={progress?.elapsedMs}
+                                />
+                              </span>
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
+                            <div
+                              className="h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-200"
+                              style={{ width: `${Math.min(99, Math.max(4, liveProg.percent))}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                ) : (
+                  <div className="flex flex-col items-center gap-3 py-2">
+                    <button
+                      type="button"
+                      disabled={generating}
+                      onClick={() => {
+                        if (!generating) void window.rona?.gallery.open();
+                      }}
+                      aria-label="통합 갤러리 열기"
+                      title={generating ? undefined : '탭하여 통합 갤러리로 이동'}
+                      className={`aspect-square w-full max-w-[232px] sm:max-w-[256px] mx-auto rounded-3xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-4 flex flex-col items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#29B6F6] dark:focus-visible:ring-[#F472B6] ${
+                        generating
+                          ? 'cursor-default opacity-90'
+                          : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6] cursor-pointer'
+                      }`}
+                    >
+                      <img
+                        src={aronaRibbonIcon}
+                        alt="Lana Studio (Arona)"
+                        draggable={false}
+                        className="block dark:hidden w-36 h-36 sm:w-40 sm:h-40 object-contain select-none"
+                      />
+                      <img
+                        src={planaRibbonIcon}
+                        alt="Lana Studio (Plana)"
+                        draggable={false}
+                        className="hidden dark:block w-36 h-36 sm:w-40 sm:h-40 object-contain select-none"
+                      />
+                      <span className="text-[11px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] flex items-center gap-1">
+                        <Images className="w-3 h-3" />
+                        탭하여 통합 갤러리 열기
+                      </span>
+                    </button>
+
+                    {generating && (() => {
+                      const liveProg = resolveLanaProgressPresentation(progress, genStartedAt);
+                      return (
+                        <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                            <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                              {liveProg.phaseLabel}
+                            </span>
+                            <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
+                              <span>{`${liveProg.percent}% · ${liveProg.stageBadge}`}</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                <LiveElapsedText
+                                  active={generating}
+                                  startedAt={genStartedAt}
+                                  reportedElapsedMs={progress?.elapsedMs}
+                                />
+                              </span>
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-200"
+                              style={{ width: `${Math.min(99, Math.max(4, liveProg.percent))}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
+                {!generating && latestResult && (
+                  <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between gap-2 font-semibold">
+                      <span className="flex items-center gap-1.5 text-[#0EA5E9] dark:text-[#F472B6] tabular-nums">
+                        <Clock className="w-3.5 h-3.5" />
+                        완료 시간: {formatSeconds(latestResult.elapsedMs)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSeed(latestResult.seed);
+                          void commitParamPatch({ seed: latestResult.seed });
+                          void window.rona?.ui.toast(`시드 ${latestResult.seed} 고정됨`);
+                        }}
+                        className="font-mono text-slate-600 dark:text-slate-300 hover:text-[#0EA5E9] dark:hover:text-[#F472B6] hover:underline"
+                      >
+                        Seed {latestResult.seed} 고정
+                      </button>
+                    </div>
+                    {(latestResult.timingSummary ||
+                      engineStatus?.sdTimingSummary ||
+                      engineStatus?.sdActiveBackend) && (
+                      <details className="pt-0.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                        <summary className="cursor-pointer select-none font-semibold hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
+                          상세 타이밍 · 엔진 정보
+                        </summary>
+                        <div className="mt-1 space-y-0.5 break-words">
+                          {engineStatus?.sdActiveBackend && (
+                            <p className="font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                              {engineStatus.sdActiveBackend}
+                            </p>
+                          )}
+                          {(latestResult.timingSummary || engineStatus?.sdTimingSummary) && (
+                            <p>단계별: {latestResult.timingSummary || engineStatus?.sdTimingSummary}</p>
+                          )}
+                        </div>
+                      </details>
+                    )}
+                  </div>
+                )}
+
+                {/* Recent Gallery Strip (collapsed/hidden during active generation) */}
+                {!generating && recentGallery.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                      <span>최근 생성 보관함</span>
+                      <button
+                        type="button"
+                        onClick={() => void window.rona?.gallery.open()}
+                        className="text-[#0EA5E9] dark:text-[#F472B6] font-semibold hover:underline"
+                      >
+                        갤러리에서 보기
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                      {recentGallery.map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() =>
+                            setLatestResult({
+                              dataUrl: g.dataUrl,
+                              seed: g.seed ?? -1,
+                              model: g.model || '',
+                              backend: g.backend || 'sd',
+                              elapsedMs: 0,
+                            })
+                          }
+                          className="w-14 h-14 rounded-xl overflow-hidden border border-slate-200 dark:border-white/12 hover:border-[#29B6F6] dark:hover:border-[#F472B6] shrink-0 transition-colors"
+                        >
+                          <img src={g.dataUrl} alt="" className="w-full h-full object-cover" />
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* Bottom on mobile / Left on desktop: Prompt & Sampling Controls */}
+            <div className="order-last lg:order-first lg:col-span-7 space-y-4">
+              <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-bold">긍정 프롬프트 (한국어 태그 자동완성)</label>
                   <button
                     type="button"
                     disabled={refining}
                     onClick={() => void handleAiRefinePrompt()}
-                    className="h-7 px-2.5 rounded-lg bg-sky-500/12 text-sky-600 dark:text-sky-300 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50"
+                    className="h-7 px-2.5 rounded-lg bg-[#29B6F6]/14 hover:bg-[#29B6F6]/22 text-[#0EA5E9] border border-[#29B6F6]/35 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:text-[#F472B6] dark:border-[#F472B6]/35 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50 transition-colors"
                   >
                     {refining ? (
                       <Loader2 className="w-3 h-3 animate-spin" />
@@ -753,7 +1149,7 @@ export const App: React.FC = () => {
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                   placeholder="태그 또는 한국어 묘사를 입력하세요 (예: 은발, 푸른 눈, cinematic lighting)..."
-                  className="w-full rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] p-3 text-xs leading-relaxed"
+                  className={`w-full p-3 text-xs leading-relaxed ${inputSurfaceCls}`}
                 />
 
                 {tagSuggestions.length > 0 && (
@@ -763,9 +1159,9 @@ export const App: React.FC = () => {
                         key={s.tag}
                         type="button"
                         onClick={() => handleApplyTagSuggestion(s.tag)}
-                        className="px-2.5 py-1 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-500/25 text-[11px] flex items-center gap-1.5"
+                        className="px-2.5 py-1 rounded-lg bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 border border-[#29B6F6]/35 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:border-[#F472B6]/35 text-[11px] flex items-center gap-1.5 transition-colors"
                       >
-                        <span className="font-mono font-semibold text-sky-700 dark:text-sky-300">
+                        <span className="font-mono font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
                           {s.tag}
                         </span>
                         <span className="text-slate-500 dark:text-slate-400 truncate max-w-[130px]">
@@ -787,13 +1183,13 @@ export const App: React.FC = () => {
                       setNegativePrompt(e.target.value);
                       void commitParamPatch({ negativePrompt: e.target.value });
                     }}
-                    className="w-full rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] p-2.5 text-xs"
+                    className={`w-full p-2.5 text-xs ${inputSurfaceCls}`}
                   />
                 </div>
               </section>
 
               {/* Resolution, Sampler, Steps, CFG, Seed */}
-              <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131620] p-4 space-y-3.5 shadow-sm">
+              <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
                 <div className="flex flex-wrap gap-1.5">
                   {RESOLUTION_PRESETS.map((r) => {
                     const active = width === r.w && height === r.h;
@@ -806,10 +1202,10 @@ export const App: React.FC = () => {
                           setHeight(r.h);
                           void commitParamPatch({ width: r.w, height: r.h });
                         }}
-                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border ${
+                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors ${
                           active
-                            ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0284C7] dark:text-[#7DD3FC]'
-                            : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'
+                            ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                            : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
                         }`}
                       >
                         {r.label}
@@ -820,29 +1216,29 @@ export const App: React.FC = () => {
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                   <div>
-                    <label className="text-[11px] text-slate-500 block mb-1">가로 (W)</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">가로 (W)</label>
                     <input
                       type="number"
                       step={64}
                       value={width}
                       onChange={(e) => setWidth(Number(e.target.value) || 512)}
                       onBlur={() => void commitParamPatch({ width })}
-                      className="w-full h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-2.5"
+                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] text-slate-500 block mb-1">세로 (H)</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">세로 (H)</label>
                     <input
                       type="number"
                       step={64}
                       value={height}
                       onChange={(e) => setHeight(Number(e.target.value) || 512)}
                       onBlur={() => void commitParamPatch({ height })}
-                      className="w-full h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-2.5"
+                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] text-slate-500 block mb-1">스텝 (Steps)</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스텝 (Steps)</label>
                     <input
                       type="number"
                       min={1}
@@ -850,66 +1246,66 @@ export const App: React.FC = () => {
                       value={steps}
                       onChange={(e) => setSteps(Number(e.target.value) || 20)}
                       onBlur={() => void commitParamPatch({ steps })}
-                      className="w-full h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-2.5"
+                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] text-slate-500 block mb-1">CFG Scale</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">CFG Scale</label>
                     <input
                       type="number"
                       step={0.5}
                       value={cfgScale}
                       onChange={(e) => setCfgScale(Number(e.target.value) || 1)}
                       onBlur={() => void commitParamPatch({ cfgScale })}
-                      className="w-full h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-2.5"
+                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
                   <div>
-                    <label className="text-[11px] text-slate-500 block mb-1">샘플러</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">샘플러 (Sampler)</label>
                     <select
                       value={sampler}
                       onChange={(e) => {
                         setSampler(e.target.value);
                         void commitParamPatch({ sampler: e.target.value });
                       }}
-                      className="w-full h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-2.5"
+                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     >
-                      {SAMPLERS.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
+                      {samplerOptions.map((s) => (
+                        <option key={s.value} value={s.value}>
+                          {s.label}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div>
-                    <label className="text-[11px] text-slate-500 block mb-1">스케줄러</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스케줄러 (Scheduler)</label>
                     <select
                       value={scheduler}
                       onChange={(e) => {
                         setScheduler(e.target.value);
                         void commitParamPatch({ scheduler: e.target.value });
                       }}
-                      className="w-full h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-2.5"
+                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     >
-                      {SCHEDULERS.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
+                      {schedulerOptions.map((s) => (
+                        <option key={s.value} value={s.value}>
+                          {s.label}
                         </option>
                       ))}
                     </select>
                   </div>
                   <div>
-                    <label className="text-[11px] text-slate-500 block mb-1">시드 (-1 랜덤)</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">시드 (-1 랜덤)</label>
                     <div className="flex items-center gap-1">
                       <input
                         type="number"
                         value={seed}
                         onChange={(e) => setSeed(Number(e.target.value))}
                         onBlur={() => void commitParamPatch({ seed })}
-                        className="flex-1 min-w-0 h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-2.5 font-mono"
+                        className={`flex-1 min-w-0 h-9 px-2.5 font-mono ${inputSurfaceCls}`}
                       />
                       <button
                         type="button"
@@ -917,10 +1313,10 @@ export const App: React.FC = () => {
                           setSeed(-1);
                           void commitParamPatch({ seed: -1 });
                         }}
-                        className="h-9 w-9 rounded-xl border border-slate-200 dark:border-white/12 flex items-center justify-center shrink-0"
+                        className="h-9 w-9 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center justify-center shrink-0 transition-colors"
                         title="랜덤 시드"
                       >
-                        <Dices className="w-4 h-4" />
+                        <Dices className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6]" />
                       </button>
                     </div>
                   </div>
@@ -937,14 +1333,14 @@ export const App: React.FC = () => {
                           if (picked?.dataUrl) setInitImage(picked.dataUrl);
                         })
                     }
-                    className="h-8 px-3 rounded-xl border border-slate-200 dark:border-white/12 flex items-center gap-1.5 font-semibold"
+                    className="h-8 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center gap-1.5 font-semibold transition-colors"
                   >
-                    <ImageIcon className="w-3.5 h-3.5 text-sky-500" />
+                    <ImageIcon className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
                     <span>{initImage ? 'img2img 이미지 변경' : 'img2img 참조 이미지 선택'}</span>
                   </button>
                   {initImage && (
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-slate-500">Denoise {denoise}</span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Denoise {denoise}</span>
                       <input
                         type="range"
                         min={0.1}
@@ -958,7 +1354,7 @@ export const App: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => setInitImage('')}
-                        className="text-rose-500 text-[11px] font-semibold"
+                        className="text-[#FB7185] text-[11px] font-semibold hover:underline"
                       >
                         해제
                       </button>
@@ -971,7 +1367,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void handleCancelGenerate()}
-                    className="w-full h-12 rounded-2xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md"
+                    className="w-full h-12 rounded-2xl bg-[#FB7185] hover:bg-[#F43F5E] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-colors"
                   >
                     <Square className="w-4 h-4 fill-current" />
                     <span className="tabular-nums">
@@ -988,146 +1384,11 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void handleGenerate()}
-                    className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#EC4899] hover:opacity-95 text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md"
+                    className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#38BDF8] dark:from-[#F472B6] dark:to-[#E879F9] hover:opacity-95 text-white dark:text-[#1F0714] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-opacity"
                   >
                     <Sparkles className="w-4 h-4" />
                     <span>Lana 이미지 생성하기</span>
                   </button>
-                )}
-              </section>
-            </div>
-
-            {/* Right: Output Preview Stage, Timing Ribbon & Recent Filmstrip */}
-            <div className="lg:col-span-5 space-y-4">
-              <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131620] p-4 space-y-3 shadow-sm">
-                <div className="aspect-[3/4] w-full rounded-xl bg-slate-100 dark:bg-[#0B0D14] border border-slate-200/70 dark:border-white/10 overflow-hidden flex flex-col items-center justify-center relative">
-                  {generating && progress?.previewDataUrl ? (
-                    <img
-                      src={progress.previewDataUrl}
-                      alt="Diffusion Preview"
-                      className="w-full h-full object-contain opacity-90"
-                    />
-                  ) : latestResult?.dataUrl ? (
-                    <img
-                      src={latestResult.dataUrl}
-                      alt="Generated Result"
-                      className="w-full h-full object-contain"
-                    />
-                  ) : recentGallery[0]?.dataUrl ? (
-                    <img
-                      src={recentGallery[0].dataUrl}
-                      alt="Latest Gallery"
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
-                    <div className="text-center space-y-2.5 p-6 text-slate-400">
-                      <LanaRibbonMark className="w-20 h-20 mx-auto" />
-                      <p className="text-xs">프롬프트를 입력하고 이미지를 생성해 보세요</p>
-                    </div>
-                  )}
-
-                  {generating && (() => {
-                    const liveProg = resolveLanaProgressPresentation(progress, genStartedAt);
-                    return (
-                      <div className="absolute inset-x-3 bottom-3 rounded-xl bg-slate-950/95 border border-white/15 p-3 text-white space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-                          <span className="truncate">{liveProg.phaseLabel}</span>
-                          <span className="shrink-0 whitespace-nowrap">
-                            {`${liveProg.percent}% · ${liveProg.stageBadge} · `}
-                            <LiveElapsedText
-                              active={generating}
-                              startedAt={genStartedAt}
-                              reportedElapsedMs={progress?.elapsedMs}
-                            />
-                          </span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
-                          <div
-                            className="h-full bg-[var(--kora-accent)] transition-[width] duration-200"
-                            style={{ width: `${Math.min(99, Math.max(4, liveProg.percent))}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })()}
-                </div>
-
-                {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
-                {!generating && latestResult && (
-                  <div className="rounded-xl bg-slate-100/90 dark:bg-white/[0.04] px-3 py-2 text-[11px] space-y-1">
-                    <div className="flex items-center justify-between gap-2 font-semibold">
-                      <span className="flex items-center gap-1.5 text-[var(--kora-accent-text)]">
-                        <Clock className="w-3.5 h-3.5" />
-                        총 소요 시간: {formatSeconds(latestResult.elapsedMs)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSeed(latestResult.seed);
-                          void commitParamPatch({ seed: latestResult.seed });
-                          void window.rona?.ui.toast(`시드 ${latestResult.seed} 고정됨`);
-                        }}
-                        className="font-mono text-slate-600 dark:text-slate-300 hover:underline"
-                      >
-                        Seed {latestResult.seed} 고정
-                      </button>
-                    </div>
-                    {(latestResult.timingSummary ||
-                      engineStatus?.sdTimingSummary ||
-                      engineStatus?.sdActiveBackend) && (
-                      <details className="pt-0.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
-                        <summary className="cursor-pointer select-none font-semibold hover:text-[var(--kora-accent-text)]">
-                          상세 타이밍 · 엔진 정보
-                        </summary>
-                        <div className="mt-1 space-y-0.5 break-words">
-                          {engineStatus?.sdActiveBackend && (
-                            <p className="font-semibold text-[var(--kora-accent-text)]">
-                              {engineStatus.sdActiveBackend}
-                            </p>
-                          )}
-                          {(latestResult.timingSummary || engineStatus?.sdTimingSummary) && (
-                            <p>단계별: {latestResult.timingSummary || engineStatus?.sdTimingSummary}</p>
-                          )}
-                        </div>
-                      </details>
-                    )}
-                  </div>
-                )}
-
-                {/* Recent Gallery Strip (collapsed/hidden during active generation) */}
-                {!generating && recentGallery.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-500">
-                      <span>최근 생성 보관함</span>
-                      <button
-                        type="button"
-                        onClick={() => void window.rona?.gallery.open()}
-                        className="text-[var(--kora-accent-text)] font-semibold"
-                      >
-                        갤러리에서 보기
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                      {recentGallery.map((g) => (
-                        <button
-                          key={g.id}
-                          type="button"
-                          onClick={() =>
-                            setLatestResult({
-                              dataUrl: g.dataUrl,
-                              seed: g.seed ?? -1,
-                              model: g.model || '',
-                              backend: g.backend || 'sd',
-                              elapsedMs: 0,
-                            })
-                          }
-                          className="w-14 h-14 rounded-xl overflow-hidden border border-slate-200 dark:border-white/12 shrink-0"
-                        >
-                          <img src={g.dataUrl} alt="" className="w-full h-full object-cover" />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 )}
               </section>
             </div>
@@ -1138,7 +1399,7 @@ export const App: React.FC = () => {
         {tab === 'presets_lora' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Quality / Style Prompt Presets */}
-            <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131620] p-4 space-y-3.5 shadow-sm">
+            <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
               <div>
                 <h2 className="text-sm font-bold">프롬프트 프리셋</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -1152,7 +1413,7 @@ export const App: React.FC = () => {
                   value={newPresetName}
                   onChange={(e) => setNewPresetName(e.target.value)}
                   placeholder="현재 프롬프트를 새 프리셋으로 저장..."
-                  className="flex-1 h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-3 text-xs"
+                  className={`flex-1 h-9 px-3 text-xs ${inputSurfaceCls}`}
                 />
                 <button
                   type="button"
@@ -1169,7 +1430,7 @@ export const App: React.FC = () => {
                     setNewPresetName('');
                     void window.rona?.storage.set('lana_presets_v1', next);
                   }}
-                  className="h-9 px-3.5 rounded-xl bg-sky-500 text-white text-xs font-semibold flex items-center gap-1"
+                  className="h-9 px-3.5 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-semibold flex items-center gap-1 transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>저장</span>
@@ -1180,7 +1441,7 @@ export const App: React.FC = () => {
                 {presets.map((p) => (
                   <div
                     key={p.id}
-                    className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.02] p-3 space-y-1.5"
+                    className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] p-3 space-y-1.5"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-bold">{p.name}</span>
@@ -1197,7 +1458,7 @@ export const App: React.FC = () => {
                             }
                             setTab('generate');
                           }}
-                          className="h-7 px-2.5 rounded-lg bg-sky-500 text-white text-[11px] font-semibold"
+                          className="h-7 px-2.5 rounded-lg bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[11px] font-semibold transition-colors"
                         >
                           적용
                         </button>
@@ -1209,7 +1470,7 @@ export const App: React.FC = () => {
                               setPresets(next);
                               void window.rona?.storage.set('lana_presets_v1', next);
                             }}
-                            className="h-7 w-7 rounded-lg text-slate-400 hover:text-rose-500 flex items-center justify-center"
+                            className="h-7 w-7 rounded-lg text-slate-400 hover:text-[#FB7185] flex items-center justify-center"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -1224,161 +1485,636 @@ export const App: React.FC = () => {
               </div>
             </section>
 
-            {/* LoRA Vault Manager (`rona_vault/sd_models/loras/`) */}
-            <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131620] p-4 space-y-3.5 shadow-sm">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold">LoRA 보관함 · 가중치 · 트리거</h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    rona_vault/sd_models/loras 격리 보관함 연동
+            {/* LoRA Stack Manager (Model Hub + Add Picker, Unlimited Weights, Long-Press Reorder) */}
+            <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-bold">LoRA 스택 · 가중치 · 트리거</h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    ON/OFF · 무제한 강도(±0.5) · 길게 눌러 순서 변경
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handlePickVaultFileForSlot('loras')}
-                  className="h-9 px-3 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-xs font-semibold flex items-center gap-1"
-                >
-                  <FolderPlus className="w-3.5 h-3.5" />
-                  <span>LoRA 추가</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void window.rona?.models.openModelHub({ tab: 'manage', mode: 'lora' })
+                    }
+                    className="h-8 px-2.5 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-[#0EA5E9] dark:text-[#F472B6] text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    <span>모델 허브</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLoraPickerOpen((v) => !v)}
+                    className="h-8 px-2.5 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>추가</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Active LoRAs Weight Sliders */}
-              {studio?.activeLoras && studio.activeLoras.length > 0 && (
-                <div className="space-y-2 pb-2 border-b border-slate-200 dark:border-white/10">
-                  <p className="text-[11px] font-bold text-[var(--kora-accent-text)]">활성 LoRA 스택</p>
-                  {studio.activeLoras.map((l, idx) => (
-                    <div
-                      key={l.id || `${l.name}-${idx}`}
-                      className="rounded-xl bg-[var(--kora-accent-soft)] border border-[var(--kora-border-hover)] p-2.5 space-y-1.5"
+              {/* Collapsible Vault & Manual LoRA Picker */}
+              {loraPickerOpen && (
+                <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/40 dark:border-[#F472B6]/40 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-bold">보관함 LoRA에서 선택하여 추가</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void window.rona?.models.openModelHub({ tab: 'manage', mode: 'lora' })
+                      }
+                      className="text-[10.5px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
                     >
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold truncate">{l.name}</span>
-                        <span className="font-mono font-bold text-[var(--kora-accent-text)]">
-                          {l.weight.toFixed(2)}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={-1}
-                        max={2}
-                        step={0.05}
-                        value={Math.min(2, Math.max(-1, l.weight))}
-                        style={buildSliderProgressStyle(l.weight, -1, 2)}
-                        onChange={(e) => handleUpdateLoraWeight(idx, Number(e.target.value))}
-                        onPointerUp={() => flushPendingLoraSync()}
-                        onTouchEnd={() => flushPendingLoraSync()}
-                        onKeyUp={() => flushPendingLoraSync()}
-                        onBlur={() => flushPendingLoraSync()}
-                        className="lana-range-slider w-full"
-                      />
+                      새 LoRA 파일 등록/다운로드 →
+                    </button>
+                  </div>
+
+                  {vaultLoras.length > 0 ? (
+                    <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
+                      {vaultLoras.map((lf) => {
+                        const fallbackName = stripModelFileExtension(lf.name);
+                        const fMeta = resolveLoraMetadata(
+                          { name: fallbackName, path: lf.path, fileName: lf.name },
+                          studio?.loraMetadata,
+                          loraExtMetaMap
+                        );
+                        const displayName = resolveLoraDisplayName(
+                          { name: fallbackName, path: lf.path, fileName: lf.name },
+                          fMeta,
+                          activeLoras
+                        );
+                        const recStrength = fMeta?.preferredWeight ?? fMeta?.recommendedStrength;
+                        const alreadyAdded = activeLoras.some(
+                          (l) =>
+                            (l.path || '').trim().toLowerCase() === lf.path.trim().toLowerCase() ||
+                            normalizeModelMatchKey(l.name) === normalizeModelMatchKey(displayName)
+                        );
+                        return (
+                          <button
+                            key={lf.path}
+                            type="button"
+                            disabled={alreadyAdded}
+                            onClick={() =>
+                              handleAddLoraToStack(displayName, undefined, lf.path, {
+                                useRecommendedIfDefault: true,
+                              })
+                            }
+                            className={`w-full text-left rounded-xl px-2.5 py-2 border flex items-center justify-between gap-2 transition-colors ${
+                              alreadyAdded
+                                ? 'bg-[#29B6F6]/10 border-[#29B6F6]/35 dark:bg-[#F472B6]/10 dark:border-[#F472B6]/35 opacity-75 cursor-default'
+                                : 'bg-[#F4F9FD] dark:bg-[#181B24] border-slate-200 dark:border-white/10 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
+                            }`}
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="text-xs font-mono font-semibold truncate">{displayName}</p>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
+                                    fMeta?.baseModel
+                                      ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                      : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  {fMeta?.baseModel || '베이스 모델 미지정'}
+                                </span>
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                  {(lf.sizeBytes / (1024 * 1024)).toFixed(1)} MB
+                                </span>
+                                {typeof recStrength === 'number' && (
+                                  <span className="text-[10px] font-mono text-[#0EA5E9] dark:text-[#E879F9]">
+                                    추천 {recStrength}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            <span
+                              className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold shrink-0 ${
+                                alreadyAdded
+                                  ? 'text-[#0EA5E9] dark:text-[#F472B6]'
+                                  : 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                              }`}
+                            >
+                              {alreadyAdded ? '추가됨' : '추가'}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  ))}
+                  ) : (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 py-1">
+                      보관함에 등록된 LoRA가 없습니다. [모델 허브]에서 LoRA를 다운로드하거나 등록해 주세요.
+                    </p>
+                  )}
+
+                  {/* Optional manual / remote server LoRA input */}
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={newLoraInput}
+                      onChange={(e) => setNewLoraInput(e.target.value)}
+                      placeholder="서버 LoRA 이름 또는 파일 경로 직접 입력"
+                      className={`flex-1 min-w-0 h-8 px-2.5 text-xs font-mono ${inputSurfaceCls}`}
+                    />
+                    <input
+                      type="text"
+                      inputMode="text"
+                      value={newLoraWeightInput}
+                      onChange={(e) => {
+                        const clean = normalizeNumericDraftInput(e.target.value, true);
+                        if (
+                          clean === '' ||
+                          clean === '-' ||
+                          clean === '.' ||
+                          clean === '-.' ||
+                          /^-?\d*\.?\d*$/.test(clean)
+                        ) {
+                          setNewLoraWeightInput(clean);
+                        }
+                      }}
+                      placeholder="1.0"
+                      aria-label="새 LoRA 강도"
+                      className={`w-16 h-8 px-2 text-xs font-mono text-right shrink-0 ${inputSurfaceCls}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const trimmedW = newLoraWeightInput.trim();
+                        const parsedW = Number(trimmedW);
+                        const useRec = trimmedW === '' || trimmedW === '1' || trimmedW === '1.0';
+                        handleAddLoraToStack(
+                          newLoraInput,
+                          Number.isFinite(parsedW) ? parsedW : 1,
+                          newLoraInput,
+                          { useRecommendedIfDefault: useRec }
+                        );
+                        setNewLoraInput('');
+                        setNewLoraWeightInput('1.0');
+                      }}
+                      className="h-8 px-2.5 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-semibold shrink-0 transition-colors"
+                    >
+                      추가
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {/* Vault LoRA List */}
-              {vaultLoras.length === 0 ? (
-                <p className="text-xs text-slate-500 py-4 text-center">
-                  보관함에 등록된 LoRA(.safetensors)가 없습니다. [LoRA 추가] 또는 [허브]에서 내려받으세요.
+              {/* Active LoRA Stack Cards */}
+              {activeLoras.length === 0 ? (
+                <p className="text-xs text-slate-500 dark:text-slate-400 py-5 text-center">
+                  활성 스택에 추가된 LoRA가 없습니다. [추가]로 보관함 LoRA를 선택하거나 [모델 허브]에서 등록해 주세요.
                 </p>
               ) : (
-                <div className="space-y-2 max-h-80 overflow-y-auto">
-                  {vaultLoras.map((lf) => {
-                    const cleanName = lf.name.replace(/\.(safetensors|ckpt|pt|bin|gguf)$/i, '');
-                    const isActive = studio?.activeLoras.some(
-                      (a) => a.path === lf.path || a.name === cleanName
+                <div className="space-y-2.5">
+                  {activeLoras.map((l, idx) => {
+                    const loraKey = l.id || `${l.name}-${idx}`;
+                    const enabled = l.enabled !== false;
+                    const isDragging = loraDragReorder.draggingIndex === idx;
+                    const dropPos = loraDragReorder.getDropIndicatorPosition(idx);
+                    const meta = resolveLoraMetadata(
+                      { id: l.id, name: l.name, path: l.path },
+                      studio?.loraMetadata,
+                      loraExtMetaMap
                     );
-                    const meta =
-                      studio?.loraMetadata[lf.path] ||
-                      studio?.loraMetadata[lf.name] ||
-                      studio?.loraMetadata[cleanName];
+                    const displayName = resolveLoraDisplayName(
+                      { id: l.id, name: l.name, path: l.path },
+                      meta,
+                      activeLoras
+                    );
                     const triggers = meta?.triggerWords || [];
+                    const recStrength = meta?.preferredWeight ?? meta?.recommendedStrength;
+                    const sourceUrl =
+                      meta?.sourceUrl && /^https?:\/\//i.test(meta.sourceUrl) ? meta.sourceUrl : undefined;
+                    const isEditingMeta = editingLoraMetaId === loraKey;
+                    const effectiveWeight =
+                      typeof loraWeightDrafts[loraKey] === 'number'
+                        ? loraWeightDrafts[loraKey]
+                        : l.weight;
+                    const sliderBounds = computeDynamicLoraSliderBounds(effectiveWeight);
 
                     return (
-                      <div
-                        key={lf.path}
-                        className="rounded-xl border border-slate-200/80 dark:border-white/10 p-2.5 space-y-2"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold truncate">{cleanName}</p>
-                            <p className="text-[10.5px] text-slate-500">
-                              {(lf.sizeBytes / (1024 * 1024)).toFixed(1)} MB
-                              {meta?.baseModel ? ` · ${meta.baseModel}` : ''}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
+                      <div key={loraKey} className="space-y-1">
+                        {dropPos === 'top' && (
+                          <div className="h-1 rounded-full bg-[#29B6F6] dark:bg-[#F472B6] shadow-sm" />
+                        )}
+                        <div
+                          ref={(el) => loraDragReorder.registerItemRef(idx, el)}
+                          {...loraDragReorder.getItemDragProps(idx)}
+                          style={
+                            isDragging
+                              ? {
+                                  transform: `translate3d(0, ${loraDragReorder.dragOffsetY}px, 0)`,
+                                  transition: 'none',
+                                }
+                              : undefined
+                          }
+                          className={`rounded-xl border p-2.5 space-y-2 transition-colors ${
+                            isDragging
+                              ? 'relative z-30 scale-[1.02] shadow-xl ring-2 ring-[#29B6F6]/70 dark:ring-[#F472B6]/70 border-[#29B6F6] dark:border-[#F472B6] bg-[#FFFFFF] dark:bg-[#202431] select-none'
+                              : enabled
+                                ? 'bg-[#FFFFFF] dark:bg-[#0F1117] border-[#29B6F6]/45 dark:border-[#F472B6]/45'
+                                : 'bg-[#FFFFFF]/65 dark:bg-[#0F1117]/65 border-slate-200/70 dark:border-white/10 opacity-75'
+                          }`}
+                        >
+                          {/* Top Row: Grip + ON/OFF Switch + Display Name & Permanent BaseModel Badge + Stack Trash */}
+                          <div className="flex items-center gap-2">
+                            <GripVertical
+                              className="w-3.5 h-3.5 text-slate-400 shrink-0 touch-none"
+                              aria-hidden="true"
+                            />
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={enabled}
+                              aria-label={`${displayName} ON/OFF`}
+                              onClick={() => {
+                                const next = activeLoras.map((item, i) =>
+                                  i === idx ? { ...item, enabled: !enabled } : item
+                                );
+                                updateActiveLoras(next);
+                              }}
+                              className={`w-10 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                                enabled
+                                  ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                                  : 'bg-slate-300 dark:bg-white/20'
+                              }`}
+                            >
+                              <div
+                                className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                                  enabled ? 'translate-x-4' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                            <span
+                              className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold shrink-0 ${
+                                enabled
+                                  ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                  : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {enabled ? 'ON' : 'OFF'}
+                            </span>
+
+                            <div className="flex-1 min-w-0 space-y-0.5">
+                              <span
+                                className={`block text-xs font-mono font-semibold truncate ${
+                                  enabled
+                                    ? 'text-[#1E293B] dark:text-[#F1F5F9]'
+                                    : 'text-slate-400 dark:text-slate-500'
+                                }`}
+                                title={l.path || displayName}
+                              >
+                                {displayName}
+                              </span>
+                              <span
+                                className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
+                                  meta?.baseModel
+                                    ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                    : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                {meta?.baseModel || '베이스 모델 미지정'}
+                              </span>
+                            </div>
+
                             <button
                               type="button"
                               onClick={() => {
-                                setEditingLoraTriggerKey(lf.name);
-                                setLoraTriggerDraft(triggers.join(', '));
+                                const next = activeLoras.filter((_, i) => i !== idx);
+                                updateActiveLoras(next);
                               }}
-                              className="h-7 px-2 rounded-lg border border-slate-200 dark:border-white/12 text-[11px]"
+                              className="text-slate-400 hover:text-[#FB7185] p-1 shrink-0 transition-colors"
+                              aria-label={`${displayName} 현재 스택에서 제거 (보관함 원본 유지)`}
+                              title="현재 스택에서 제거 (보관함 원본 유지)"
                             >
-                              트리거 편집
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
+                          </div>
+
+                          {/* Weight Control Row: - (0.5) / Dynamic Slider (0-write drag) / + (0.5) / Unlimited NumericInput */}
+                          <div className="flex items-center gap-2" data-no-drag="true">
                             <button
                               type="button"
-                              onClick={() => void handleToggleLora(lf)}
-                              className={`h-7 px-2.5 rounded-lg text-[11px] font-semibold ${
-                                isActive
-                                  ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
-                                  : 'bg-slate-200/80 dark:bg-white/10'
-                              }`}
+                              onClick={() => {
+                                const nextVal = stepLoraWeight(effectiveWeight, -0.5);
+                                setLoraWeightDrafts((prev) => {
+                                  if (!(loraKey in prev)) return prev;
+                                  const copy = { ...prev };
+                                  delete copy[loraKey];
+                                  return copy;
+                                });
+                                const next = activeLoras.map((item, i) =>
+                                  i === idx ? { ...item, weight: nextVal } : item
+                                );
+                                updateActiveLoras(next);
+                              }}
+                              aria-label={`${displayName} 강도 0.5 감소`}
+                              className="w-7 h-7 rounded-lg border border-slate-200 dark:border-white/12 bg-[#F4F9FD] dark:bg-[#181B24] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center justify-center text-xs font-bold shrink-0 transition-colors"
                             >
-                              {isActive ? '사용중' : '선택'}
+                              -
                             </button>
-                          </div>
-                        </div>
-
-                        {triggers.length > 0 && (
-                          <div className="flex flex-wrap gap-1">
-                            {triggers.map((tw) => (
-                              <button
-                                key={tw}
-                                type="button"
-                                onClick={() => {
-                                  setPrompt((cur) => (cur.includes(tw) ? cur : `${cur}, ${tw}`));
-                                  void window.rona?.ui.toast(`트리거 "${tw}" 추가됨`);
-                                }}
-                                className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-white/10 text-[10.5px] font-mono"
-                              >
-                                + {tw}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {editingLoraTriggerKey === lf.name && (
-                          <div className="flex items-center gap-1.5 pt-1">
                             <input
-                              type="text"
-                              value={loraTriggerDraft}
-                              onChange={(e) => setLoraTriggerDraft(e.target.value)}
-                              placeholder="쉼표로 구분된 트리거 태그..."
-                              className="flex-1 h-8 rounded-lg border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-2 text-xs"
+                              type="range"
+                              min={sliderBounds.min}
+                              max={sliderBounds.max}
+                              step={sliderBounds.step}
+                              value={Math.min(
+                                sliderBounds.max,
+                                Math.max(sliderBounds.min, effectiveWeight)
+                              )}
+                              style={buildSliderProgressStyle(
+                                effectiveWeight,
+                                sliderBounds.min,
+                                sliderBounds.max
+                              )}
+                              onChange={(e) => {
+                                const v = Number(e.target.value);
+                                setLoraWeightDrafts((prev) => ({ ...prev, [loraKey]: v }));
+                              }}
+                              onPointerUp={() => void flushLoraWeightDraft(loraKey)}
+                              onTouchEnd={() => void flushLoraWeightDraft(loraKey)}
+                              onKeyUp={() => void flushLoraWeightDraft(loraKey)}
+                              onBlur={() => void flushLoraWeightDraft(loraKey)}
+                              className="lana-range-slider flex-1 min-w-0"
                             />
                             <button
                               type="button"
                               onClick={() => {
-                                const words = loraTriggerDraft
-                                  .split(',')
-                                  .map((w) => w.trim())
-                                  .filter(Boolean);
-                                void window.rona?.models
-                                  .saveLoraMeta(lf.name, { triggerWords: words })
-                                  .then(() => {
-                                    setEditingLoraTriggerKey(null);
-                                    return loadStudioAll(false);
-                                  });
+                                const nextVal = stepLoraWeight(effectiveWeight, 0.5);
+                                setLoraWeightDrafts((prev) => {
+                                  if (!(loraKey in prev)) return prev;
+                                  const copy = { ...prev };
+                                  delete copy[loraKey];
+                                  return copy;
+                                });
+                                const next = activeLoras.map((item, i) =>
+                                  i === idx ? { ...item, weight: nextVal } : item
+                                );
+                                updateActiveLoras(next);
                               }}
-                              className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[11px] font-semibold"
+                              aria-label={`${displayName} 강도 0.5 증가`}
+                              className="w-7 h-7 rounded-lg border border-slate-200 dark:border-white/12 bg-[#F4F9FD] dark:bg-[#181B24] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center justify-center text-xs font-bold shrink-0 transition-colors"
                             >
-                              저장
+                              +
                             </button>
+                            <NumericInput
+                              value={effectiveWeight}
+                              allowFloat
+                              allowNegative
+                              fallbackOnEmpty={1}
+                              onChange={(v) => {
+                                setLoraWeightDrafts((prev) => {
+                                  if (!(loraKey in prev)) return prev;
+                                  const copy = { ...prev };
+                                  delete copy[loraKey];
+                                  return copy;
+                                });
+                                const next = activeLoras.map((item, i) =>
+                                  i === idx ? { ...item, weight: v } : item
+                                );
+                                updateActiveLoras(next);
+                              }}
+                              className={`w-20 h-8 px-2 text-xs font-mono text-right shrink-0 ${inputSurfaceCls}`}
+                              ariaLabel={`${displayName} 강도`}
+                            />
                           </div>
+
+                          {/* Trigger Words, Recommended Strength & Source Link */}
+                          <div
+                            className="pt-1.5 border-t border-slate-200/70 dark:border-white/10 space-y-1.5"
+                            data-no-drag="true"
+                            onPointerDown={(e) => e.stopPropagation()}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                  트리거워드
+                                </span>
+                                {typeof recStrength === 'number' && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const next = activeLoras.map((item, i) =>
+                                        i === idx ? { ...item, weight: recStrength } : item
+                                      );
+                                      updateActiveLoras(next);
+                                    }}
+                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition-colors ${
+                                      Math.abs(effectiveWeight - recStrength) < 0.001
+                                        ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
+                                        : 'border-[#29B6F6]/40 text-[#0EA5E9] dark:border-[#F472B6]/40 dark:text-[#F472B6]'
+                                    }`}
+                                    title="탭하여 추천 강도 적용"
+                                  >
+                                    추천 강도 {recStrength}
+                                  </button>
+                                )}
+                                {sourceUrl && (
+                                  <a
+                                    href={sourceUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
+                                    title="원본 모델 페이지 열기"
+                                  >
+                                    <ExternalLink className="w-2.5 h-2.5" />
+                                    출처
+                                  </a>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1">
+                                {triggers.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setPrompt((cur) => insertAllPromptTriggers(cur, triggers))
+                                    }
+                                    className="h-6 px-2 rounded-lg border border-[#29B6F6]/40 dark:border-[#F472B6]/40 text-[10px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:bg-[#29B6F6]/10 dark:hover:bg-[#F472B6]/10 transition-colors"
+                                  >
+                                    전체 삽입
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (isEditingMeta) {
+                                      setEditingLoraMetaId(null);
+                                      return;
+                                    }
+                                    setEditingLoraMetaId(loraKey);
+                                    setEditLoraDisplayName(displayName);
+                                    setEditLoraTriggersText(triggers.join(', '));
+                                    setEditLoraRecStrength(
+                                      typeof recStrength === 'number' ? String(recStrength) : ''
+                                    );
+                                    setEditLoraBaseModel(meta?.baseModel || '');
+                                    setEditLoraSourceUrl(meta?.sourceUrl || '');
+                                    setEditLoraNotes(meta?.notes || '');
+                                  }}
+                                  className="h-6 px-2 rounded-lg border border-slate-200 dark:border-white/12 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6] inline-flex items-center gap-1 transition-colors"
+                                >
+                                  <Edit3 className="w-2.5 h-2.5" />
+                                  트리거/정보 편집
+                                </button>
+                              </div>
+                            </div>
+
+                            {triggers.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {triggers.map((tw) => {
+                                  const active = isPromptTriggerIncluded(prompt, tw);
+                                  return (
+                                    <button
+                                      key={tw}
+                                      type="button"
+                                      onClick={() =>
+                                        setPrompt((cur) => togglePromptTrigger(cur, tw))
+                                      }
+                                      className={`px-2 py-0.5 rounded-lg text-[10.5px] font-mono border transition-colors ${
+                                        active
+                                          ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714] font-semibold'
+                                          : 'bg-[#F4F9FD] dark:bg-[#181B24] border-slate-200 dark:border-white/12 text-[#1E293B] dark:text-[#F1F5F9] hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
+                                      }`}
+                                      title={
+                                        active
+                                          ? '탭하여 긍정 프롬프트에서 제거'
+                                          : '탭하여 긍정 프롬프트에 삽입'
+                                      }
+                                    >
+                                      {active ? '✓ ' : '+ '}
+                                      {tw}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            ) : (
+                              !isEditingMeta && (
+                                <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                                  저장된 트리거워드가 없습니다. [트리거/정보 편집]으로 직접 등록할 수 있습니다.
+                                </p>
+                              )
+                            )}
+
+                            {meta?.notes && !isEditingMeta && (
+                              <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
+                                {meta.notes}
+                              </p>
+                            )}
+
+                            {isEditingMeta && (
+                              <div className="rounded-xl bg-[#F4F9FD] dark:bg-[#181B24] border border-[#29B6F6]/40 dark:border-[#F472B6]/40 p-2.5 space-y-2">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                      표시 이름
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={editLoraDisplayName}
+                                      onChange={(e) => setEditLoraDisplayName(e.target.value)}
+                                      placeholder="사용자 지정 LoRA 이름"
+                                      className={`w-full h-8 px-2 text-[11px] ${inputSurfaceCls}`}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                      베이스 모델 태그
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={editLoraBaseModel}
+                                      onChange={(e) => setEditLoraBaseModel(e.target.value)}
+                                      placeholder="예: Illustrious, Pony, Flux.1 D"
+                                      className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
+                                    />
+                                  </div>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                    트리거워드 (쉼표 구분)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editLoraTriggersText}
+                                    onChange={(e) => setEditLoraTriggersText(e.target.value)}
+                                    placeholder="예: trigger_word, character_name, outfit"
+                                    className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
+                                  />
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                      추천 강도 (선택)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      inputMode="text"
+                                      value={editLoraRecStrength}
+                                      onChange={(e) => {
+                                        const clean = normalizeNumericDraftInput(e.target.value, true);
+                                        if (
+                                          clean === '' ||
+                                          clean === '-' ||
+                                          clean === '.' ||
+                                          clean === '-.' ||
+                                          /^-?\d*\.?\d*$/.test(clean)
+                                        ) {
+                                          setEditLoraRecStrength(clean);
+                                        }
+                                      }}
+                                      placeholder="예: 0.8"
+                                      className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                      출처 링크 (URL)
+                                    </label>
+                                    <input
+                                      type="url"
+                                      value={editLoraSourceUrl}
+                                      onChange={(e) => setEditLoraSourceUrl(e.target.value)}
+                                      placeholder="https://civitai.com/models/..."
+                                      className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
+                                    />
+                                  </div>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                    메모 (선택)
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={editLoraNotes}
+                                    onChange={(e) => setEditLoraNotes(e.target.value)}
+                                    placeholder="권장 스텝/사용 팁"
+                                    className={`w-full h-8 px-2 text-[11px] ${inputSurfaceCls}`}
+                                  />
+                                </div>
+                                <div className="flex justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingLoraMetaId(null)}
+                                    className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 text-[10.5px] font-semibold"
+                                  >
+                                    취소
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSaveLoraEditorMeta(l, idx, meta)}
+                                    className="h-7 px-2.5 rounded-lg bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[10.5px] font-semibold transition-colors"
+                                  >
+                                    저장
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        {dropPos === 'bottom' && (
+                          <div className="h-1 rounded-full bg-[#29B6F6] dark:bg-[#F472B6] shadow-sm" />
                         )}
                       </div>
                     );
@@ -1391,12 +2127,12 @@ export const App: React.FC = () => {
 
         {/* ==================== TAB 3: ENGINE & HARDWARE ==================== */}
         {tab === 'engine' && (
-          <section className="rounded-2xl border border-slate-200/80 dark:border-white/10 bg-white dark:bg-[#131620] p-5 space-y-4 shadow-sm">
+          <section className={`${cardSurfaceCls} p-5 space-y-4 shadow-sm`}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 className="text-sm font-bold">이미지 백엔드 & 내장 SD(Hexagon NPU/OpenCL/Vulkan) 가속</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  네이티브 Hexagon NPU · OpenCL · Vulkan 엔진 및 메모리 오프로딩 정책을 제어합니다.
+                  네이티브 Hexagon NPU · OpenCL · Vulkan 엔진, 샘플러·스케줄러 및 메모리 오프로딩 정책을 제어합니다.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1410,9 +2146,9 @@ export const App: React.FC = () => {
                       })
                     )
                   }
-                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 text-xs font-semibold flex items-center gap-1"
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center gap-1 transition-colors"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" />
+                  <RefreshCw className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
                   <span>백엔드 점검</span>
                 </button>
                 <button
@@ -1423,7 +2159,7 @@ export const App: React.FC = () => {
                       return loadStudioAll(false);
                     })
                   }
-                  className="h-9 px-3 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-300 text-xs font-semibold"
+                  className="h-9 px-3 rounded-xl bg-[#FB7185]/15 hover:bg-[#FB7185]/25 text-[#E11D48] dark:text-[#FB7185] text-xs font-semibold transition-colors"
                 >
                   SD 엔진 언로드
                 </button>
@@ -1438,16 +2174,87 @@ export const App: React.FC = () => {
                   onClick={() => void commitParamPatch({ imageBackend: b.id })}
                   className={`p-3 rounded-xl border text-left transition-colors ${
                     studio?.imageBackend === b.id
-                      ? 'border-[#29B6F6] bg-[#29B6F6]/12'
-                      : 'border-slate-200 dark:border-white/10'
+                      ? 'border-[#29B6F6] bg-[#29B6F6]/12 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
+                      : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117]'
                   }`}
                 >
                   <div className="text-xs font-bold">{b.name}</div>
-                  <div className="text-[10.5px] text-slate-500">
+                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
                     {b.kind === 'local' ? '온디바이스 네이티브' : '원격 API'}
                   </div>
                 </button>
               ))}
+            </div>
+
+            {/* Full Backend-Matched Sampler & Scheduler Pill Selectors */}
+            <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-white/10">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">샘플러 (Sampler)</span>
+                  <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                    {!studio?.imageBackend || studio.imageBackend === 'sd'
+                      ? `내장 SD (sd-server) · ${samplerOptions.length}개`
+                      : `${studio.imageBackend} · ${samplerOptions.length}개`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {samplerOptions.map((sp) => {
+                    const active = sampler === sp.value;
+                    return (
+                      <button
+                        key={sp.value}
+                        type="button"
+                        title={sp.label}
+                        onClick={() => {
+                          setSampler(sp.value);
+                          void commitParamPatch({ sampler: sp.value });
+                        }}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-semibold border transition-colors ${
+                          active
+                            ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
+                            : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
+                        }`}
+                      >
+                        {sp.shortLabel || sp.value}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold">스케줄러 (Scheduler)</span>
+                  <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                    {!studio?.imageBackend || studio.imageBackend === 'sd'
+                      ? `내장 SD (sd-server) · ${schedulerOptions.length}개`
+                      : `${studio.imageBackend} · ${schedulerOptions.length}개`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {schedulerOptions.map((sc) => {
+                    const active = scheduler === sc.value;
+                    return (
+                      <button
+                        key={sc.value}
+                        type="button"
+                        title={sc.label}
+                        onClick={() => {
+                          setScheduler(sc.value);
+                          void commitParamPatch({ scheduler: sc.value });
+                        }}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-semibold border transition-colors ${
+                          active
+                            ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
+                            : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
+                        }`}
+                      >
+                        {sc.shortLabel || sc.value}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-white/10 text-xs">
@@ -1456,7 +2263,7 @@ export const App: React.FC = () => {
                 <select
                   value={studio?.backendAccelerator || 'auto'}
                   onChange={(e) => void commitParamPatch({ backendAccelerator: e.target.value })}
-                  className="w-full h-10 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-3"
+                  className={`w-full h-10 px-3 ${inputSurfaceCls}`}
                 >
                   <option value="auto">자동 선택 (Hexagon NPU / Adreno OpenCL / Vulkan)</option>
                   <option value="hexagon">Hexagon NPU 우선 (HTP · OpenCL 폴백)</option>
@@ -1475,35 +2282,28 @@ export const App: React.FC = () => {
                   onChange={(e) =>
                     void commitParamPatch({ vramBudgetMb: Number(e.target.value) || 0 })
                   }
-                  className="w-full h-10 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-3"
+                  className={`w-full h-10 px-3 ${inputSurfaceCls}`}
                 />
               </div>
             </div>
 
             {studio?.hasHexagon !== false &&
               ['auto', 'default', 'hexagon', 'npu'].includes((studio?.backendAccelerator || 'auto').toLowerCase()) && (() => {
-                const availableHtp =
-                  studio?.detectedHtpDevices && studio.detectedHtpDevices.length > 0
-                    ? studio.detectedHtpDevices
-                    : ['HTP0', 'HTP1', 'HTP2', 'HTP3'];
-                const selectedTokens = (studio?.hexagonDevices || '')
-                  .toUpperCase()
-                  .split(/[,&+\s]+/)
-                  .filter((t) => /^HTP[0-3]$/.test(t));
-                const activeHtp = selectedTokens.length > 0 ? selectedTokens : [availableHtp[0] || 'HTP0'];
+                const { available: availableHtp, selected: activeHtp } = normalizeHtpDevices(
+                  studio?.detectedHtpDevices,
+                  studio?.hexagonDevices
+                );
                 const toggleHtp = (dev: string) => {
-                  const has = activeHtp.includes(dev);
-                  const next = has
-                    ? activeHtp.filter((d) => d !== dev)
-                    : [...activeHtp, dev].sort();
-                  const finalList = next.length > 0 ? next : [availableHtp[0] || 'HTP0'];
-                  void commitParamPatch({ hexagonDevices: finalList.join(',') });
+                  const finalList = toggleHtpDeviceSelection(availableHtp, activeHtp, dev);
+                  const joined = finalList.join(',');
+                  setStudio((prev) => (prev ? { ...prev, hexagonDevices: joined } : prev));
+                  void commitParamPatch({ hexagonDevices: joined });
                 };
                 return (
                   <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-white/10 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold">Hexagon NPU 장치 (HTP0~HTP3)</span>
-                      <span className="text-[10.5px] text-slate-500">
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
                         {studio?.detectedHtpDevices?.length
                           ? `감지됨: ${studio.detectedHtpDevices.join(', ')}`
                           : '기본: HTP0'}
@@ -1516,11 +2316,12 @@ export const App: React.FC = () => {
                           <button
                             key={dev}
                             type="button"
+                            aria-pressed={isSel}
                             onClick={() => toggleHtp(dev)}
                             className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors ${
                               isSel
-                                ? 'bg-[#29B6F6] border-[#29B6F6] text-white'
-                                : 'border-slate-200 dark:border-white/12 text-slate-600 dark:text-slate-300'
+                                ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
+                                : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
                             }`}
                           >
                             {dev}
@@ -1549,18 +2350,18 @@ export const App: React.FC = () => {
                 return (
                   <div
                     key={item.key}
-                    className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-100 dark:border-white/5 last:border-0"
+                    className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-200/60 dark:border-white/5 last:border-0"
                   >
                     <span className="text-xs font-medium">{item.label}</span>
-                    <div className="inline-flex rounded-xl p-0.5 bg-slate-200/70 dark:bg-white/10">
+                    <div className="inline-flex rounded-xl p-0.5 bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10">
                       {TRI_STATES.map((t) => (
                         <button
                           key={t.id}
                           type="button"
                           onClick={() => void commitParamPatch({ [item.key]: t.id })}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold ${
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
                             curVal === t.id
-                              ? 'bg-[#29B6F6] text-white'
+                              ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
                               : 'text-slate-600 dark:text-slate-300'
                           }`}
                         >
@@ -1578,12 +2379,8 @@ export const App: React.FC = () => {
 
       {/* Model Picker & Vault Registration Sheet */}
       {modelPickerOpen && (
-        <div
-          className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 ${
-            generating ? 'bg-black/80' : 'bg-black/65 backdrop-blur-sm'
-          }`}
-        >
-          <div className="w-full sm:max-w-lg max-h-[86dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-[#141720] border border-slate-200 dark:border-white/12 p-5 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/55 dark:bg-black/85">
+          <div className="w-full sm:max-w-lg max-h-[86dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-[#FFFFFF] dark:bg-[#0F1218] border border-slate-200 dark:border-white/12 p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold">Lana 로컬 SD 모델 선택 · 등록</h2>
               <button type="button" onClick={() => setModelPickerOpen(false)}>
@@ -1597,15 +2394,15 @@ export const App: React.FC = () => {
                 return (
                   <div
                     key={m.id}
-                    className={`rounded-xl border p-3 flex items-center justify-between gap-2 ${
+                    className={`rounded-xl border p-3 flex items-center justify-between gap-2 transition-colors ${
                       isSel
-                        ? 'border-[#29B6F6] bg-[#29B6F6]/10'
-                        : 'border-slate-200 dark:border-white/10'
+                        ? 'border-[#29B6F6] bg-[#29B6F6]/10 dark:border-[#F472B6] dark:bg-[#F472B6]/12'
+                        : 'border-slate-200 dark:border-white/10 bg-[#F4F9FD] dark:bg-[#181B24]'
                     }`}
                   >
                     <div className="min-w-0">
                       <p className="text-xs font-bold truncate">{m.name}</p>
-                      <p className="text-[11px] text-slate-500">
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
                         {m.kind.toUpperCase()} {m.weightType ? `· ${m.weightType}` : ''}
                       </p>
                     </div>
@@ -1615,13 +2412,14 @@ export const App: React.FC = () => {
                         onClick={() =>
                           void window.rona?.models.selectSdModel(m.id).then((snap) => {
                             setStudio(snap);
+                            hydrateStudioInputs(snap);
                             setModelPickerOpen(false);
                           })
                         }
-                        className={`h-8 px-3 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                        className={`h-8 px-3 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors ${
                           isSel
-                            ? 'bg-[#29B6F6] text-white'
-                            : 'border border-slate-200 dark:border-white/12'
+                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            : 'border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117]'
                         }`}
                       >
                         {isSel && <Check className="w-3.5 h-3.5" />}
@@ -1632,7 +2430,7 @@ export const App: React.FC = () => {
                         onClick={() =>
                           void window.rona?.models.deleteSdModel(m.id, false).then(setStudio)
                         }
-                        className="h-8 w-8 rounded-lg text-slate-400 hover:text-rose-500 flex items-center justify-center"
+                        className="h-8 w-8 rounded-lg text-slate-400 hover:text-[#FB7185] flex items-center justify-center"
                         title="목록에서 제거"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1652,10 +2450,10 @@ export const App: React.FC = () => {
                     key={k}
                     type="button"
                     onClick={() => setAddingModelKind(k)}
-                    className={`h-9 rounded-xl border font-semibold ${
+                    className={`h-9 rounded-xl border font-semibold transition-colors ${
                       addingModelKind === k
-                        ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0284C7] dark:text-sky-300'
-                        : 'border-slate-200 dark:border-white/10'
+                        ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
+                        : 'border-slate-200 dark:border-white/10 bg-[#F4F9FD] dark:bg-[#181B24]'
                     }`}
                   >
                     {k === 'checkpoint' ? '단일 Checkpoint (SD1.5/SDXL)' : '분리형 DiT (Flux/SD3/Qwen)'}
@@ -1668,7 +2466,7 @@ export const App: React.FC = () => {
                 value={newModelName}
                 onChange={(e) => setNewModelName(e.target.value)}
                 placeholder="표시할 모델 이름 (비워두면 파일명 사용)"
-                className="w-full h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-3"
+                className={`w-full h-9 px-3 ${inputSurfaceCls}`}
               />
 
               <div className="flex items-center gap-2">
@@ -1677,7 +2475,7 @@ export const App: React.FC = () => {
                   readOnly
                   value={newModelPath}
                   placeholder="메인 모델 파일 (.safetensors / .gguf)"
-                  className="flex-1 h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-3 font-mono text-[11px]"
+                  className={`flex-1 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
                 />
                 <button
                   type="button"
@@ -1687,7 +2485,7 @@ export const App: React.FC = () => {
                       if (!newModelName) setNewModelName(n.replace(/\.(safetensors|gguf|ckpt)$/i, ''));
                     })
                   }
-                  className="h-9 px-3 rounded-xl bg-slate-200 dark:bg-white/10 font-semibold shrink-0"
+                  className="h-9 px-3 rounded-xl bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200 dark:border-white/12 font-semibold shrink-0"
                 >
                   파일 선택
                 </button>
@@ -1699,12 +2497,12 @@ export const App: React.FC = () => {
                   readOnly
                   value={newVaePath}
                   placeholder="선택: 외부 VAE 파일"
-                  className="flex-1 h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-3 font-mono text-[11px]"
+                  className={`flex-1 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
                 />
                 <button
                   type="button"
                   onClick={() => void handlePickVaultFileForSlot('vae', (p) => setNewVaePath(p))}
-                  className="h-9 px-3 rounded-xl bg-slate-200 dark:bg-white/10 font-semibold shrink-0"
+                  className="h-9 px-3 rounded-xl bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200 dark:border-white/12 font-semibold shrink-0"
                 >
                   VAE
                 </button>
@@ -1718,14 +2516,14 @@ export const App: React.FC = () => {
                       readOnly
                       value={newT5Path}
                       placeholder="선택: T5XXL / LLM 인코더"
-                      className="flex-1 h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-3 font-mono text-[11px]"
+                      className={`flex-1 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
                     />
                     <button
                       type="button"
                       onClick={() =>
                         void handlePickVaultFileForSlot('encoders', (p) => setNewT5Path(p))
                       }
-                      className="h-9 px-3 rounded-xl bg-slate-200 dark:bg-white/10 font-semibold shrink-0"
+                      className="h-9 px-3 rounded-xl bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200 dark:border-white/12 font-semibold shrink-0"
                     >
                       T5/LLM
                     </button>
@@ -1736,14 +2534,14 @@ export const App: React.FC = () => {
                       readOnly
                       value={newClipLPath}
                       placeholder="선택: CLIP-L 인코더"
-                      className="flex-1 h-9 rounded-xl border border-slate-200 dark:border-white/12 bg-slate-50 dark:bg-[#0F1219] px-3 font-mono text-[11px]"
+                      className={`flex-1 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
                     />
                     <button
                       type="button"
                       onClick={() =>
                         void handlePickVaultFileForSlot('encoders', (p) => setNewClipLPath(p))
                       }
-                      className="h-9 px-3 rounded-xl bg-slate-200 dark:bg-white/10 font-semibold shrink-0"
+                      className="h-9 px-3 rounded-xl bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200 dark:border-white/12 font-semibold shrink-0"
                     >
                       CLIP-L
                     </button>
@@ -1754,7 +2552,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleSaveNewSdModel()}
-                className="w-full h-10 rounded-xl bg-[#29B6F6] hover:bg-[#0284C7] text-white font-bold"
+                className="w-full h-10 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] font-bold transition-colors"
               >
                 모델 등록 및 활성화
               </button>
