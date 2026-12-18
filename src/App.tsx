@@ -54,6 +54,7 @@ import {
   normalizeModelVariantTag,
   resolveLoraDisplayName,
   resolveLoraMetadata,
+  resolveServerPayloadLoras,
   stepLoraWeight,
   stripModelFileExtension,
   toggleHtpDeviceSelection,
@@ -800,10 +801,23 @@ export const App: React.FC = () => {
     return matched?.name || raw;
   }, [engineStatus?.sdLoadedModel, studio?.models]);
 
-  const vaultLoras = useMemo(
-    () => (studio?.vaultFiles || []).filter((f) => f.category === 'loras'),
-    [studio]
-  );
+  const vaultLoras = useMemo<RonaSdStudioSnapshot['vaultFiles']>(() => {
+    if (studio?.imageBackend === 'server') {
+      const serverList = (serverModels?.models || studio?.serverModels?.models || []).filter(
+        (m) => m.category === 'loras'
+      );
+      if (serverList.length > 0) {
+        return serverList.map((m) => ({
+          path: m.id,
+          name: m.relativePath || m.filename,
+          sizeBytes: m.sizeBytes,
+          category: 'loras',
+          displayName: m.displayName,
+        }));
+      }
+    }
+    return (studio?.vaultFiles || []).filter((f) => f.category === 'loras');
+  }, [studio, serverModels]);
 
   const activeLoras = useMemo(() => studio?.activeLoras || [], [studio]);
   const enabledLoraCount = useMemo(
@@ -1096,13 +1110,16 @@ export const App: React.FC = () => {
       percent: studio?.imageBackend === 'server' ? 5 : 3,
     });
 
-    const payloadLoras = filterEnabledPayloadLoras(workState.activeLoras);
+    const reqBackend =
+      (studio?.imageBackend as RonaImageGenerateRequest['backend']) || 'sd';
+    const payloadLoras =
+      reqBackend === 'server'
+        ? resolveServerPayloadLoras(workState.activeLoras, serverLoraModels)
+        : filterEnabledPayloadLoras(workState.activeLoras);
 
     void window.rona.storage.set('lana_draft_v1', { prompt, negativePrompt }).catch(() => undefined);
 
     try {
-      const reqBackend =
-        (studio?.imageBackend as RonaImageGenerateRequest['backend']) || 'sd';
       const res = await window.rona.images.generate({
         prompt: workState.prompt,
         negativePrompt: workState.negativePrompt,
@@ -1474,7 +1491,9 @@ export const App: React.FC = () => {
               <option value="">LoRA를 선택하세요</option>
               {serverLoraModels.map((m) => (
                 <option key={m.id} value={m.id}>
-                  {m.displayName}
+                  {m.relativePath && m.relativePath !== m.filename
+                    ? `${m.displayName} (${m.relativePath})`
+                    : m.displayName}
                 </option>
               ))}
             </select>
@@ -2429,12 +2448,15 @@ export const App: React.FC = () => {
                             fileName: lf.name,
                           });
                         const recStrength = fMeta?.preferredWeight;
-                        const alreadyAdded = activeLoras.some(
-                          (l) =>
-                            (l.path || '').trim().toLowerCase() === lf.path.trim().toLowerCase() ||
+                        const alreadyAdded = activeLoras.some((l) => {
+                          const lp = (l.path || '').trim().toLowerCase();
+                          if (lp && lp === lf.path.trim().toLowerCase()) return true;
+                          if (serverBackendActive && lp.startsWith('loras:')) return false;
+                          return (
                             normalizeModelMatchKey(l.name) === normalizeModelMatchKey(displayName) ||
                             normalizeModelMatchKey(l.name) === normalizeModelMatchKey(fallbackName)
-                        );
+                          );
+                        });
                         return (
                           <button
                             key={lf.path}
@@ -2678,9 +2700,10 @@ export const App: React.FC = () => {
                                 {displayName}
                               </span>
                               {l.path &&
-                                normalizeModelMatchKey(displayName) !== normalizeModelMatchKey(l.path) && (
+                                normalizeModelMatchKey(displayName) !==
+                                  normalizeModelMatchKey(vaultLf?.name || l.path) && (
                                   <span className="block text-[9.5px] font-mono text-slate-400 truncate">
-                                    {l.path.split(/[\\/]/).pop()}
+                                    {vaultLf?.name || l.path.split(/[\\/]/).pop()}
                                   </span>
                                 )}
                               <div className="flex items-center gap-1 flex-wrap">

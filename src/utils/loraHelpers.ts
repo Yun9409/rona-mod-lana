@@ -1,4 +1,4 @@
-import type { RonaLoraInput, RonaLoraMetadataEntry } from '../rona-sdk';
+import type { RonaLoraInput, RonaLoraMetadataEntry, RonaServerModelItem } from '../rona-sdk';
 
 export interface LoraRef {
   id?: string;
@@ -266,6 +266,79 @@ export function insertAllPromptTriggers(prompt: string, triggers: string[]): str
 export function filterEnabledPayloadLoras(loras?: RonaLoraInput[]): RonaLoraInput[] {
   if (!Array.isArray(loras)) return [];
   return loras.filter((l) => l.enabled !== false);
+}
+
+function normalizeRelLookupKey(raw?: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/^(?:\.\/)+/, '')
+    .replace(/\/+/g, '/')
+    .replace(/\/+$/, '')
+    .toLowerCase();
+}
+
+/**
+ * Server 모드 이미지 생성 요청용 LoRA 페이로드를 정규화한다.
+ * - ON 상태(enabled !== false)만 순서와 가중치(음수·소수점 포함) 그대로 유지
+ * - PC 서버 카탈로그(serverLoras)에 매칭되면 서버 모델 ID(loras:...)와 상대경로를 명시
+ * - 카탈로그에 없는 항목도 조용히 버리지 않고 그대로 전달해 서버가 해석·경고할 수 있게 한다.
+ */
+export function resolveServerPayloadLoras(
+  loras?: RonaLoraInput[],
+  serverLoras?: RonaServerModelItem[]
+): RonaLoraInput[] {
+  const enabled = filterEnabledPayloadLoras(loras);
+  const catalog = Array.isArray(serverLoras) ? serverLoras : [];
+  return enabled.map((item) => {
+    const rawPath = (item.path || '').trim();
+    const rawId = (item.id || '').trim();
+    const rawName = (item.name || '').trim();
+    const weight = Number.isFinite(Number(item.weight)) ? Number(item.weight) : 1;
+
+    let matched: RonaServerModelItem | undefined;
+    if (catalog.length > 0) {
+      matched =
+        catalog.find((m) => m.id === rawPath || m.id === rawId) ||
+        (() => {
+          const normPath = normalizeRelLookupKey(rawPath);
+          if (!normPath) return undefined;
+          const byRel = catalog.find((m) => normalizeRelLookupKey(m.relativePath) === normPath);
+          if (byRel) return byRel;
+          const base = normPath.split('/').pop() || normPath;
+          const byFile = catalog.filter((m) => m.filename.toLowerCase() === base);
+          return byFile.length === 1 ? byFile[0] : undefined;
+        })() ||
+        (() => {
+          const nameKey = normalizeModelMatchKey(rawName);
+          if (!nameKey) return undefined;
+          const byName = catalog.filter(
+            (m) =>
+              normalizeModelMatchKey(m.displayName) === nameKey ||
+              normalizeModelMatchKey(m.filename) === nameKey
+          );
+          return byName.length === 1 ? byName[0] : undefined;
+        })();
+    }
+
+    if (matched) {
+      return {
+        id: matched.id,
+        name: matched.relativePath || matched.filename || rawName || matched.displayName,
+        path: matched.id,
+        weight,
+        enabled: true,
+      };
+    }
+
+    return {
+      ...(rawId ? { id: rawId } : {}),
+      name: rawName || stripModelFileExtension(rawPath) || 'LoRA',
+      path: rawPath || (rawId.startsWith('loras:') ? rawId : rawName) || undefined,
+      weight,
+      enabled: true,
+    };
+  });
 }
 
 export function normalizeHtpDevices(
