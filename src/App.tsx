@@ -29,6 +29,8 @@ import type {
   RonaImageBackendInfo,
   RonaImageGenerateRequest,
   RonaImageProgress,
+  RonaServerModelsCatalog,
+  RonaServerStatusSnapshot,
   RonaLoraInput,
   RonaLoraMetadataEntry,
   RonaSdLastRunLog,
@@ -231,6 +233,23 @@ function resolveLanaProgressPresentation(
     (/샘플링|sampling/i.test(rawPhase) || (hasSteps && effectiveStep > 0) || Boolean(progress?.previewDataUrl));
 
   const rawPct = typeof progress?.percent === 'number' ? progress.percent : undefined;
+
+  if (/LLM\s*종료/.test(rawPhase)) {
+    return { phaseLabel: rawPhase, stageBadge: 'LLM 종료', percent: rawPct ?? 6 };
+  }
+  if (/이미지\s*모델\s*로드/.test(rawPhase)) {
+    return { phaseLabel: rawPhase, stageBadge: '모델 로드', percent: rawPct ?? 14 };
+  }
+  if (/메모리\s*정리/.test(rawPhase)) {
+    return { phaseLabel: rawPhase, stageBadge: '메모리 정리', percent: rawPct ?? 97 };
+  }
+  if (!isDitStage && !isVaeStage && !isTeStage && /생성\s*중/.test(rawPhase)) {
+    return {
+      phaseLabel: rawPhase,
+      stageBadge: hasSteps ? `생성 ${effectiveStep}/${effectiveTotalSteps}` : '생성 중',
+      percent: rawPct ?? 45,
+    };
+  }
 
   if (isVaeStage) {
     const tileMatch = rawPhase.match(/(\d+)\s*\/\s*(\d+)/);
@@ -482,6 +501,10 @@ export const App: React.FC = () => {
   const [studio, setStudio] = useState<RonaSdStudioSnapshot | null>(null);
   const [engineStatus, setEngineStatus] = useState<RonaEngineStatusSnapshot | null>(null);
   const [backends, setBackends] = useState<RonaImageBackendInfo[]>([]);
+  const [serverModels, setServerModels] = useState<RonaServerModelsCatalog | null>(null);
+  const [serverStatus, setServerStatus] = useState<RonaServerStatusSnapshot | null>(null);
+  const [loadingServerModels, setLoadingServerModels] = useState(false);
+  const [serverLoraPick, setServerLoraPick] = useState('');
 
   // Image Search Modal
   const [imageSearchOpen, setImageSearchOpen] = useState(false);
@@ -633,6 +656,8 @@ export const App: React.FC = () => {
         ]);
         document.documentElement.classList.toggle('dark', info.theme === 'dark');
         setStudio(snap);
+        if (snap?.serverModels) setServerModels(snap.serverModels);
+        if (snap?.serverStatus) setServerStatus(snap.serverStatus);
         setEngineStatus(st);
         setBackends(bks || []);
         if (savedLoraExt && typeof savedLoraExt === 'object' && !Array.isArray(savedLoraExt)) {
@@ -723,6 +748,35 @@ export const App: React.FC = () => {
       // Non-fatal sync
     }
   }, []);
+
+  const refreshServerCatalog = useCallback(async (rescan = false) => {
+    if (!window.rona) return;
+    setLoadingServerModels(true);
+    try {
+      const [cat, st] = await Promise.allSettled([
+        window.rona.models.listServerModels?.({ rescan }) ?? Promise.resolve(null),
+        window.rona.models.getServerStatus?.() ?? Promise.resolve(null),
+      ]);
+      if (cat.status === 'fulfilled' && cat.value) setServerModels(cat.value);
+      if (st.status === 'fulfilled' && st.value) setServerStatus(st.value);
+      if (rescan && cat.status === 'rejected') {
+        setNotice({
+          kind: 'error',
+          text:
+            cat.reason instanceof Error
+              ? cat.reason.message
+              : 'PC 서버에서 모델 목록을 불러오지 못했습니다.',
+        });
+      }
+    } finally {
+      setLoadingServerModels(false);
+    }
+  }, []);
+
+  const serverBackendActive = studio?.imageBackend === 'server';
+  useEffect(() => {
+    if (serverBackendActive) void refreshServerCatalog(false);
+  }, [serverBackendActive, refreshServerCatalog]);
 
   const selectedModel: RonaSdModelSummary | null = useMemo(() => {
     if (!studio) return null;
@@ -1037,7 +1091,10 @@ export const App: React.FC = () => {
     setNotice(null);
     setGenStartedAt(startTs);
     setGenerating(true);
-    setProgress({ phase: 'SD 엔진 준비 중...', percent: 3 });
+    setProgress({
+      phase: studio?.imageBackend === 'server' ? '이미지 모델 로드 중...' : 'SD 엔진 준비 중...',
+      percent: studio?.imageBackend === 'server' ? 5 : 3,
+    });
 
     const payloadLoras = filterEnabledPayloadLoras(workState.activeLoras);
 
@@ -1053,6 +1110,16 @@ export const App: React.FC = () => {
         promptPrefixText: workState.promptPrefixText || undefined,
         backend: reqBackend,
         modelId: selectedModel?.id,
+        ...(reqBackend === 'server'
+          ? {
+              serverModelId: studio?.serverSelectedModelId || undefined,
+              serverVaeId: studio?.serverSelectedVaeId || undefined,
+              serverClipLId: studio?.serverSelectedClipLId || undefined,
+              serverClipGId: studio?.serverSelectedClipGId || undefined,
+              serverT5xxlId: studio?.serverSelectedT5xxlId || undefined,
+              serverLlmEncoderId: studio?.serverSelectedLlmEncoderId || undefined,
+            }
+          : {}),
         width: workState.width,
         height: workState.height,
         steps: workState.steps,
@@ -1304,6 +1371,161 @@ export const App: React.FC = () => {
     }
   };
 
+  const serverCatalogModels = serverModels?.models || [];
+  const serverMainModels = serverCatalogModels.filter(
+    (m) => m.category === 'checkpoints' || m.category === 'diffusion_models'
+  );
+  const serverLoraModels = serverCatalogModels.filter((m) => m.category === 'loras');
+  const serverVaeModels = serverCatalogModels.filter((m) => m.category === 'vae');
+  const serverEncoderModels = serverCatalogModels.filter((m) => m.category === 'text_encoders');
+  const serverSelectedMain = serverMainModels.find((m) => m.id === studio?.serverSelectedModelId);
+  const serverSubtitle = serverStatus?.reachable
+    ? `PC 서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
+    : serverStatus
+      ? 'PC 서버에 연결할 수 없습니다'
+      : 'PC 서버 대기 중';
+
+  const renderServerModelsSection = () => {
+    const selectCls = `w-full min-w-0 h-10 px-2.5 text-xs truncate ${inputSurfaceCls}`;
+    const btnCls =
+      'h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 transition-colors disabled:opacity-60';
+    const gpu = serverStatus?.gpu;
+    const vramText = gpu
+      ? `VRAM ${(gpu.vramFreeMb / 1024).toFixed(1)} / ${(gpu.vramTotalMb / 1024).toFixed(1)}GB`
+      : '';
+    const encoderField = (
+      label: string,
+      key:
+        | 'serverSelectedClipLId'
+        | 'serverSelectedClipGId'
+        | 'serverSelectedT5xxlId'
+        | 'serverSelectedLlmEncoderId'
+    ) => (
+      <label className="min-w-0 space-y-1 block">
+        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{label}</span>
+        <select
+          value={(studio?.[key] as string | undefined) || ''}
+          onChange={(e) => void commitParamPatch({ [key]: e.target.value })}
+          className={selectCls}
+        >
+          <option value="">사용 안 함</option>
+          {serverEncoderModels.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.displayName}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+    return (
+      <div className={`${cardSurfaceCls} p-3.5 space-y-3`}>
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0">
+            <p className="text-xs font-bold truncate">PC 서버 모델</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {gpu ? `${gpu.deviceName} · ${vramText}` : serverSubtitle}
+            </p>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={loadingServerModels}
+              onClick={() => void refreshServerCatalog(false)}
+              className={btnCls}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingServerModels ? 'animate-spin' : ''}`} />
+              <span>목록 새로고침</span>
+            </button>
+            <button
+              type="button"
+              disabled={loadingServerModels}
+              onClick={() => void refreshServerCatalog(true)}
+              className={btnCls}
+            >
+              <span>폴더 재스캔</span>
+            </button>
+          </div>
+        </div>
+
+        <label className="block min-w-0 space-y-1">
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">메인 모델</span>
+          <select
+            value={studio?.serverSelectedModelId || ''}
+            onChange={(e) => void commitParamPatch({ serverSelectedModelId: e.target.value })}
+            className={selectCls}
+          >
+            <option value="">모델을 선택하세요</option>
+            {serverMainModels.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="space-y-1">
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">LoRA 추가</span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <select
+              value={serverLoraPick}
+              onChange={(e) => setServerLoraPick(e.target.value)}
+              className={selectCls}
+            >
+              <option value="">LoRA를 선택하세요</option>
+              {serverLoraModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={!serverLoraPick}
+              onClick={() => {
+                const item = serverLoraModels.find((m) => m.id === serverLoraPick);
+                if (!item) return;
+                handleAddLoraToStack(item.displayName, 1, item.id);
+                setServerLoraPick('');
+              }}
+              className={`${btnCls} shrink-0`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>추가</span>
+            </button>
+          </div>
+        </div>
+
+        <label className="block min-w-0 space-y-1">
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">VAE</span>
+          <select
+            value={studio?.serverSelectedVaeId || ''}
+            onChange={(e) => void commitParamPatch({ serverSelectedVaeId: e.target.value })}
+            className={selectCls}
+          >
+            <option value="">자동 / 내장</option>
+            {serverVaeModels.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <div className="grid grid-cols-2 gap-2">
+          {encoderField('CLIP-L', 'serverSelectedClipLId')}
+          {encoderField('CLIP-G', 'serverSelectedClipGId')}
+          {encoderField('T5-XXL', 'serverSelectedT5xxlId')}
+          {encoderField('LLM 인코더', 'serverSelectedLlmEncoderId')}
+        </div>
+        {serverCatalogModels.length === 0 && (
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            모델 목록이 비어 있습니다. PC 서버가 켜져 있는지 확인하고 폴더 재스캔을 눌러 주세요.
+          </p>
+        )}
+      </div>
+    );
+  };
+
   const formatSeconds = (ms: number) => `총 ${(ms / 1000).toFixed(1)}초`;
 
   const inputSurfaceCls =
@@ -1336,7 +1558,9 @@ export const App: React.FC = () => {
                 className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
                 title={engineStatus?.sdActiveBackend || undefined}
               >
-                {engineStatus?.sdRunning
+                {studio?.imageBackend === 'server'
+                  ? serverSubtitle
+                  : engineStatus?.sdRunning
                   ? `엔진 실행 중 · ${summarizeBackendBadge(engineStatus.sdActiveBackend) || '로컬 가속'}${
                       engineStatus.sdLoadedModel ? ` · ${loadedModelDisplayName}` : ''
                     }`
@@ -1360,7 +1584,9 @@ export const App: React.FC = () => {
             >
               <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
               <span className="min-w-0 flex-1 text-left truncate">
-                {studio?.imageBackend !== 'sd'
+                {studio?.imageBackend === 'server'
+                  ? serverSelectedMain?.displayName || 'PC 서버 모델 선택'
+                  : studio?.imageBackend !== 'sd'
                   ? studio?.imageBackend?.toUpperCase()
                   : selectedModel?.name || '모델 선택'}
               </span>
@@ -2884,7 +3110,13 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() =>
                     void window.rona?.models.stopSdEngine().then(() => {
-                      setNotice({ kind: 'info', text: '로컬 SD 엔진을 메모리에서 해제했습니다.' });
+                      setNotice({
+                        kind: 'info',
+                        text:
+                          studio?.imageBackend === 'server'
+                            ? 'PC 서버의 엔진을 해제했습니다.'
+                            : '로컬 SD 엔진을 메모리에서 해제했습니다.',
+                      });
                       return loadStudioAll(false);
                     })
                   }
@@ -2915,13 +3147,17 @@ export const App: React.FC = () => {
               ))}
             </div>
 
+            {studio?.imageBackend === 'server' && renderServerModelsSection()}
+
             {/* Full Backend-Matched Sampler & Scheduler Pill Selectors */}
             <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-white/10">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold">샘플러</span>
                   <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
-                    {!studio?.imageBackend || studio.imageBackend === 'sd'
+                    {studio?.imageBackend === 'server'
+                      ? `Server · ${samplerOptions.length}개`
+                      : !studio?.imageBackend || studio.imageBackend === 'sd'
                       ? `로컬 SD · ${samplerOptions.length}개`
                       : `${studio.imageBackend} · ${samplerOptions.length}개`}
                   </span>
@@ -2955,7 +3191,9 @@ export const App: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold">스케줄러</span>
                   <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
-                    {!studio?.imageBackend || studio.imageBackend === 'sd'
+                    {studio?.imageBackend === 'server'
+                      ? `Server · ${schedulerOptions.length}개`
+                      : !studio?.imageBackend || studio.imageBackend === 'sd'
                       ? `로컬 SD · ${schedulerOptions.length}개`
                       : `${studio.imageBackend} · ${schedulerOptions.length}개`}
                   </span>
@@ -3158,6 +3396,8 @@ export const App: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {studio?.imageBackend === 'server' && renderServerModelsSection()}
 
             <div className="space-y-2">
               <input

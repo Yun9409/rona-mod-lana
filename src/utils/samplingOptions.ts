@@ -99,7 +99,7 @@ export function getSamplerOptionsForBackend(
   backend?: string,
   currentValue?: string
 ): SamplingOption[] {
-  const isLocalSd = !backend || backend === 'sd';
+  const isLocalSd = !backend || backend === 'sd' || backend === 'server';
   const base = isLocalSd
     ? SDCPP_SAMPLER_OPTIONS
     : [
@@ -113,7 +113,7 @@ export function getSchedulerOptionsForBackend(
   backend?: string,
   currentValue?: string
 ): SamplingOption[] {
-  const isLocalSd = !backend || backend === 'sd';
+  const isLocalSd = !backend || backend === 'sd' || backend === 'server';
   const base = isLocalSd
     ? SDCPP_SCHEDULER_OPTIONS
     : [
