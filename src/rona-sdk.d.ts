@@ -200,6 +200,8 @@ export interface RonaImageGenerateRequest {
   sampler?: string;
   scheduler?: string;
   clipSkip?: number;
+  flowShift?: number;
+  distilledGuidance?: number;
   vaeTileSize?: number;
   promptPrefixId?: string;
   promptPrefixText?: string;
@@ -230,6 +232,33 @@ export type RonaServerModelCategory =
   | 'text_encoders'
   | 'draft_mtp';
 
+export interface RonaOntologyRecommendedPreset {
+  steps?: number;
+  cfg_scale?: number;
+  cfg_range?: [number, number];
+  sampler?: string;
+  scheduler?: string;
+  flow_shift?: number;
+  distilled_guidance?: number;
+  min_vram_gb?: number;
+}
+
+export interface RonaModelOntologyMatch {
+  domain: string;
+  tier: 'page' | 'snippet';
+  status: 'published' | 'draft';
+  entityClass: 'Architecture' | 'Checkpoint' | 'TextEncoder' | 'Vae' | 'Lora';
+  matched: boolean;
+  architecture?: string;
+  architectureLabel?: string;
+  variant?: 'base' | 'sft';
+  roleTags: string[];
+  requiredAssets?: Array<'Architecture' | 'Checkpoint' | 'TextEncoder' | 'Vae' | 'Lora'>;
+  recommendedPreset?: RonaOntologyRecommendedPreset;
+  isLargeTextEncoder?: boolean;
+  notes?: string;
+}
+
 export interface RonaServerModelItem {
   id: string;
   filename: string;
@@ -238,12 +267,14 @@ export interface RonaServerModelItem {
   relativePath: string;
   sizeBytes: number;
   modifiedAt: number;
+  ontology?: RonaModelOntologyMatch;
 }
 
 export interface RonaServerModelsCatalog {
   scannedAt: number;
   counts: Record<string, number>;
   warnings: string[];
+  ontologyVersion?: string;
   models: RonaServerModelItem[];
 }
 

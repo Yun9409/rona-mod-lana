@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   ChevronDown,
   Clock,
@@ -11,6 +12,7 @@ import {
   GripVertical,
   Image as ImageIcon,
   Images,
+  Info,
   Layers,
   Loader2,
   Plus,
@@ -44,6 +46,7 @@ import { useLongPressReorder } from './hooks/useLongPressReorder';
 import {
   buildLocalLoraMetaKeys,
   computeDynamicLoraSliderBounds,
+  evaluateServerOntologyGuidance,
   filterEnabledPayloadLoras,
   inferModelVariantTag,
   insertAllPromptTriggers,
@@ -533,6 +536,8 @@ export const App: React.FC = () => {
   const [seed, setSeed] = useState(-1);
   const [clipSkip, setClipSkip] = useState<number>(-1);
   const [vaeTileSize, setVaeTileSize] = useState<number>(0);
+  const [appliedFlowShift, setAppliedFlowShift] = useState<number | undefined>(undefined);
+  const [appliedDistilledGuidance, setAppliedDistilledGuidance] = useState<number | undefined>(undefined);
   const [initImage, setInitImage] = useState<string>('');
   const [denoise, setDenoise] = useState(0.65);
 
@@ -1145,6 +1150,12 @@ export const App: React.FC = () => {
         sampler: workState.sampler,
         scheduler: workState.scheduler,
         clipSkip: workState.clipSkip,
+        ...(reqBackend === 'server' && typeof appliedFlowShift === 'number'
+          ? { flowShift: appliedFlowShift }
+          : {}),
+        ...(reqBackend === 'server' && typeof appliedDistilledGuidance === 'number'
+          ? { distilledGuidance: appliedDistilledGuidance }
+          : {}),
         vaeTileSize: workState.vaeTileSize >= 64 ? workState.vaeTileSize : undefined,
         loras: payloadLoras,
         initImageDataUrl: initImage || undefined,
@@ -1396,6 +1407,103 @@ export const App: React.FC = () => {
   const serverVaeModels = serverCatalogModels.filter((m) => m.category === 'vae');
   const serverEncoderModels = serverCatalogModels.filter((m) => m.category === 'text_encoders');
   const serverSelectedMain = serverMainModels.find((m) => m.id === studio?.serverSelectedModelId);
+  const serverSelectedVae = serverVaeModels.find((m) => m.id === studio?.serverSelectedVaeId);
+  const serverSelectedEncoders = [
+    studio?.serverSelectedClipLId,
+    studio?.serverSelectedClipGId,
+    studio?.serverSelectedT5xxlId,
+    studio?.serverSelectedLlmEncoderId,
+  ]
+    .map((id) => (id ? serverEncoderModels.find((m) => m.id === id) : undefined))
+    .filter((m): m is (typeof serverEncoderModels)[number] => Boolean(m));
+
+  const serverOntologyGuidance = useMemo(
+    () =>
+      studio?.imageBackend === 'server'
+        ? evaluateServerOntologyGuidance({
+            mainModel: serverSelectedMain,
+            activeLoras,
+            serverLoras: serverLoraModels,
+            selectedVae: serverSelectedVae,
+            selectedEncoders: serverSelectedEncoders,
+            steps,
+            cfgScale,
+            sampler,
+            scheduler,
+            vaeTiling: studio?.vaeTiling,
+            keepClipOnCpu: studio?.keepClipOnCpu,
+            keepVaeOnCpu: studio?.keepVaeOnCpu,
+            vramTotalMb: serverStatus?.gpu?.vramTotalMb,
+          })
+        : { hasTurboLora: false, advisories: [], recommendedApply: null },
+    [
+      studio?.imageBackend,
+      studio?.vaeTiling,
+      studio?.keepClipOnCpu,
+      studio?.keepVaeOnCpu,
+      serverSelectedMain,
+      activeLoras,
+      serverLoraModels,
+      serverSelectedVae,
+      studio?.serverSelectedClipLId,
+      studio?.serverSelectedClipGId,
+      studio?.serverSelectedT5xxlId,
+      studio?.serverSelectedLlmEncoderId,
+      serverEncoderModels,
+      steps,
+      cfgScale,
+      sampler,
+      scheduler,
+      serverStatus?.gpu?.vramTotalMb,
+    ]
+  );
+
+  useEffect(() => {
+    setAppliedFlowShift(undefined);
+    setAppliedDistilledGuidance(undefined);
+  }, [studio?.serverSelectedModelId]);
+
+  const handleApplyOntologyRecommendation = useCallback(async () => {
+    const rec = serverOntologyGuidance.recommendedApply;
+    if (!rec) return;
+    const patch: Record<string, unknown> = {};
+    if (typeof rec.steps === 'number') {
+      setSteps(rec.steps);
+      patch.steps = rec.steps;
+    }
+    if (typeof rec.cfgScale === 'number') {
+      setCfgScale(rec.cfgScale);
+      patch.cfgScale = rec.cfgScale;
+    }
+    if (rec.sampler) {
+      setSampler(rec.sampler);
+      patch.sampler = rec.sampler;
+    }
+    if (rec.scheduler) {
+      setScheduler(rec.scheduler);
+      patch.scheduler = rec.scheduler;
+    }
+    if (rec.vaeTiling === 'on') {
+      patch.vaeTiling = 'on';
+      if (typeof rec.vaeTileSize === 'number') {
+        setVaeTileSize(rec.vaeTileSize);
+        patch.vaeTileSize = rec.vaeTileSize;
+      }
+      if (typeof rec.vaeTileOverlap === 'number') {
+        patch.vaeTileOverlap = rec.vaeTileOverlap;
+      }
+    }
+    setAppliedFlowShift(rec.flowShift);
+    setAppliedDistilledGuidance(rec.distilledGuidance);
+    if (Object.keys(patch).length > 0) {
+      await commitParamPatch(patch);
+    }
+    setNotice({
+      kind: 'info',
+      text: `권장값을 적용했습니다: ${rec.summaryText || '설정 갱신됨'}`,
+    });
+  }, [serverOntologyGuidance.recommendedApply, commitParamPatch]);
+
   const serverSubtitle = serverStatus?.reachable
     ? `PC 서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
     : serverStatus
@@ -1465,7 +1573,14 @@ export const App: React.FC = () => {
         </div>
 
         <label className="block min-w-0 space-y-1">
-          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">메인 모델</span>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">메인 모델</span>
+            {serverOntologyGuidance.architectureLabel && (
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30 truncate max-w-[60%]">
+                {serverOntologyGuidance.architectureLabel}
+              </span>
+            )}
+          </div>
           <select
             value={studio?.serverSelectedModelId || ''}
             onChange={(e) => void commitParamPatch({ serverSelectedModelId: e.target.value })}
@@ -1734,6 +1849,65 @@ export const App: React.FC = () => {
             </button>
           </div>
         )}
+
+        {studio?.imageBackend === 'server' &&
+          (serverOntologyGuidance.advisories.length > 0 || serverOntologyGuidance.recommendedApply) && (
+            <div
+              className={`rounded-2xl px-3.5 py-3 border space-y-2 min-w-0 ${
+                serverOntologyGuidance.advisories.some((a) => a.severity === 'warn')
+                  ? 'bg-amber-500/10 border-amber-500/35 text-amber-900 dark:text-amber-200'
+                  : 'bg-[#29B6F6]/10 border-[#29B6F6]/30 text-slate-800 dark:bg-[#F472B6]/10 dark:border-[#F472B6]/30 dark:text-slate-100'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  {serverOntologyGuidance.advisories.some((a) => a.severity === 'warn') ? (
+                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  ) : (
+                    <Info className="w-4 h-4 text-[#0EA5E9] dark:text-[#F472B6] shrink-0" />
+                  )}
+                  <span className="text-xs font-bold">호환 · 권장 설정 안내</span>
+                  {serverOntologyGuidance.architectureLabel && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/70 dark:bg-black/30 border border-current/15 truncate max-w-[160px]">
+                      {serverOntologyGuidance.architectureLabel}
+                    </span>
+                  )}
+                  {serverOntologyGuidance.hasTurboLora && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-800 dark:text-amber-300 shrink-0">
+                      터보 LoRA
+                    </span>
+                  )}
+                </div>
+                {serverOntologyGuidance.recommendedApply && (
+                  <button
+                    type="button"
+                    disabled={generating}
+                    onClick={() => void handleApplyOntologyRecommendation()}
+                    className="h-9 px-3 rounded-xl bg-[#29B6F6] hover:bg-[#0EA5E9] text-white dark:bg-[#F472B6] dark:hover:bg-[#EC4899] dark:text-[#1F0714] text-xs font-bold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+                  >
+                    권장값 적용
+                  </button>
+                )}
+              </div>
+              {serverOntologyGuidance.advisories.length > 0 && (
+                <ul className="space-y-1.5 text-xs min-w-0">
+                  {serverOntologyGuidance.advisories.map((adv) => (
+                    <li key={adv.code} className="min-w-0 leading-relaxed break-words">
+                      <span className="font-semibold">{adv.title}</span>
+                      {adv.detail && (
+                        <p className="text-[11px] opacity-85 mt-0.5 break-words">{adv.detail}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {serverOntologyGuidance.recommendedApply?.summaryText && (
+                <p className="text-[11px] opacity-80 break-words">
+                  적용 예정: {serverOntologyGuidance.recommendedApply.summaryText} (직접 변경한 값은 자동으로 덮어쓰지 않습니다)
+                </p>
+              )}
+            </div>
+          )}
 
         {/* ==================== TAB 1: GENERATE ==================== */}
         {tab === 'generate' && (

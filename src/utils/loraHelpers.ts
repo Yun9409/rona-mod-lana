@@ -1,4 +1,9 @@
-import type { RonaLoraInput, RonaLoraMetadataEntry, RonaServerModelItem } from '../rona-sdk';
+import type {
+  RonaLoraInput,
+  RonaLoraMetadataEntry,
+  RonaOntologyRecommendedPreset,
+  RonaServerModelItem,
+} from '../rona-sdk';
 
 export interface LoraRef {
   id?: string;
@@ -381,4 +386,293 @@ export function toggleHtpDeviceSelection(
     return remaining.length > 0 ? remaining : current;
   }
   return Array.from(new Set([...current, cleanTarget])).sort();
+}
+
+export interface LanaOntologyAdvisoryItem {
+  code: string;
+  severity: 'warn' | 'info';
+  title: string;
+  detail?: string;
+}
+
+export interface LanaRecommendedApplyPatch {
+  steps?: number;
+  cfgScale?: number;
+  sampler?: string;
+  scheduler?: string;
+  flowShift?: number;
+  distilledGuidance?: number;
+  vaeTiling?: 'on';
+  vaeTileSize?: number;
+  vaeTileOverlap?: number;
+  summaryText: string;
+}
+
+export interface LanaOntologyEvaluation {
+  architectureLabel?: string;
+  hasTurboLora: boolean;
+  advisories: LanaOntologyAdvisoryItem[];
+  recommendedApply: LanaRecommendedApplyPatch | null;
+}
+
+const LOW_VRAM_THRESHOLD_MB = 8704;
+const LARGE_TEXT_ENCODER_BYTES = 4_600_000_000;
+const TURBO_LORA_FALLBACK_RE =
+  /(?:^|[^a-z0-9])(dmd2|8-?steps?|8step|4-?steps?|4step|turbo|lightning|hyper-?sd|lcm)(?:$|[^a-z0-9])/i;
+const FOUR_STEP_RE = /(?:^|[^a-z0-9])(4-?steps?|4step)(?:$|[^a-z0-9])/i;
+
+function matchServerLoraItem(
+  lora: RonaLoraInput,
+  serverLoras: RonaServerModelItem[]
+): RonaServerModelItem | undefined {
+  const rawPath = (lora.path || '').trim();
+  const rawId = (lora.id || '').trim();
+  const rawName = (lora.name || '').trim();
+  return (
+    serverLoras.find((m) => m.id === rawPath || m.id === rawId) ||
+    serverLoras.find(
+      (m) =>
+        normalizeModelMatchKey(m.displayName) === normalizeModelMatchKey(rawName) ||
+        normalizeModelMatchKey(m.filename) === normalizeModelMatchKey(rawName)
+    )
+  );
+}
+
+/**
+ * PC 서버 온톨로지 메타데이터를 바탕으로 모바일·PC 공용 안내/경고와
+ * 사용자가 직접 눌러 반영할 권장값 패치를 계산한다(자동 덮어쓰기 금지).
+ */
+export function evaluateServerOntologyGuidance(input: {
+  mainModel?: RonaServerModelItem | null;
+  activeLoras: RonaLoraInput[];
+  serverLoras: RonaServerModelItem[];
+  selectedVae?: RonaServerModelItem | null;
+  selectedEncoders: Array<RonaServerModelItem | null | undefined>;
+  steps: number;
+  cfgScale: number;
+  sampler: string;
+  scheduler: string;
+  vaeTiling?: string;
+  keepClipOnCpu?: string;
+  keepVaeOnCpu?: string;
+  vramTotalMb?: number;
+}): LanaOntologyEvaluation {
+  const {
+    mainModel,
+    activeLoras,
+    serverLoras,
+    selectedVae,
+    selectedEncoders,
+    steps,
+    cfgScale,
+    sampler,
+    scheduler,
+    vaeTiling,
+    keepClipOnCpu,
+    keepVaeOnCpu,
+    vramTotalMb = 0,
+  } = input;
+
+  if (!mainModel) {
+    return { hasTurboLora: false, advisories: [], recommendedApply: null };
+  }
+
+  const mainOnto = mainModel.ontology;
+  const mainArch = mainOnto?.architecture;
+  const mainArchLabel = mainOnto?.architectureLabel;
+  const mainVariant =
+    mainOnto?.variant ||
+    inferModelVariantTag({
+      name: mainModel.displayName,
+      fileName: mainModel.filename,
+      filePath: mainModel.relativePath,
+    });
+
+  const advisories: LanaOntologyAdvisoryItem[] = [];
+  const push = (item: LanaOntologyAdvisoryItem) => {
+    if (advisories.some((a) => a.code === item.code)) return;
+    advisories.push(item);
+  };
+
+  let mergedPreset: RonaOntologyRecommendedPreset | undefined = mainOnto?.recommendedPreset
+    ? { ...mainOnto.recommendedPreset }
+    : undefined;
+
+  const enabledLoras = filterEnabledPayloadLoras(activeLoras);
+  const resolvedLoras = enabledLoras.map((l) => {
+    const serverItem = matchServerLoraItem(l, serverLoras);
+    const onto = serverItem?.ontology;
+    const text = `${serverItem?.relativePath || ''} ${serverItem?.filename || ''} ${l.name || ''}`;
+    const isTurbo = Boolean(onto?.roleTags?.includes('turbo')) || TURBO_LORA_FALLBACK_RE.test(text);
+    const fallbackPreset: RonaOntologyRecommendedPreset | undefined = isTurbo
+      ? {
+          steps: FOUR_STEP_RE.test(text) ? 4 : 8,
+          cfg_scale: 1.5,
+          cfg_range: [1.0, 2.0],
+          sampler: 'euler',
+          scheduler: 'simple',
+        }
+      : undefined;
+    return {
+      input: l,
+      serverItem,
+      onto,
+      isTurbo,
+      preset: onto?.recommendedPreset || fallbackPreset,
+      variant:
+        onto?.variant ||
+        inferModelVariantTag({
+          name: serverItem?.displayName || l.name,
+          fileName: serverItem?.filename,
+          filePath: serverItem?.relativePath || l.path,
+        }),
+    };
+  });
+
+  const turboLoras = resolvedLoras.filter((l) => l.isTurbo);
+  const regularLoras = resolvedLoras.filter((l) => !l.isTurbo);
+
+  if (turboLoras.length > 0) {
+    const turboPreset = turboLoras[0].preset;
+    if (turboPreset) {
+      mergedPreset = { ...(mergedPreset || {}), ...turboPreset };
+    }
+    const recSteps = turboPreset?.steps ?? 8;
+    const cfgRange = turboPreset?.cfg_range
+      ? `${turboPreset.cfg_range[0]}~${turboPreset.cfg_range[1]}`
+      : String(turboPreset?.cfg_scale ?? 1.5);
+    const needsAdjust = steps > recSteps + 4 || cfgScale > 2.5;
+    push({
+      code: 'turbo_lora',
+      severity: needsAdjust ? 'warn' : 'info',
+      title: `터보 LoRA 감지: 권장 스텝 ${recSteps} · CFG ${cfgRange}`,
+      detail: `${turboLoras.map((l) => l.serverItem?.displayName || l.input.name).join(', ')} 조합에서는 스텝 ${recSteps} · CFG ${cfgRange} · ${turboPreset?.sampler || 'euler'} / ${turboPreset?.scheduler || 'simple'} 설정을 권장합니다.`,
+    });
+
+    if (regularLoras.length > 0 && cfgScale > 2.5) {
+      push({
+        code: 'turbo_regular_cfg',
+        severity: 'warn',
+        title: `일반 LoRA ${regularLoras.length}개 병용 시 CFG가 높습니다 (${cfgScale})`,
+        detail: `터보 LoRA와 일반 LoRA를 함께 쓸 때는 CFG를 ${cfgRange} 범위로 낮춰 과포화를 방지해 주세요.`,
+      });
+    }
+  }
+
+  // 아키텍처 / 변형 불일치 주의
+  for (const item of resolvedLoras) {
+    const label = item.serverItem?.displayName || item.input.name;
+    if (mainArch && item.onto?.architecture && mainArch !== item.onto.architecture) {
+      push({
+        code: `arch_mismatch:${label}`,
+        severity: 'warn',
+        title: `LoRA 아키텍처 불일치 주의: ${label}`,
+        detail: `메인 모델(${mainArchLabel || mainArch})과 LoRA(${item.onto.architectureLabel || item.onto.architecture})의 계열이 다릅니다.`,
+      });
+    }
+    if (mainVariant && item.variant && mainVariant !== item.variant) {
+      push({
+        code: `variant_mismatch:${label}`,
+        severity: 'warn',
+        title: `LoRA 변형(${item.variant.toUpperCase()}) 불일치 주의: ${label}`,
+        detail: `메인 모델(${mainVariant.toUpperCase()})과 LoRA(${item.variant.toUpperCase()}) 변형이 다릅니다.`,
+      });
+    }
+  }
+
+  // DiT 필수 동반 자산 안내
+  const encoders = selectedEncoders.filter((e): e is RonaServerModelItem => Boolean(e));
+  if (mainModel.category === 'diffusion_models' && mainOnto?.requiredAssets?.length) {
+    if (mainOnto.requiredAssets.includes('Vae') && !selectedVae) {
+      push({
+        code: 'missing_vae',
+        severity: 'info',
+        title: `${mainArchLabel || 'DiT'} 모델에는 별도 VAE 지정을 권장합니다`,
+      });
+    }
+    if (mainOnto.requiredAssets.includes('TextEncoder') && encoders.length === 0) {
+      push({
+        code: 'missing_encoder',
+        severity: 'info',
+        title: `${mainArchLabel || 'DiT'} 모델에는 텍스트 인코더 지정을 권장합니다`,
+      });
+    }
+  }
+
+  // 8GB 이하 VRAM + 대용량 텍스트 인코더 / MOSS 계열
+  const isLowVram = vramTotalMb > 0 && vramTotalMb <= LOW_VRAM_THRESHOLD_MB;
+  const hasLargeEncoder =
+    encoders.some((e) => Boolean(e.ontology?.isLargeTextEncoder) || e.sizeBytes >= LARGE_TEXT_ENCODER_BYTES) ||
+    mainArch === 'moss' ||
+    mainArch === 'wan22' ||
+    mainModel.sizeBytes >= LARGE_TEXT_ENCODER_BYTES;
+
+  let wantVaeTiling = false;
+  if (isLowVram && hasLargeEncoder) {
+    if (vaeTiling !== 'on') {
+      wantVaeTiling = true;
+      push({
+        code: 'low_vram_vae_tiling',
+        severity: 'warn',
+        title: '8GB 이하 VRAM 환경에서는 VAE 타일링을 권장합니다',
+        detail:
+          '타일 크기 512 · 겹침 0.125 적용 시 메모리 부족 오류를 줄일 수 있으며, 필요 시 텍스트 인코더·VAE CPU 유지 옵션도 함께 사용해 보세요.',
+      });
+    } else if (keepClipOnCpu !== 'on' && keepVaeOnCpu !== 'on') {
+      push({
+        code: 'low_vram_cpu_tip',
+        severity: 'info',
+        title: '8GB VRAM 여유가 부족하면 인코더·VAE CPU 유지를 고려해 보세요',
+      });
+    }
+  }
+
+  // 적용할 수 있는 권장값 패치 계산(현재 값과 다를 때만 활성화)
+  const applyParts: string[] = [];
+  const patch: LanaRecommendedApplyPatch = { summaryText: '' };
+  if (mergedPreset) {
+    if (typeof mergedPreset.steps === 'number' && mergedPreset.steps !== steps) {
+      patch.steps = mergedPreset.steps;
+      applyParts.push(`스텝 ${mergedPreset.steps}`);
+    }
+    if (typeof mergedPreset.cfg_scale === 'number' && Math.abs(mergedPreset.cfg_scale - cfgScale) >= 0.2) {
+      patch.cfgScale = mergedPreset.cfg_scale;
+      applyParts.push(`CFG ${mergedPreset.cfg_scale}`);
+    }
+    if (mergedPreset.sampler && mergedPreset.sampler !== sampler) {
+      patch.sampler = mergedPreset.sampler;
+      applyParts.push(mergedPreset.sampler);
+    }
+    if (mergedPreset.scheduler && mergedPreset.scheduler !== scheduler) {
+      patch.scheduler = mergedPreset.scheduler;
+      applyParts.push(mergedPreset.scheduler);
+    }
+    if (typeof mergedPreset.flow_shift === 'number') {
+      patch.flowShift = mergedPreset.flow_shift;
+    }
+    if (typeof mergedPreset.distilled_guidance === 'number') {
+      patch.distilledGuidance = mergedPreset.distilled_guidance;
+    }
+  }
+  if (wantVaeTiling) {
+    patch.vaeTiling = 'on';
+    patch.vaeTileSize = 512;
+    patch.vaeTileOverlap = 0.125;
+    applyParts.push('VAE 타일링');
+  }
+
+  const hasApply =
+    patch.steps !== undefined ||
+    patch.cfgScale !== undefined ||
+    patch.sampler !== undefined ||
+    patch.scheduler !== undefined ||
+    patch.vaeTiling !== undefined;
+  patch.summaryText = applyParts.join(' · ');
+
+  return {
+    architectureLabel: mainArchLabel,
+    hasTurboLora: turboLoras.length > 0,
+    advisories,
+    recommendedApply: hasApply ? patch : null,
+  };
 }
