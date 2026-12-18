@@ -61,6 +61,14 @@ import {
   getSamplerOptionsForBackend,
   getSchedulerOptionsForBackend,
 } from './utils/samplingOptions';
+import {
+  ASPECT_RATIO_PRESETS,
+  SD_DIM_STEP,
+  applyAspectRatioPreset,
+  computeLinkedDimensions,
+  detectAspectRatioPreset,
+  type AspectRatioPresetId,
+} from './utils/aspectRatio';
 import aronaRibbonIcon from './assets/lana-ribbon-arona.png';
 import planaRibbonIcon from './assets/lana-ribbon-plana.png';
 
@@ -98,13 +106,17 @@ const DEFAULT_PRESETS: PromptPreset[] = [
   },
 ];
 
-const RESOLUTION_PRESETS = [
-  { label: '1:1 (1024)', w: 1024, h: 1024 },
-  { label: '세로 (832×1216)', w: 832, h: 1216 },
-  { label: '가로 (1216×832)', w: 1216, h: 832 },
-  { label: '모바일 빠른세로 (512×768)', w: 512, h: 768 },
-  { label: '모바일 정방형 (768×768)', w: 768, h: 768 },
-];
+const LANA_MIN_DIM = 64;
+const LANA_MAX_DIM = 4096;
+
+function getWaitingEngineLabel(accelerator?: string): string {
+  const acc = (accelerator || 'auto').toLowerCase();
+  if (acc === 'hexagon' || acc === 'npu') return '로컬 이미지 엔진 대기 중 · Hexagon NPU';
+  if (acc === 'opencl') return '로컬 이미지 엔진 대기 중 · OpenCL';
+  if (acc === 'vulkan') return '로컬 이미지 엔진 대기 중 · Vulkan';
+  if (acc === 'cpu') return '로컬 이미지 엔진 대기 중 · CPU';
+  return '로컬 이미지 엔진 대기 중';
+}
 
 const TRI_STATES = [
   { id: 'default', label: '기본' },
@@ -403,9 +415,9 @@ const LanaSdLogViewer: React.FC<{ progress: RonaImageProgress | null; generating
         open={open}
         onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
-        <summary className="cursor-pointer select-none font-semibold flex items-center justify-between gap-2 hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
-          <span>SD 로그 진단{generating ? ' (생성 중)' : ''}</span>
-          <span className="truncate text-[10px] opacity-80">{statusLine}</span>
+        <summary className="cursor-pointer select-none font-semibold flex items-center justify-between gap-2 min-w-0 hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
+          <span className="shrink-0">SD 로그 진단{generating ? ' · 생성 중' : ''}</span>
+          <span className="min-w-0 truncate text-[10px] opacity-80">{statusLine}</span>
         </summary>
         <div className="mt-2 space-y-2">
           <div className="flex flex-wrap gap-1.5">
@@ -479,6 +491,9 @@ export const App: React.FC = () => {
   const [promptPrefixText, setPromptPrefixText] = useState<string>('');
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
+  const [aspectRatio, setAspectRatio] = useState<AspectRatioPresetId>(() =>
+    detectAspectRatioPreset(832, 1216)
+  );
   const [steps, setSteps] = useState(24);
   const [cfgScale, setCfgScale] = useState(6.0);
   const [sampler, setSampler] = useState('euler_a');
@@ -553,8 +568,11 @@ export const App: React.FC = () => {
       window.clearTimeout(promptSaveTimerRef.current);
       promptSaveTimerRef.current = null;
     }
-    setWidth(snap.width || 832);
-    setHeight(snap.height || 1216);
+    const nextW = snap.width || 832;
+    const nextH = snap.height || 1216;
+    setWidth(nextW);
+    setHeight(nextH);
+    setAspectRatio(detectAspectRatioPreset(nextW, nextH));
     setSteps(snap.steps || 24);
     setCfgScale(snap.cfgScale ?? 6.0);
     setSampler(snap.sampler || 'default');
@@ -820,10 +838,100 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleSelectAspectRatio = useCallback(
+    (nextRatio: AspectRatioPresetId) => {
+      setAspectRatio(nextRatio);
+      if (nextRatio === 'free') return;
+      const curW = widthCommitRef.current ? widthCommitRef.current() : width;
+      const curH = heightCommitRef.current ? heightCommitRef.current() : height;
+      const { width: nextW, height: nextH } = applyAspectRatioPreset(
+        nextRatio,
+        curW,
+        curH,
+        LANA_MIN_DIM,
+        LANA_MAX_DIM,
+        SD_DIM_STEP
+      );
+      setWidth(nextW);
+      setHeight(nextH);
+      void commitParamPatch({ width: nextW, height: nextH });
+    },
+    [commitParamPatch, height, width]
+  );
+
+  const handleCommitWidth = useCallback(
+    (nextW: number) => {
+      const { width: resolvedW, height: resolvedH } = computeLinkedDimensions(
+        'width',
+        nextW,
+        aspectRatio,
+        width,
+        height,
+        LANA_MIN_DIM,
+        LANA_MAX_DIM,
+        SD_DIM_STEP
+      );
+      setWidth(resolvedW);
+      setHeight(resolvedH);
+      void commitParamPatch({ width: resolvedW, height: resolvedH });
+    },
+    [aspectRatio, commitParamPatch, height, width]
+  );
+
+  const handleCommitHeight = useCallback(
+    (nextH: number) => {
+      const { width: resolvedW, height: resolvedH } = computeLinkedDimensions(
+        'height',
+        nextH,
+        aspectRatio,
+        width,
+        height,
+        LANA_MIN_DIM,
+        LANA_MAX_DIM,
+        SD_DIM_STEP
+      );
+      setWidth(resolvedW);
+      setHeight(resolvedH);
+      void commitParamPatch({ width: resolvedW, height: resolvedH });
+    },
+    [aspectRatio, commitParamPatch, height, width]
+  );
+
   const buildCurrentWorkState = useCallback(() => {
     clearPendingPromptSave();
-    const committedWidth = widthCommitRef.current ? widthCommitRef.current() : width;
-    const committedHeight = heightCommitRef.current ? heightCommitRef.current() : height;
+    const rawCommittedWidth = widthCommitRef.current ? widthCommitRef.current() : width;
+    const rawCommittedHeight = heightCommitRef.current ? heightCommitRef.current() : height;
+    let committedWidth = rawCommittedWidth;
+    let committedHeight = rawCommittedHeight;
+    if (aspectRatio !== 'free') {
+      if (rawCommittedWidth !== width) {
+        const linked = computeLinkedDimensions(
+          'width',
+          rawCommittedWidth,
+          aspectRatio,
+          width,
+          height,
+          LANA_MIN_DIM,
+          LANA_MAX_DIM,
+          SD_DIM_STEP
+        );
+        committedWidth = linked.width;
+        committedHeight = linked.height;
+      } else if (rawCommittedHeight !== height) {
+        const linked = computeLinkedDimensions(
+          'height',
+          rawCommittedHeight,
+          aspectRatio,
+          width,
+          height,
+          LANA_MIN_DIM,
+          LANA_MAX_DIM,
+          SD_DIM_STEP
+        );
+        committedWidth = linked.width;
+        committedHeight = linked.height;
+      }
+    }
     const committedSteps = stepsCommitRef.current ? stepsCommitRef.current() : steps;
     const committedCfg = cfgCommitRef.current ? cfgCommitRef.current() : cfgScale;
     const committedSeed = seedCommitRef.current ? seedCommitRef.current() : seed;
@@ -848,6 +956,7 @@ export const App: React.FC = () => {
     };
   }, [
     clearPendingPromptSave,
+    aspectRatio,
     width,
     height,
     steps,
@@ -1172,19 +1281,19 @@ export const App: React.FC = () => {
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 space-y-4">
         {/* Lana Ribbon Header (Title icon strictly preserved) */}
         <header
-          className={`${cardSurfaceCls} px-4 py-3.5 flex flex-wrap items-center justify-between gap-3 ${
+          className={`${cardSurfaceCls} px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 ${
             generating ? '' : 'shadow-sm'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <LanaRibbonMark />
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="text-base sm:text-lg font-bold tracking-tight">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-base sm:text-lg font-bold tracking-tight truncate">
                   Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
                 </h1>
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30">
-                  OTA v1.0.7
+                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30 shrink-0">
+                  OTA v1.0.8
                 </span>
               </div>
               <p
@@ -1192,29 +1301,29 @@ export const App: React.FC = () => {
                 title={engineStatus?.sdActiveBackend || undefined}
               >
                 {engineStatus?.sdRunning
-                  ? `엔진 가동 중 (${summarizeBackendBadge(engineStatus.sdActiveBackend) || 'OpenCL/Vulkan'})${
+                  ? `엔진 실행 중 · ${summarizeBackendBadge(engineStatus.sdActiveBackend) || '로컬 가속'}${
                       engineStatus.sdLoadedModel ? ` · ${loadedModelDisplayName}` : ''
                     }`
-                  : `내장 SD OpenCL/Vulkan 엔진 대기 중${
+                  : `${getWaitingEngineLabel(studio?.backendAccelerator)}${
                       engineStatus?.freeRamGB ? ` · 여유 RAM ${engineStatus.freeRamGB.toFixed(1)}GB` : ''
                     }`}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0 shrink-0">
             <button
               type="button"
               disabled={generating}
               onClick={() => {
                 if (!generating) setModelPickerOpen(true);
               }}
-              className={`h-9 px-3 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 max-w-[165px] transition-colors ${
+              className={`h-9 px-2.5 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial sm:max-w-[200px] transition-colors ${
                 generating ? 'opacity-80 cursor-default' : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6]'
               }`}
             >
               <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-              <span className="truncate">
+              <span className="min-w-0 flex-1 text-left truncate">
                 {studio?.imageBackend !== 'sd'
                   ? studio?.imageBackend?.toUpperCase()
                   : selectedModel?.name || '모델 선택'}
@@ -1249,10 +1358,10 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleOpenModelConfig()}
-                  className="h-9 px-2.5 rounded-xl border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center gap-1 shrink-0 transition-colors"
+                  className="h-9 px-2.5 rounded-xl border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 whitespace-nowrap transition-colors"
                   title="모델 설정"
                 >
-                  <Sliders className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+                  <Sliders className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
                   <span>모델 설정</span>
                 </button>
 
@@ -1261,20 +1370,22 @@ export const App: React.FC = () => {
                   onClick={() =>
                     void window.rona?.models.openModelHub({ tab: 'huggingface', mode: 'image' })
                   }
-                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center gap-1 transition-colors"
+                  className="h-9 w-9 sm:w-auto sm:px-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 transition-colors"
                   title="모델 허브 열기"
+                  aria-label="모델 허브"
                 >
-                  <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+                  <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
                   <span className="hidden sm:inline">허브</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => void window.rona?.gallery.open()}
-                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center gap-1 transition-colors"
+                  className="h-9 w-9 sm:w-auto sm:px-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 transition-colors"
                   title="통합 갤러리 열기"
+                  aria-label="갤러리"
                 >
-                  <Images className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+                  <Images className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
                   <span className="hidden sm:inline">갤러리</span>
                 </button>
               </>
@@ -1292,7 +1403,7 @@ export const App: React.FC = () => {
                 label:
                   activeLoras.length > 0
                     ? `프리셋 · LoRA (${enabledLoraCount}/${activeLoras.length})`
-                    : '프리셋 · LoRA (0)',
+                    : '프리셋 · LoRA',
                 icon: Layers,
               },
               { id: 'engine', label: '엔진 · 세부 설정', icon: Sliders },
@@ -1302,13 +1413,13 @@ export const App: React.FC = () => {
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`h-10 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors border ${
+              className={`h-10 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 min-w-0 transition-colors border ${
                 tab === id
                   ? 'bg-[#FFFFFF] dark:bg-[#202431] border-[#29B6F6]/55 dark:border-[#F472B6]/55 text-[#0EA5E9] dark:text-[#F472B6] shadow-sm'
                   : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-[#F1F5F9]'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{label}</span>
             </button>
           ))}
@@ -1322,8 +1433,8 @@ export const App: React.FC = () => {
                 : 'bg-[#29B6F6]/12 border-[#29B6F6]/35 text-[#0EA5E9] dark:bg-[#F472B6]/14 dark:border-[#F472B6]/35 dark:text-[#F472B6]'
             }`}
           >
-            <span>{notice.text}</span>
-            <button type="button" onClick={() => setNotice(null)}>
+            <span className="min-w-0 flex-1 break-words">{notice.text}</span>
+            <button type="button" onClick={() => setNotice(null)} className="shrink-0">
               <X className="w-4 h-4" />
             </button>
           </div>
@@ -1557,7 +1668,7 @@ export const App: React.FC = () => {
             <div className="order-last lg:order-first lg:col-span-7 space-y-4">
               <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
                 <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold">긍정 프롬프트 (한국어 태그 자동완성)</label>
+                  <label className="text-xs font-bold">긍정 프롬프트</label>
                   <button
                     type="button"
                     disabled={refining}
@@ -1611,7 +1722,7 @@ export const App: React.FC = () => {
 
                 <div className="space-y-1">
                   <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">
-                    부정 프롬프트 (Negative)
+                    부정 프롬프트
                   </label>
                   <textarea
                     rows={2}
@@ -1628,7 +1739,7 @@ export const App: React.FC = () => {
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
-                        활성 프리셋 접두사 (모델별 저장)
+                        활성 프리셋 접두사
                       </label>
                       <button
                         type="button"
@@ -1663,19 +1774,15 @@ export const App: React.FC = () => {
 
               {/* Resolution, Sampler, Steps, CFG, Seed */}
               <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
-                <div className="flex flex-wrap gap-1.5">
-                  {RESOLUTION_PRESETS.map((r) => {
-                    const active = width === r.w && height === r.h;
+                <div className="grid grid-cols-5 gap-1.5">
+                  {ASPECT_RATIO_PRESETS.map((r) => {
+                    const active = aspectRatio === r.id;
                     return (
                       <button
-                        key={r.label}
+                        key={r.id}
                         type="button"
-                        onClick={() => {
-                          setWidth(r.w);
-                          setHeight(r.h);
-                          void commitParamPatch({ width: r.w, height: r.h });
-                        }}
-                        className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors ${
+                        onClick={() => handleSelectAspectRatio(r.id)}
+                        className={`h-8 w-full rounded-xl text-[11px] font-semibold border flex items-center justify-center transition-colors ${
                           active
                             ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
                             : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
@@ -1689,50 +1796,44 @@ export const App: React.FC = () => {
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                   <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">가로 (W)</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">가로</label>
                     <NumericInput
-                      min={64}
-                      max={4096}
-                      roundMultiple={8}
+                      min={LANA_MIN_DIM}
+                      max={LANA_MAX_DIM}
+                      roundMultiple={SD_DIM_STEP}
                       fallbackOnEmpty={512}
                       commitOnBlurOnly
                       commitRef={widthCommitRef}
-                      ariaLabel="가로 (W)"
+                      ariaLabel="가로"
                       value={width}
-                      onChange={(next) => {
-                        setWidth(next);
-                        void commitParamPatch({ width: next });
-                      }}
+                      onChange={handleCommitWidth}
                       className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">세로 (H)</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">세로</label>
                     <NumericInput
-                      min={64}
-                      max={4096}
-                      roundMultiple={8}
+                      min={LANA_MIN_DIM}
+                      max={LANA_MAX_DIM}
+                      roundMultiple={SD_DIM_STEP}
                       fallbackOnEmpty={512}
                       commitOnBlurOnly
                       commitRef={heightCommitRef}
-                      ariaLabel="세로 (H)"
+                      ariaLabel="세로"
                       value={height}
-                      onChange={(next) => {
-                        setHeight(next);
-                        void commitParamPatch({ height: next });
-                      }}
+                      onChange={handleCommitHeight}
                       className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스텝 (Steps)</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스텝</label>
                     <NumericInput
                       min={1}
                       max={150}
                       fallbackOnEmpty={20}
                       commitOnBlurOnly
                       commitRef={stepsCommitRef}
-                      ariaLabel="스텝 (Steps)"
+                      ariaLabel="스텝"
                       value={steps}
                       onChange={(next) => {
                         setSteps(next);
@@ -1763,7 +1864,7 @@ export const App: React.FC = () => {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
                   <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">샘플러 (Sampler)</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">샘플러</label>
                     <select
                       value={sampler}
                       onChange={(e) => {
@@ -1780,7 +1881,7 @@ export const App: React.FC = () => {
                     </select>
                   </div>
                   <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스케줄러 (Scheduler)</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스케줄러</label>
                     <select
                       value={scheduler}
                       onChange={(e) => {
@@ -1797,7 +1898,7 @@ export const App: React.FC = () => {
                     </select>
                   </div>
                   <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">시드 (-1 랜덤)</label>
+                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">시드</label>
                     <div className="flex items-center gap-1">
                       <NumericInput
                         allowMinusOne
@@ -1805,6 +1906,7 @@ export const App: React.FC = () => {
                         fallbackOnEmpty={-1}
                         commitOnBlurOnly
                         commitRef={seedCommitRef}
+                        placeholder="-1 랜덤"
                         ariaLabel="시드"
                         value={seed}
                         onChange={(next) => {
@@ -1919,7 +2021,7 @@ export const App: React.FC = () => {
                   value={newPresetName}
                   onChange={(e) => setNewPresetName(e.target.value)}
                   placeholder="현재 프롬프트를 새 프리셋으로 저장..."
-                  className={`flex-1 h-9 px-3 text-xs ${inputSurfaceCls}`}
+                  className={`flex-1 min-w-0 h-9 px-3 text-xs ${inputSurfaceCls}`}
                 />
                 <button
                   type="button"
@@ -1936,7 +2038,7 @@ export const App: React.FC = () => {
                     setNewPresetName('');
                     void window.rona?.storage.set('lana_presets_v1', next);
                   }}
-                  className="h-9 px-3.5 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-semibold flex items-center gap-1 transition-colors"
+                  className="h-9 px-3.5 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-semibold flex items-center gap-1 shrink-0 transition-colors"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>저장</span>
@@ -2651,20 +2753,20 @@ export const App: React.FC = () => {
                                 </div>
                                 <div>
                                   <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                                    트리거워드 (쉼표 구분)
+                                    트리거워드
                                   </label>
                                   <input
                                     type="text"
                                     value={editLoraTriggersText}
                                     onChange={(e) => setEditLoraTriggersText(e.target.value)}
-                                    placeholder="예: trigger_word, character_name, outfit"
+                                    placeholder="쉼표로 구분해 입력 (예: trigger_word, outfit)"
                                     className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
                                   />
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   <div>
                                     <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                                      추천 강도 (선택)
+                                      추천 강도
                                     </label>
                                     <input
                                       type="text"
@@ -2688,7 +2790,7 @@ export const App: React.FC = () => {
                                   </div>
                                   <div>
                                     <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                                      출처 링크 (URL)
+                                      출처 링크
                                     </label>
                                     <input
                                       type="url"
@@ -2701,7 +2803,7 @@ export const App: React.FC = () => {
                                 </div>
                                 <div>
                                   <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                                    메모 (선택)
+                                    메모
                                   </label>
                                   <input
                                     type="text"
@@ -2746,14 +2848,14 @@ export const App: React.FC = () => {
         {/* ==================== TAB 3: ENGINE & HARDWARE ==================== */}
         {tab === 'engine' && (
           <section className={`${cardSurfaceCls} p-5 space-y-4 shadow-sm`}>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold">이미지 백엔드 & 내장 SD(Hexagon NPU/OpenCL/Vulkan) 가속</h2>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold">이미지 백엔드 · 가속 설정</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  네이티브 Hexagon NPU · OpenCL · Vulkan 엔진, 샘플러·스케줄러 및 메모리 오프로딩 정책을 제어합니다.
+                  로컬 가속 엔진, 샘플러·스케줄러 및 메모리 오프로딩 설정을 관리합니다.
                 </p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() =>
@@ -2764,7 +2866,7 @@ export const App: React.FC = () => {
                       })
                     )
                   }
-                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center gap-1 transition-colors"
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
                 >
                   <RefreshCw className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
                   <span>백엔드 점검</span>
@@ -2777,7 +2879,7 @@ export const App: React.FC = () => {
                       return loadStudioAll(false);
                     })
                   }
-                  className="h-9 px-3 rounded-xl bg-[#FB7185]/15 hover:bg-[#FB7185]/25 text-[#E11D48] dark:text-[#FB7185] text-xs font-semibold transition-colors"
+                  className="h-9 px-3 rounded-xl bg-[#FB7185]/15 hover:bg-[#FB7185]/25 text-[#E11D48] dark:text-[#FB7185] text-xs font-semibold flex items-center justify-center transition-colors"
                 >
                   SD 엔진 언로드
                 </button>
@@ -2808,10 +2910,10 @@ export const App: React.FC = () => {
             <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-white/10">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold">샘플러 (Sampler)</span>
+                  <span className="text-xs font-bold">샘플러</span>
                   <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
                     {!studio?.imageBackend || studio.imageBackend === 'sd'
-                      ? `내장 SD (sd-server) · ${samplerOptions.length}개`
+                      ? `로컬 SD · ${samplerOptions.length}개`
                       : `${studio.imageBackend} · ${samplerOptions.length}개`}
                   </span>
                 </div>
@@ -2842,10 +2944,10 @@ export const App: React.FC = () => {
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold">스케줄러 (Scheduler)</span>
+                  <span className="text-xs font-bold">스케줄러</span>
                   <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
                     {!studio?.imageBackend || studio.imageBackend === 'sd'
-                      ? `내장 SD (sd-server) · ${schedulerOptions.length}개`
+                      ? `로컬 SD · ${schedulerOptions.length}개`
                       : `${studio.imageBackend} · ${schedulerOptions.length}개`}
                   </span>
                 </div>
@@ -2892,13 +2994,14 @@ export const App: React.FC = () => {
               </div>
 
               <div className="space-y-1">
-                <label className="font-semibold block">CLIP Skip (-1 = 기본)</label>
+                <label className="font-semibold block">CLIP Skip</label>
                 <NumericInput
                   allowMinusOne
                   min={1}
                   max={12}
                   fallbackOnEmpty={-1}
                   commitOnBlurOnly
+                  placeholder="-1 기본"
                   ariaLabel="CLIP Skip"
                   value={clipSkip}
                   onChange={(next) => {
@@ -2910,12 +3013,13 @@ export const App: React.FC = () => {
               </div>
 
               <div className="space-y-1">
-                <label className="font-semibold block">VAE 타일 크기 (px, 0 = 자동)</label>
+                <label className="font-semibold block">VAE 타일 크기</label>
                 <NumericInput
                   min={0}
                   max={2048}
                   fallbackOnEmpty={0}
                   commitOnBlurOnly
+                  placeholder="0 자동 (px)"
                   ariaLabel="VAE 타일 크기"
                   value={vaeTileSize}
                   onChange={(next) => {
@@ -2928,12 +3032,13 @@ export const App: React.FC = () => {
               </div>
 
               <div className="space-y-1 sm:col-span-2">
-                <label className="font-semibold block">VRAM 예산 상한 (MB, 0 = 자동)</label>
+                <label className="font-semibold block">VRAM 예산 상한</label>
                 <NumericInput
                   min={0}
                   max={65536}
                   fallbackOnEmpty={0}
                   commitOnBlurOnly
+                  placeholder="0 자동 (MB)"
                   ariaLabel="VRAM 예산 상한"
                   value={studio?.vramBudgetMb || 0}
                   onChange={(next) => void commitParamPatch({ vramBudgetMb: next })}
@@ -2957,7 +3062,7 @@ export const App: React.FC = () => {
                 return (
                   <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-white/10 text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold">Hexagon NPU 장치 (HTP0~HTP3)</span>
+                      <span className="font-semibold">Hexagon NPU 장치</span>
                       <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
                         {studio?.detectedHtpDevices?.length
                           ? `감지됨: ${studio.detectedHtpDevices.join(', ')}`
@@ -2994,10 +3099,10 @@ export const App: React.FC = () => {
             <div className="space-y-2 pt-1">
               {(
                 [
-                  { key: 'vaeTiling', label: 'VAE 타일링 (고해상도 OOM 방지)' },
+                  { key: 'vaeTiling', label: 'VAE 타일링' },
                   { key: 'flashAttn', label: 'Flash Attention 가속' },
                   { key: 'offloadParamsToCpu', label: '가중치 CPU 오프로딩' },
-                  { key: 'keepClipOnCpu', label: '텍스트 인코더(CLIP/T5) CPU 유지' },
+                  { key: 'keepClipOnCpu', label: '텍스트 인코더 CPU 유지' },
                   { key: 'keepVaeOnCpu', label: 'VAE 디코더 CPU 유지' },
                 ] as const
               ).map((item) => {
@@ -3146,7 +3251,7 @@ export const App: React.FC = () => {
 
             {/* Register New Local Checkpoint / DiT from Vault */}
             <div className="pt-3 border-t border-slate-200 dark:border-white/10 space-y-2.5 text-xs">
-              <p className="font-bold">기기에서 새 모델 추가 (rona_vault/sd_models 격리)</p>
+              <p className="font-bold">기기에서 새 모델 추가</p>
               <div className="grid grid-cols-2 gap-2">
                 {(['checkpoint', 'dit'] as const).map((k) => (
                   <button
@@ -3159,7 +3264,7 @@ export const App: React.FC = () => {
                         : 'border-slate-200 dark:border-white/10 bg-[#F4F9FD] dark:bg-[#181B24]'
                     }`}
                   >
-                    {k === 'checkpoint' ? '단일 Checkpoint (SD1.5/SDXL)' : '분리형 DiT (Flux/SD3/Qwen)'}
+                    {k === 'checkpoint' ? '단일 체크포인트' : '분리형 DiT'}
                   </button>
                 ))}
               </div>
@@ -3178,7 +3283,7 @@ export const App: React.FC = () => {
                   readOnly
                   value={newModelPath}
                   placeholder="메인 모델 파일 (.safetensors / .gguf)"
-                  className={`flex-1 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
+                  className={`flex-1 min-w-0 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
                 />
                 <button
                   type="button"
@@ -3200,7 +3305,7 @@ export const App: React.FC = () => {
                   readOnly
                   value={newVaePath}
                   placeholder="선택: 외부 VAE 파일"
-                  className={`flex-1 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
+                  className={`flex-1 min-w-0 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
                 />
                 <button
                   type="button"
@@ -3219,7 +3324,7 @@ export const App: React.FC = () => {
                       readOnly
                       value={newT5Path}
                       placeholder="선택: T5XXL / LLM 인코더"
-                      className={`flex-1 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
+                      className={`flex-1 min-w-0 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
                     />
                     <button
                       type="button"
@@ -3237,7 +3342,7 @@ export const App: React.FC = () => {
                       readOnly
                       value={newClipLPath}
                       placeholder="선택: CLIP-L 인코더"
-                      className={`flex-1 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
+                      className={`flex-1 min-w-0 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
                     />
                     <button
                       type="button"
