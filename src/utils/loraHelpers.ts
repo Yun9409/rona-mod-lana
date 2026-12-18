@@ -131,6 +131,11 @@ function lookupMetadataEntry(
   return null;
 }
 
+/**
+ * 호스트 메타데이터(hostMap)와 모듈 로컬 편집 메타데이터(localExtMap)를 병합한다.
+ * - 사용자 편집 항목(triggerWords, preferredWeight, baseModel, notes, sourceUrl): localExtMap 우선
+ * - 보관함·파일 식별 항목(modelVariant, displayName): hostMap 우선
+ */
 export function resolveLoraMetadata(
   ref: LoraRef,
   hostMap?: Record<string, RonaLoraMetadataEntry>,
@@ -143,11 +148,7 @@ export function resolveLoraMetadata(
   const triggerWords = normalizeLoraTriggerWords(
     localHit?.triggerWords?.length ? localHit.triggerWords : hostHit?.triggerWords
   );
-  const rawRec =
-    localHit?.preferredWeight ??
-    localHit?.recommendedStrength ??
-    hostHit?.preferredWeight ??
-    hostHit?.recommendedStrength;
+  const rawRec = localHit?.preferredWeight ?? hostHit?.preferredWeight;
   const preferredWeight =
     typeof rawRec === 'number' && Number.isFinite(rawRec) ? rawRec : undefined;
   const baseModel =
@@ -173,7 +174,7 @@ export function resolveLoraMetadata(
 
   return {
     triggerWords,
-    ...(preferredWeight !== undefined ? { preferredWeight, recommendedStrength: preferredWeight } : {}),
+    ...(preferredWeight !== undefined ? { preferredWeight } : {}),
     ...(baseModel ? { baseModel } : {}),
     ...(modelVariant ? { modelVariant } : {}),
     ...(displayName ? { displayName } : {}),

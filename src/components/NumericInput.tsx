@@ -94,8 +94,12 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   const commitDraft = (): number => {
     const trimmed = draftRef.current.trim();
     if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') {
-      const next = allowMinusOne && fallbackOnEmpty === -1 ? -1 : clampRef.current(fallbackOnEmpty);
-      onChangeRef.current(next);
+      const rawNext =
+        allowMinusOne && fallbackOnEmpty === -1 ? -1 : clampRef.current(fallbackOnEmpty);
+      const next = Object.is(rawNext, -0) ? 0 : rawNext;
+      if (next !== valueRef.current) {
+        onChangeRef.current(next);
+      }
       const nextStr = String(next);
       setDraft(nextStr);
       draftRef.current = nextStr;
@@ -109,8 +113,11 @@ export const NumericInput: React.FC<NumericInputProps> = ({
       draftRef.current = prevStr;
       return prev;
     }
-    const clamped = clampRef.current(parsed);
-    onChangeRef.current(clamped);
+    const rawClamped = clampRef.current(parsed);
+    const clamped = Object.is(rawClamped, -0) ? 0 : rawClamped;
+    if (clamped !== valueRef.current) {
+      onChangeRef.current(clamped);
+    }
     const clampedStr = String(clamped);
     setDraft(clampedStr);
     draftRef.current = clampedStr;
@@ -126,6 +133,11 @@ export const NumericInput: React.FC<NumericInputProps> = ({
       if (commitRef) {
         commitRef.current = null;
       }
+    };
+  }, [commitRef]);
+
+  useEffect(() => {
+    return () => {
       if (!focusedRef.current) return;
       const trimmed = draftRef.current.trim();
       if (trimmed === '' || trimmed === '-' || trimmed === '.' || trimmed === '-.') {
@@ -133,12 +145,13 @@ export const NumericInput: React.FC<NumericInputProps> = ({
       }
       const parsed = Number(trimmed);
       if (!Number.isFinite(parsed)) return;
-      const clamped = clampRef.current(parsed);
+      const rawClamped = clampRef.current(parsed);
+      const clamped = Object.is(rawClamped, -0) ? 0 : rawClamped;
       if (clamped !== valueRef.current) {
         onChangeRef.current(clamped);
       }
     };
-  }, [commitRef]);
+  }, []);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const raw = normalizeNumericDraftInput(e.target.value, canBeNegative);
@@ -185,7 +198,8 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && commitOnBlurOnly) {
+    if (e.key === 'Enter') {
+      e.preventDefault();
       commitDraft();
       e.currentTarget.blur();
     }

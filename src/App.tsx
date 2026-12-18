@@ -15,6 +15,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  Search,
   Sliders,
   Sparkles,
   Square,
@@ -24,7 +25,7 @@ import {
 } from 'lucide-react';
 import type {
   RonaEngineStatusSnapshot,
-  RonaGalleryItem,
+  RonaGallerySearchHit,
   RonaImageBackendInfo,
   RonaImageGenerateRequest,
   RonaImageProgress,
@@ -71,6 +72,7 @@ import {
 } from './utils/aspectRatio';
 import aronaRibbonIcon from './assets/lana-ribbon-arona.png';
 import planaRibbonIcon from './assets/lana-ribbon-plana.png';
+import moduleManifest from '../manifest.json';
 
 type StudioTab = 'generate' | 'presets_lora' | 'engine';
 
@@ -480,7 +482,13 @@ export const App: React.FC = () => {
   const [studio, setStudio] = useState<RonaSdStudioSnapshot | null>(null);
   const [engineStatus, setEngineStatus] = useState<RonaEngineStatusSnapshot | null>(null);
   const [backends, setBackends] = useState<RonaImageBackendInfo[]>([]);
-  const [recentGallery, setRecentGallery] = useState<RonaGalleryItem[]>([]);
+
+  // Image Search Modal
+  const [imageSearchOpen, setImageSearchOpen] = useState(false);
+  const [imageSearchQuery, setImageSearchQuery] = useState('');
+  const [imageSearchBusy, setImageSearchBusy] = useState(false);
+  const [imageSearchResults, setImageSearchResults] = useState<RonaGallerySearchHit[]>([]);
+  const [imageSearchHint, setImageSearchHint] = useState<string>('');
 
   // Generation Inputs
   const [prompt, setPrompt] = useState('masterpiece, best quality, 1girl, solo, soft smile, detailed eyes');
@@ -614,12 +622,11 @@ export const App: React.FC = () => {
     async (hydrateInputs = false) => {
       if (!window.rona) return;
       try {
-        const [info, snap, st, bks, gal, savedPresets, savedDraft, savedLoraExt] = await Promise.all([
+        const [info, snap, st, bks, savedPresets, savedDraft, savedLoraExt] = await Promise.all([
           window.rona.info.get(),
           window.rona.images.getStudioState(),
           window.rona.models.getStatus(),
           window.rona.images.listBackends(),
-          window.rona.gallery.list({ limit: 12 }),
           window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
           window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
           window.rona.storage.get<Record<string, RonaLoraMetadataEntry>>(LORA_EXT_META_STORAGE_KEY),
@@ -628,7 +635,6 @@ export const App: React.FC = () => {
         setStudio(snap);
         setEngineStatus(st);
         setBackends(bks || []);
-        setRecentGallery(gal || []);
         if (savedLoraExt && typeof savedLoraExt === 'object' && !Array.isArray(savedLoraExt)) {
           setLoraExtMetaMap(savedLoraExt);
         }
@@ -1076,11 +1082,7 @@ export const App: React.FC = () => {
         elapsedMs: finalElapsed,
         timingSummary: res.timingSummary,
       });
-      const [gal, st] = await Promise.all([
-        window.rona.gallery.list({ limit: 12 }),
-        window.rona.models.getStatus(),
-      ]);
-      setRecentGallery(gal || []);
+      const st = await window.rona.models.getStatus();
       setEngineStatus(st);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -1125,7 +1127,7 @@ export const App: React.FC = () => {
       activeLoras
     );
 
-    const recStrength = meta?.preferredWeight ?? meta?.recommendedStrength;
+    const recStrength = meta?.preferredWeight;
     const useRec =
       (weightVal === undefined || options?.useRecommendedIfDefault) &&
       typeof recStrength === 'number' &&
@@ -1163,7 +1165,7 @@ export const App: React.FC = () => {
 
     const nextEntry: RonaLoraMetadataEntry = {
       triggerWords: words,
-      ...(validRec !== undefined ? { preferredWeight: validRec, recommendedStrength: validRec } : {}),
+      ...(validRec !== undefined ? { preferredWeight: validRec } : {}),
       ...(cleanBase ? { baseModel: cleanBase } : {}),
       ...(cleanVariant ? { modelVariant: cleanVariant } : {}),
       ...(cleanDisplayName ? { displayName: cleanDisplayName } : {}),
@@ -1268,6 +1270,40 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleRunImageSearch = async () => {
+    const q = imageSearchQuery.trim();
+    if (!q) {
+      setImageSearchResults([]);
+      setImageSearchHint('찾고 싶은 장면이나 분위기를 입력해 주세요.');
+      return;
+    }
+    if (!window.rona?.gallery?.search) {
+      setImageSearchHint('현재 앱 버전에서는 이미지 검색을 지원하지 않습니다.');
+      return;
+    }
+    setImageSearchBusy(true);
+    setImageSearchHint('');
+    try {
+      const res = await window.rona.gallery.search({ query: q, limit: 24 });
+      const hits = res.hits || [];
+      setImageSearchResults(hits);
+      if (hits.length === 0) {
+        setImageSearchHint(res.message || '일치하는 이미지를 찾지 못했습니다.');
+      } else if (res.usedEmbedding) {
+        setImageSearchHint(`유사 이미지 ${hits.length}장을 찾았습니다.`);
+      } else {
+        setImageSearchHint(`검색 결과 ${hits.length}장을 찾았습니다.`);
+      }
+    } catch (err) {
+      setImageSearchResults([]);
+      setImageSearchHint(
+        err instanceof Error ? err.message : '이미지 검색 중 문제가 발생했습니다.'
+      );
+    } finally {
+      setImageSearchBusy(false);
+    }
+  };
+
   const formatSeconds = (ms: number) => `총 ${(ms / 1000).toFixed(1)}초`;
 
   const inputSurfaceCls =
@@ -1293,7 +1329,7 @@ export const App: React.FC = () => {
                   Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
                 </h1>
                 <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30 shrink-0">
-                  OTA v1.0.8
+                  v{moduleManifest.version}
                 </span>
               </div>
               <p
@@ -1376,6 +1412,20 @@ export const App: React.FC = () => {
                 >
                   <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
                   <span className="hidden sm:inline">허브</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImageSearchOpen(true);
+                    setImageSearchHint('');
+                  }}
+                  className="h-9 w-9 sm:w-auto sm:px-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 transition-colors"
+                  title="이미지 검색"
+                  aria-label="이미지 검색"
+                >
+                  <Search className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                  <span className="hidden sm:inline">검색</span>
                 </button>
 
                 <button
@@ -1620,47 +1670,6 @@ export const App: React.FC = () => {
                   </div>
                 )}
 
-                {/* Recent Gallery Strip (collapsed/hidden during active generation) */}
-                {!generating && recentGallery.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                      <span>최근 생성 보관함</span>
-                      <button
-                        type="button"
-                        onClick={() => void window.rona?.gallery.open()}
-                        className="text-[#0EA5E9] dark:text-[#F472B6] font-semibold hover:underline"
-                      >
-                        갤러리에서 보기
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                      {recentGallery.map((g) => (
-                        <button
-                          key={g.id}
-                          type="button"
-                          onClick={() =>
-                            setLatestResult({
-                              dataUrl: g.dataUrl,
-                              seed: g.seed ?? -1,
-                              model: g.model || '',
-                              backend: g.backend || 'sd',
-                              elapsedMs: 0,
-                            })
-                          }
-                          className="w-14 h-14 rounded-xl overflow-hidden border border-slate-200 dark:border-white/12 hover:border-[#29B6F6] dark:hover:border-[#F472B6] shrink-0 transition-colors"
-                        >
-                          <img
-                            src={g.thumbnailDataUrl || g.dataUrl}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                            className="w-full h-full object-cover"
-                          />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </section>
             </div>
 
@@ -2193,7 +2202,7 @@ export const App: React.FC = () => {
                             filePath: lf.path,
                             fileName: lf.name,
                           });
-                        const recStrength = fMeta?.preferredWeight ?? fMeta?.recommendedStrength;
+                        const recStrength = fMeta?.preferredWeight;
                         const alreadyAdded = activeLoras.some(
                           (l) =>
                             (l.path || '').trim().toLowerCase() === lf.path.trim().toLowerCase() ||
@@ -2358,7 +2367,7 @@ export const App: React.FC = () => {
                         filePath: l.path,
                       });
                     const triggers = meta?.triggerWords || [];
-                    const recStrength = meta?.preferredWeight ?? meta?.recommendedStrength;
+                    const recStrength = meta?.preferredWeight;
                     const sourceUrl =
                       meta?.sourceUrl && /^https?:\/\//i.test(meta.sourceUrl) ? meta.sourceUrl : undefined;
                     const isEditingMeta = editingLoraMetaId === loraKey;
@@ -3363,6 +3372,126 @@ export const App: React.FC = () => {
                 className="w-full h-10 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] font-bold transition-colors"
               >
                 모델 등록 및 활성화
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Image Search Modal */}
+      {imageSearchOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setImageSearchOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-lg max-h-[85dvh] rounded-t-3xl sm:rounded-3xl bg-[#FFFFFF] dark:bg-[#181B24] border border-slate-200 dark:border-white/12 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Search className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                <h2 className="text-sm font-bold truncate">이미지 검색</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setImageSearchOpen(false)}
+                aria-label="닫기"
+                className="h-8 w-8 rounded-xl border border-slate-200 dark:border-white/12 flex items-center justify-center shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-3 overflow-y-auto flex-1">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleRunImageSearch();
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={imageSearchQuery}
+                  onChange={(e) => setImageSearchQuery(e.target.value)}
+                  placeholder="예: 노을 지는 바다, 웃고 있는 캐릭터"
+                  className={`flex-1 min-w-0 h-10 px-3 text-xs ${inputSurfaceCls}`}
+                />
+                <button
+                  type="submit"
+                  disabled={imageSearchBusy}
+                  className="h-10 px-4 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-bold shrink-0 disabled:opacity-50 flex items-center gap-1.5 transition-colors"
+                >
+                  {imageSearchBusy ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Search className="w-3.5 h-3.5" />
+                  )}
+                  <span>검색</span>
+                </button>
+              </form>
+
+              {imageSearchHint && (
+                <p className="text-xs text-slate-500 dark:text-slate-400 break-words">
+                  {imageSearchHint}
+                </p>
+              )}
+
+              {imageSearchResults.length > 0 && (
+                <div className="grid grid-cols-3 gap-2">
+                  {imageSearchResults.map((hit) => (
+                    <button
+                      key={hit.item.id}
+                      type="button"
+                      onClick={() => {
+                        setLatestResult({
+                          dataUrl: hit.item.dataUrl,
+                          seed: hit.item.seed ?? -1,
+                          model: hit.item.model || '',
+                          backend: hit.item.backend || 'sd',
+                          elapsedMs: 0,
+                        });
+                        setImageSearchOpen(false);
+                      }}
+                      className="group relative aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-white/12 hover:border-[#29B6F6] dark:hover:border-[#F472B6] bg-[#F4F9FD] dark:bg-[#0F1117] transition-colors"
+                    >
+                      <img
+                        src={hit.item.thumbnailDataUrl || hit.item.dataUrl}
+                        alt={hit.item.prompt || '검색 결과 이미지'}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-cover"
+                      />
+                      {typeof hit.score === 'number' && hit.score > 0 && (
+                        <span className="absolute right-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-white tabular-nums">
+                          {Math.round(hit.score * 100)}%
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="px-4 py-3 border-t border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setImageSearchOpen(false);
+                  void window.rona?.gallery.open();
+                }}
+                className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 text-xs font-semibold flex items-center gap-1.5"
+              >
+                <Images className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+                <span>전체 갤러리 열기</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setImageSearchOpen(false)}
+                className="h-9 px-3.5 rounded-xl bg-slate-100 dark:bg-white/10 text-xs font-semibold"
+              >
+                닫기
               </button>
             </div>
           </div>
