@@ -244,6 +244,14 @@ export interface RonaVideoBackendCapability {
   status: 'not_connected' | 'model_missing' | 'preparing' | 'ready';
   message: string;
   detectedModels?: string[];
+  missingComponents?: string[];
+  availableModels?: Array<{
+    id: string;
+    name: string;
+    modelKey?: string;
+    ready: boolean;
+    missingComponents?: string[];
+  }>;
 }
 
 export interface RonaVideoRecommendedModel {
@@ -270,6 +278,10 @@ export interface RonaVideoCapabilitiesSnapshot {
 export interface RonaVideoProgress {
   phase: string;
   percent?: number;
+  step?: number;
+  totalSteps?: number;
+  stage?: string;
+  previewDataUrl?: string;
   elapsedMs?: number;
 }
 
@@ -296,10 +308,19 @@ export interface RonaVideoGenerateRequest {
 export interface RonaVideoGenerateResponse {
   ok: boolean;
   ready: boolean;
-  status: 'not_connected' | 'model_missing' | 'preparing' | 'done' | 'error';
+  status: 'not_connected' | 'model_missing' | 'preparing' | 'done' | 'error' | 'cancelled';
   mode: RonaVideoExecutionMode;
   message: string;
   videoUrl?: string;
+  mimeType?: string;
+  width?: number;
+  height?: number;
+  fps?: number;
+  frameCount?: number;
+  durationSec?: number;
+  nativePath?: string;
+  fileName?: string;
+  galleryItemId?: string;
   seed?: number;
   model?: string;
   elapsedMs?: number;
@@ -646,6 +667,10 @@ export interface RonaGalleryItem {
 
 export interface RonaGallerySaveInput {
   dataUrl: string;
+  mediaType?: 'image' | 'video';
+  nativePath?: string;
+  mimeType?: string;
+  fileName?: string;
   prompt?: string;
   negativePrompt?: string;
   model?: string;

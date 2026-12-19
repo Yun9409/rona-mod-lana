@@ -57,6 +57,91 @@ export function computeMatchedVideoDimensions(
   return { width, height };
 }
 
+/**
+ * 선택한 I2V 3종 프레이밍(여백 포함 / 이동·확대 크롭 / 원본 비율 맞춤)을
+ * 실제 출력 해상도의 캔버스 이미지(PNG data URL)로 렌더링합니다.
+ */
+export async function renderFramedInitImage(
+  imageDataUrl: string,
+  targetWidth: number,
+  targetHeight: number,
+  framing: VideoFramingState
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const safeW = Math.max(256, Math.round((targetWidth || 832) / 16) * 16);
+  const safeH = Math.max(256, Math.round((targetHeight || 480) / 16) * 16);
+  if (typeof document === 'undefined' || !imageDataUrl) {
+    return { dataUrl: imageDataUrl, width: safeW, height: safeH };
+  }
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('참조 이미지를 불러오지 못했습니다.'));
+    el.src = imageDataUrl;
+  });
+
+  const srcW = img.naturalWidth || framing.sourceWidth || safeW;
+  const srcH = img.naturalHeight || framing.sourceHeight || safeH;
+  if (srcW <= 0 || srcH <= 0) {
+    return { dataUrl: imageDataUrl, width: safeW, height: safeH };
+  }
+
+  let outW = safeW;
+  let outH = safeH;
+  if (framing.fitMode === 'match_source') {
+    const matched = computeMatchedVideoDimensions(srcW, srcH, Math.max(safeW, safeH));
+    outW = matched.width;
+    outH = matched.height;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { dataUrl: imageDataUrl, width: outW, height: outH };
+  }
+
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  if (framing.fitMode === 'contain_pad') {
+    ctx.fillStyle = framing.padColor || '#000000';
+    ctx.fillRect(0, 0, outW, outH);
+    const scale = Math.min(outW / srcW, outH / srcH);
+    const drawW = srcW * scale;
+    const drawH = srcH * scale;
+    const dx = (outW - drawW) / 2;
+    const dy = (outH - drawH) / 2;
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+  } else if (framing.fitMode === 'crop_frame') {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, outW, outH);
+    const baseScale = Math.max(outW / srcW, outH / srcH);
+    const zoom = clamp(framing.zoom || 1, 1, 3);
+    const effScale = baseScale * zoom;
+    const drawW = srcW * effScale;
+    const drawH = srcH * effScale;
+    // Matches CSS object-position: (50 - pan * 50)% and transform-origin
+    const anchorX = clamp(0.5 - (framing.panX || 0) * 0.5, 0, 1);
+    const anchorY = clamp(0.5 - (framing.panY || 0) * 0.5, 0, 1);
+    const dx = (outW - drawW) * anchorX;
+    const dy = (outH - drawH) * anchorY;
+    ctx.drawImage(img, dx, dy, drawW, drawH);
+  } else {
+    // match_source: output canvas already matches source aspect ratio (16-aligned)
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, outW, outH);
+    ctx.drawImage(img, 0, 0, outW, outH);
+  }
+
+  return {
+    dataUrl: canvas.toDataURL('image/png'),
+    width: outW,
+    height: outH,
+  };
+}
+
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }

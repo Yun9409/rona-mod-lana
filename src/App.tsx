@@ -46,7 +46,9 @@ import type {
   RonaTagSuggestion,
   RonaVideoBackendCapability,
   RonaVideoExecutionMode,
+  RonaVideoGenerateResponse,
   RonaVideoInputMode,
+  RonaVideoProgress,
   RonaVideoRecommendedModel,
 } from './rona-sdk';
 import { NumericInput, normalizeNumericDraftInput } from './components/NumericInput';
@@ -55,6 +57,7 @@ import {
   VideoFramingControl,
   VideoFramingLivePreview,
   computeMatchedVideoDimensions,
+  renderFramedInitImage,
   type VideoFramingState,
 } from './components/VideoFramingControl';
 import { VideoModelRecommendations } from './components/VideoModelRecommendations';
@@ -576,6 +579,11 @@ export const App: React.FC = () => {
     () => loadLocalVideoSpecWarningPref() ?? true
   );
   const [videoSubmitting, setVideoSubmitting] = useState(false);
+  const [videoGenStartedAt, setVideoGenStartedAt] = useState(0);
+  const [videoProgress, setVideoProgress] = useState<RonaVideoProgress | null>(null);
+  const [videoResult, setVideoResult] = useState<RonaVideoGenerateResponse | null>(null);
+  const [videoSaving, setVideoSaving] = useState(false);
+  const videoAbortRef = useRef<AbortController | null>(null);
   const [videoStatusNotice, setVideoStatusNotice] = useState<{
     tone: 'info' | 'warning';
     text: string;
@@ -1737,25 +1745,50 @@ export const App: React.FC = () => {
       });
       return;
     }
+    const controller = new AbortController();
+    videoAbortRef.current = controller;
+    const startedAt = Date.now();
+    setVideoGenStartedAt(startedAt);
     setVideoSubmitting(true);
+    setVideoProgress({ phase: '영상 엔진 준비 중…', percent: 2, elapsedMs: 0 });
     setVideoStatusNotice(null);
     try {
+      let effectiveInitImage = videoInitImage;
+      let effectiveWidth = videoWidth;
+      let effectiveHeight = videoHeight;
+      if (videoInputMode === 'i2v' && videoInitImage) {
+        setVideoProgress({ phase: '참조 이미지 프레이밍 적용 중…', percent: 4, elapsedMs: Date.now() - startedAt });
+        const framed = await renderFramedInitImage(
+          videoInitImage,
+          videoWidth,
+          videoHeight,
+          videoFraming
+        );
+        effectiveInitImage = framed.dataUrl;
+        effectiveWidth = framed.width;
+        effectiveHeight = framed.height;
+      }
+
       const res = await window.rona?.videos?.generate({
         mode: videoExecMode,
         inputMode: videoInputMode,
         prompt: cleanPrompt,
         negativePrompt: videoNegativePrompt.trim() || undefined,
         modelPreset: videoModelPreset || undefined,
-        width: videoWidth,
-        height: videoHeight,
+        width: effectiveWidth,
+        height: effectiveHeight,
         durationSec: videoDurationSec,
         fps: videoFps,
         steps: videoSteps,
         cfgScale: videoCfgScale,
         seed: videoSeed,
+        signal: controller.signal,
+        onProgress: (p) => {
+          setVideoProgress(p);
+        },
         ...(videoInputMode === 'i2v'
           ? {
-              initImageDataUrl: videoInitImage,
+              initImageDataUrl: effectiveInitImage,
               framing: {
                 fitMode: videoFraming.fitMode,
                 padColor: videoFraming.padColor,
@@ -1783,17 +1816,37 @@ export const App: React.FC = () => {
         });
         return;
       }
-      setVideoStatusNotice({
-        tone: res.ok ? 'info' : 'warning',
-        text: res.message || activeVideoCapability.message,
-      });
+      if (res.ok && res.videoUrl) {
+        setVideoResult(res);
+        setVideoStatusNotice({
+          tone: 'info',
+          text: res.message || '영상 생성이 완료되었습니다.',
+        });
+        void window.rona?.ui.toast('영상 생성이 완료되었습니다.', { tone: 'success' });
+      } else {
+        setVideoStatusNotice({
+          tone: res.ok ? 'info' : 'warning',
+          text: res.message || activeVideoCapability.message,
+        });
+      }
     } catch (err) {
+      const isAbort =
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError');
       setVideoStatusNotice({
-        tone: 'warning',
-        text: err instanceof Error ? err.message : activeVideoCapability.message,
+        tone: isAbort ? 'info' : 'warning',
+        text: isAbort
+          ? '영상 생성을 중단했습니다.'
+          : err instanceof Error
+            ? err.message
+            : activeVideoCapability.message,
       });
     } finally {
+      if (videoAbortRef.current === controller) {
+        videoAbortRef.current = null;
+      }
       setVideoSubmitting(false);
+      setVideoProgress(null);
     }
   }, [
     activeVideoCapability.message,
@@ -1815,6 +1868,52 @@ export const App: React.FC = () => {
     videoSubmitting,
     videoWidth,
   ]);
+
+  const handleCancelVideo = useCallback(async () => {
+    videoAbortRef.current?.abort();
+    await window.rona?.videos?.cancel?.().catch(() => undefined);
+    setVideoStatusNotice({ tone: 'info', text: '영상 생성을 중단하고 있습니다…' });
+  }, []);
+
+  const handleSaveVideo = useCallback(async () => {
+    if (!videoResult?.videoUrl || videoSaving) return;
+    setVideoSaving(true);
+    try {
+      const mimeType =
+        videoResult.mimeType ||
+        (videoResult.videoUrl.includes('.webm') ? 'video/webm' : 'video/mp4');
+      const ext = mimeType.includes('webm') ? 'webm' : 'mp4';
+      const fileName = videoResult.fileName || `lana-video-${Date.now()}.${ext}`;
+      if (window.rona?.gallery?.save) {
+        await window.rona.gallery.save({
+          dataUrl: videoResult.videoUrl,
+          mediaType: 'video',
+          nativePath: videoResult.nativePath,
+          mimeType,
+          fileName,
+          prompt: videoPrompt.trim(),
+          model: videoResult.model,
+          backend: videoResult.mode,
+          seed: videoResult.seed,
+        });
+      } else {
+        const a = document.createElement('a');
+        a.href = videoResult.videoUrl;
+        a.download = fileName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      void window.rona?.ui.toast('영상을 기기에 저장했습니다.', { tone: 'success' });
+    } catch (err) {
+      void window.rona?.ui.toast(
+        err instanceof Error ? err.message : '영상 저장에 실패했습니다.',
+        { tone: 'error' }
+      );
+    } finally {
+      setVideoSaving(false);
+    }
+  }, [videoPrompt, videoResult, videoSaving]);
 
   useEffect(() => {
     setAppliedFlowShift(undefined);
@@ -2380,22 +2479,101 @@ export const App: React.FC = () => {
             <div className="order-first lg:order-last lg:col-span-5 space-y-4">
               <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
                 {studioMode === 'video' ? (
-                  videoInputMode === 'i2v' && videoInitImage ? (
-                    <VideoFramingLivePreview
-                      imageDataUrl={videoInitImage}
-                      outputWidth={videoWidth}
-                      outputHeight={videoHeight}
-                      framing={videoFraming}
-                      onChangeFraming={setVideoFraming}
-                    />
+                  videoResult?.videoUrl && !videoSubmitting ? (
+                    <div className="space-y-2.5 min-w-0" data-testid="video-result-player">
+                      <div className="w-full rounded-xl overflow-hidden border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-black flex items-center justify-center">
+                        <video
+                          key={videoResult.videoUrl}
+                          src={videoResult.videoUrl}
+                          controls
+                          playsInline
+                          loop
+                          className="w-full max-h-[340px] object-contain"
+                        />
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] min-w-0">
+                        <span className="font-mono text-slate-500 dark:text-slate-400 truncate tabular-nums">
+                          {[
+                            videoResult.width && videoResult.height
+                              ? `${videoResult.width}×${videoResult.height}`
+                              : null,
+                            videoResult.fps ? `${videoResult.fps}fps` : null,
+                            videoResult.frameCount ? `${videoResult.frameCount}프레임` : null,
+                            videoResult.elapsedMs
+                              ? `${(videoResult.elapsedMs / 1000).toFixed(1)}초`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {videoInputMode === 'i2v' && videoInitImage && (
+                            <button
+                              type="button"
+                              onClick={() => setVideoResult(null)}
+                              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 text-[11px] font-semibold hover:border-[#29B6F6] dark:hover:border-[#F472B6]"
+                            >
+                              구도 편집
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={videoSaving}
+                            onClick={() => void handleSaveVideo()}
+                            className="h-8 px-3 rounded-lg bg-[#29B6F6] dark:bg-[#F472B6] text-white dark:text-[#1F0714] text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-60"
+                          >
+                            <Download className="w-3.5 h-3.5 shrink-0" />
+                            <span>{videoSaving ? '저장 중…' : '영상 저장'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : videoInputMode === 'i2v' && videoInitImage ? (
+                    <div className="space-y-2.5 min-w-0">
+                      <VideoFramingLivePreview
+                        imageDataUrl={videoInitImage}
+                        outputWidth={videoWidth}
+                        outputHeight={videoHeight}
+                        framing={videoFraming}
+                        onChangeFraming={setVideoFraming}
+                      />
+                      {videoSubmitting && (
+                        <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                            <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                              {videoProgress?.phase || '영상 생성 중…'}
+                            </span>
+                            <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
+                              <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                <LiveElapsedText
+                                  active={videoSubmitting}
+                                  startedAt={videoGenStartedAt}
+                                  reportedElapsedMs={videoProgress?.elapsedMs}
+                                />
+                              </span>
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-200"
+                              style={{ width: `${Math.min(99, Math.max(4, Math.round(videoProgress?.percent ?? 5)))}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   ) : (
                     <div className="flex flex-col items-center gap-3 py-2">
                       <button
                         type="button"
-                        onClick={() => void window.rona?.gallery.open()}
+                        disabled={videoSubmitting}
+                        onClick={() => {
+                          if (!videoSubmitting) void window.rona?.gallery.open();
+                        }}
                         aria-label="통합 갤러리 열기"
-                        title="탭하여 통합 갤러리로 이동"
-                        className="aspect-square w-full max-w-[232px] sm:max-w-[256px] mx-auto rounded-3xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 hover:border-[#0EA5E9] dark:hover:border-[#F472B6] p-4 flex flex-col items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#29B6F6] dark:focus-visible:ring-[#F472B6] cursor-pointer"
+                        title={videoSubmitting ? undefined : '탭하여 통합 갤러리로 이동'}
+                        className="aspect-square w-full max-w-[232px] sm:max-w-[256px] mx-auto rounded-3xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 hover:border-[#0EA5E9] dark:hover:border-[#F472B6] p-4 flex flex-col items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#29B6F6] dark:focus-visible:ring-[#F472B6] cursor-pointer disabled:opacity-90"
                       >
                         <img
                           src={aronaRibbonIcon}
@@ -2415,11 +2593,43 @@ export const App: React.FC = () => {
                             {videoInputMode === 'i2v'
                               ? '참조 이미지를 선택해 주세요'
                               : `${activeVideoCapability.label} · ${
-                                  activeVideoCapability.status === 'preparing' ? '준비 중' : '미연결'
+                                  activeVideoCapability.status === 'ready'
+                                    ? '준비됨'
+                                    : activeVideoCapability.status === 'preparing'
+                                      ? '준비 중'
+                                      : activeVideoCapability.status === 'model_missing'
+                                        ? '미설치'
+                                        : '미연결'
                                 }`}
                           </span>
                         </span>
                       </button>
+
+                      {videoSubmitting && (
+                        <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                            <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                              {videoProgress?.phase || '영상 생성 중…'}
+                            </span>
+                            <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
+                              <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
+                              <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                <LiveElapsedText
+                                  active={videoSubmitting}
+                                  startedAt={videoGenStartedAt}
+                                  reportedElapsedMs={videoProgress?.elapsedMs}
+                                />
+                              </span>
+                            </span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
+                            <div
+                              className="h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-200"
+                              style={{ width: `${Math.min(99, Math.max(4, Math.round(videoProgress?.percent ?? 5)))}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )
                 ) : (generating && progress?.previewDataUrl) || latestResult?.dataUrl ? (
@@ -2600,19 +2810,33 @@ export const App: React.FC = () => {
 
               {/* Primary Generate / Cancel Action (between Preview/SD Logs and Positive Prompt) */}
               {studioMode === 'video' ? (
-                <button
-                  type="button"
-                  disabled={videoSubmitting}
-                  onClick={() => void handleGenerateVideo()}
-                  className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#38BDF8] dark:from-[#F472B6] dark:to-[#E879F9] hover:opacity-95 text-white dark:text-[#1F0714] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-opacity disabled:opacity-65"
-                >
-                  {videoSubmitting ? (
-                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-                  ) : (
+                videoSubmitting ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelVideo()}
+                    className="w-full h-12 rounded-2xl bg-[#FB7185] hover:bg-[#F43F5E] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-colors"
+                  >
+                    <Square className="w-4 h-4 fill-current shrink-0" />
+                    <span className="tabular-nums">
+                      영상 생성 중단 (
+                      <LiveElapsedText
+                        active={videoSubmitting}
+                        startedAt={videoGenStartedAt}
+                        reportedElapsedMs={videoProgress?.elapsedMs}
+                      />
+                      )
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerateVideo()}
+                    className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#38BDF8] dark:from-[#F472B6] dark:to-[#E879F9] hover:opacity-95 text-white dark:text-[#1F0714] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-opacity"
+                  >
                     <Film className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{videoSubmitting ? '연결 상태 확인 중...' : 'Lana 영상 생성하기'}</span>
-                </button>
+                    <span>Lana 영상 생성하기</span>
+                  </button>
+                )
               ) : generating ? (
                 <button
                   type="button"
