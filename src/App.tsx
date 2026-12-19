@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BellOff,
   Check,
   ChevronDown,
   Clock,
@@ -9,6 +10,8 @@ import {
   Download,
   Edit3,
   ExternalLink,
+  Film,
+  Globe,
   GripVertical,
   Image as ImageIcon,
   Images,
@@ -18,6 +21,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Server,
   Sliders,
   Sparkles,
   Square,
@@ -40,8 +44,18 @@ import type {
   RonaSdModelSummary,
   RonaSdStudioSnapshot,
   RonaTagSuggestion,
+  RonaVideoBackendCapability,
+  RonaVideoExecutionMode,
+  RonaVideoInputMode,
 } from './rona-sdk';
 import { NumericInput, normalizeNumericDraftInput } from './components/NumericInput';
+import {
+  DEFAULT_VIDEO_FRAMING,
+  VideoFramingControl,
+  VideoFramingLivePreview,
+  computeMatchedVideoDimensions,
+  type VideoFramingState,
+} from './components/VideoFramingControl';
 import { useLongPressReorder } from './hooks/useLongPressReorder';
 import {
   buildLocalLoraMetaKeys,
@@ -81,6 +95,29 @@ import planaRibbonIcon from './assets/lana-ribbon-plana.png';
 import moduleManifest from '../manifest.json';
 
 type StudioTab = 'generate' | 'presets_lora' | 'engine';
+type StudioMode = 'image' | 'video';
+
+const ONTOLOGY_ADVICE_STORAGE_KEY = 'lana_ontology_advice_enabled_v1';
+
+const VIDEO_ASPECT_PRESETS = [
+  { id: '16:9', label: '16:9', width: 832, height: 480 },
+  { id: '9:16', label: '9:16', width: 480, height: 832 },
+  { id: '1:1', label: '1:1', width: 640, height: 640 },
+  { id: '4:3', label: '4:3', width: 768, height: 576 },
+  { id: '3:4', label: '3:4', width: 576, height: 768 },
+] as const;
+
+const VIDEO_MODEL_PRESETS: Record<
+  RonaVideoExecutionMode,
+  Array<{ id: string; label: string; statusLabel: string }>
+> = {
+  local: [{ id: 'neodragon', label: 'Neodragon', statusLabel: '준비 중' }],
+  server: [
+    { id: 'wan22', label: 'Wan 2.2', statusLabel: '준비 중' },
+    { id: 'minimax_h3', label: 'MiniMax-H3', statusLabel: '준비 중' },
+  ],
+  external_api: [{ id: 'external_custom', label: '외부 영상 API', statusLabel: '미연결' }],
+};
 
 interface PromptPreset {
   id: string;
@@ -502,6 +539,7 @@ const LanaSdLogViewer: React.FC<{ progress: RonaImageProgress | null; generating
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<StudioTab>('generate');
+  const [studioMode, setStudioMode] = useState<StudioMode>('image');
   const [studio, setStudio] = useState<RonaSdStudioSnapshot | null>(null);
   const [engineStatus, setEngineStatus] = useState<RonaEngineStatusSnapshot | null>(null);
   const [backends, setBackends] = useState<RonaImageBackendInfo[]>([]);
@@ -509,6 +547,34 @@ export const App: React.FC = () => {
   const [serverStatus, setServerStatus] = useState<RonaServerStatusSnapshot | null>(null);
   const [loadingServerModels, setLoadingServerModels] = useState(false);
   const [serverLoraPick, setServerLoraPick] = useState('');
+  const [ontologyAdviceEnabled, setOntologyAdviceEnabled] = useState(true);
+  const [ontologyAdviceSaving, setOntologyAdviceSaving] = useState(false);
+
+  // Unified Video Mode State (local / server / external_api, T2V & I2V)
+  const [videoExecMode, setVideoExecMode] = useState<RonaVideoExecutionMode>('local');
+  const [videoInputMode, setVideoInputMode] = useState<RonaVideoInputMode>('t2v');
+  const [videoModelPreset, setVideoModelPreset] = useState<string>('neodragon');
+  const [videoPrompt, setVideoPrompt] = useState('');
+  const [videoNegativePrompt, setVideoNegativePrompt] = useState(
+    'lowres, blurry, flicker, watermark, distorted motion'
+  );
+  const [videoWidth, setVideoWidth] = useState(832);
+  const [videoHeight, setVideoHeight] = useState(480);
+  const [videoDurationSec, setVideoDurationSec] = useState(5);
+  const [videoFps, setVideoFps] = useState(24);
+  const [videoSteps, setVideoSteps] = useState(20);
+  const [videoCfgScale, setVideoCfgScale] = useState(5.0);
+  const [videoSeed, setVideoSeed] = useState(-1);
+  const [videoInitImage, setVideoInitImage] = useState('');
+  const [videoFraming, setVideoFraming] = useState<VideoFramingState>(DEFAULT_VIDEO_FRAMING);
+  const [videoExternalUrl, setVideoExternalUrl] = useState('');
+  const [videoExternalModel, setVideoExternalModel] = useState('');
+  const [videoCapabilities, setVideoCapabilities] = useState<RonaVideoBackendCapability[]>([]);
+  const [videoSubmitting, setVideoSubmitting] = useState(false);
+  const [videoStatusNotice, setVideoStatusNotice] = useState<{
+    tone: 'info' | 'warning';
+    text: string;
+  } | null>(null);
 
   // Image Search Modal
   const [imageSearchOpen, setImageSearchOpen] = useState(false);
@@ -651,19 +717,34 @@ export const App: React.FC = () => {
     async (hydrateInputs = false) => {
       if (!window.rona) return;
       try {
-        const [info, snap, st, bks, savedPresets, savedDraft, savedLoraExt] = await Promise.all([
-          window.rona.info.get(),
-          window.rona.images.getStudioState(),
-          window.rona.models.getStatus(),
-          window.rona.images.listBackends(),
-          window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
-          window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
-          window.rona.storage.get<Record<string, RonaLoraMetadataEntry>>(LORA_EXT_META_STORAGE_KEY),
-        ]);
+        const [info, snap, st, bks, savedPresets, savedDraft, savedLoraExt, savedOntologyPref, videoCaps] =
+          await Promise.all([
+            window.rona.info.get(),
+            window.rona.images.getStudioState(),
+            window.rona.models.getStatus(),
+            window.rona.images.listBackends(),
+            window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
+            window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
+            window.rona.storage.get<Record<string, RonaLoraMetadataEntry>>(LORA_EXT_META_STORAGE_KEY),
+            window.rona.storage.get<boolean>(ONTOLOGY_ADVICE_STORAGE_KEY).catch(() => null),
+            window.rona.videos?.getCapabilities?.().catch(() => null) ?? Promise.resolve(null),
+          ]);
         document.documentElement.classList.toggle('dark', info.theme === 'dark');
         setStudio(snap);
         if (snap?.serverModels) setServerModels(snap.serverModels);
         if (snap?.serverStatus) setServerStatus(snap.serverStatus);
+        if (typeof snap?.ontologyAdviceEnabled === 'boolean') {
+          setOntologyAdviceEnabled(snap.ontologyAdviceEnabled);
+        } else if (typeof snap?.serverStatus?.ontologyAdviceEnabled === 'boolean') {
+          setOntologyAdviceEnabled(snap.serverStatus.ontologyAdviceEnabled);
+        } else if (typeof savedOntologyPref === 'boolean') {
+          setOntologyAdviceEnabled(savedOntologyPref);
+        } else {
+          setOntologyAdviceEnabled(true);
+        }
+        if (videoCaps?.backends && Array.isArray(videoCaps.backends)) {
+          setVideoCapabilities(videoCaps.backends);
+        }
         setEngineStatus(st);
         setBackends(bks || []);
         if (savedLoraExt && typeof savedLoraExt === 'object' && !Array.isArray(savedLoraExt)) {
@@ -1419,7 +1500,7 @@ export const App: React.FC = () => {
 
   const serverOntologyGuidance = useMemo(
     () =>
-      studio?.imageBackend === 'server'
+      studio?.imageBackend === 'server' && ontologyAdviceEnabled
         ? evaluateServerOntologyGuidance({
             mainModel: serverSelectedMain,
             activeLoras,
@@ -1438,6 +1519,7 @@ export const App: React.FC = () => {
         : { hasTurboLora: false, advisories: [], recommendedApply: null },
     [
       studio?.imageBackend,
+      ontologyAdviceEnabled,
       studio?.vaeTiling,
       studio?.keepClipOnCpu,
       studio?.keepVaeOnCpu,
@@ -1457,6 +1539,202 @@ export const App: React.FC = () => {
       serverStatus?.gpu?.vramTotalMb,
     ]
   );
+
+  const handleToggleOntologyAdvice = useCallback(async (nextEnabled: boolean) => {
+    setOntologyAdviceEnabled(nextEnabled);
+    setOntologyAdviceSaving(true);
+    try {
+      await window.rona?.storage.set(ONTOLOGY_ADVICE_STORAGE_KEY, nextEnabled).catch(() => undefined);
+      const updated = await window.rona?.images
+        .updateStudioState({ ontologyAdviceEnabled: nextEnabled })
+        .catch(() => null);
+      if (updated) {
+        setStudio(updated);
+        if (updated.serverStatus) setServerStatus(updated.serverStatus);
+      }
+      void window.rona?.ui
+        .toast(
+          nextEnabled
+            ? '권장 설정 알림을 켰습니다.'
+            : '권장 설정 알림을 껐습니다. 엔진 설정에서 다시 켤 수 있습니다.'
+        )
+        .catch(() => undefined);
+    } finally {
+      setOntologyAdviceSaving(false);
+    }
+  }, []);
+
+  const handleSelectVideoExecMode = useCallback((nextMode: RonaVideoExecutionMode) => {
+    setVideoExecMode(nextMode);
+    const firstPreset = VIDEO_MODEL_PRESETS[nextMode]?.[0]?.id || '';
+    setVideoModelPreset(firstPreset);
+    setVideoStatusNotice(null);
+  }, []);
+
+  const handlePickVideoReferenceImage = useCallback(async () => {
+    const picked = await window.rona?.gallery
+      .pick({ title: '영상 참조 이미지 선택' })
+      .catch(() => null);
+    if (!picked?.dataUrl) return;
+    const srcW = picked.width || 0;
+    const srcH = picked.height || 0;
+    const applyWithDims = (w: number, h: number) => {
+      setVideoInitImage(picked.dataUrl);
+      setVideoFraming((prev) => {
+        const next: VideoFramingState = {
+          ...prev,
+          sourceWidth: w,
+          sourceHeight: h,
+          panX: 0,
+          panY: 0,
+          zoom: 1,
+        };
+        if (next.fitMode === 'match_source' && w > 0 && h > 0) {
+          const matched = computeMatchedVideoDimensions(w, h);
+          setVideoWidth(matched.width);
+          setVideoHeight(matched.height);
+        }
+        return next;
+      });
+    };
+    if (srcW > 0 && srcH > 0) {
+      applyWithDims(srcW, srcH);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => applyWithDims(img.naturalWidth || 0, img.naturalHeight || 0);
+    img.onerror = () => applyWithDims(0, 0);
+    img.src = picked.dataUrl;
+  }, []);
+
+  const activeVideoCapability = useMemo<RonaVideoBackendCapability>(() => {
+    const found = videoCapabilities.find((b) => b.mode === videoExecMode);
+    if (found) return found;
+    if (videoExecMode === 'local') {
+      return {
+        mode: 'local',
+        label: '로컬 엔진',
+        ready: false,
+        status: 'model_missing',
+        message: '로컬 영상 생성 모델이 아직 연결되지 않았습니다. 지원 모델이 준비되면 기기 내에서 바로 실행할 수 있습니다.',
+      };
+    }
+    if (videoExecMode === 'server') {
+      const reachable = Boolean(serverStatus?.reachable);
+      return {
+        mode: 'server',
+        label: 'PC 서버',
+        ready: false,
+        status: reachable ? 'preparing' : 'not_connected',
+        message: reachable
+          ? 'PC 서버는 연결되어 있으나 영상 생성 백엔드가 아직 준비 중입니다.'
+          : 'PC 서버에 연결되어 있지 않습니다. 설정에서 PC 서버를 먼저 연결해 주세요.',
+      };
+    }
+    return {
+      mode: 'external_api',
+      label: '외부 API',
+      ready: false,
+      status: 'not_connected',
+      message: '외부 영상 생성 API가 아직 연결되지 않았습니다.',
+    };
+  }, [videoCapabilities, videoExecMode, serverStatus?.reachable]);
+
+  const handleGenerateVideo = useCallback(async () => {
+    if (videoSubmitting) return;
+    const cleanPrompt = videoPrompt.trim();
+    if (videoInputMode === 't2v' && !cleanPrompt) {
+      setVideoStatusNotice({
+        tone: 'warning',
+        text: '영상 프롬프트를 입력해 주세요.',
+      });
+      return;
+    }
+    if (videoInputMode === 'i2v' && !videoInitImage) {
+      setVideoStatusNotice({
+        tone: 'warning',
+        text: '이미지 기반 영상 생성을 위해 참조 이미지를 먼저 선택해 주세요.',
+      });
+      return;
+    }
+    setVideoSubmitting(true);
+    setVideoStatusNotice(null);
+    try {
+      const res = await window.rona?.videos?.generate({
+        mode: videoExecMode,
+        inputMode: videoInputMode,
+        prompt: cleanPrompt,
+        negativePrompt: videoNegativePrompt.trim() || undefined,
+        modelPreset: videoModelPreset || undefined,
+        width: videoWidth,
+        height: videoHeight,
+        durationSec: videoDurationSec,
+        fps: videoFps,
+        steps: videoSteps,
+        cfgScale: videoCfgScale,
+        seed: videoSeed,
+        ...(videoInputMode === 'i2v'
+          ? {
+              initImageDataUrl: videoInitImage,
+              framing: {
+                fitMode: videoFraming.fitMode,
+                padColor: videoFraming.padColor,
+                panX: videoFraming.panX,
+                panY: videoFraming.panY,
+                zoom: videoFraming.zoom,
+                sourceWidth: videoFraming.sourceWidth,
+                sourceHeight: videoFraming.sourceHeight,
+              },
+            }
+          : {}),
+        ...(videoExecMode === 'external_api'
+          ? {
+              externalApi: {
+                endpointUrl: videoExternalUrl.trim() || undefined,
+                model: videoExternalModel.trim() || undefined,
+              },
+            }
+          : {}),
+      });
+      if (!res) {
+        setVideoStatusNotice({
+          tone: 'warning',
+          text: activeVideoCapability.message,
+        });
+        return;
+      }
+      setVideoStatusNotice({
+        tone: res.ok ? 'info' : 'warning',
+        text: res.message || activeVideoCapability.message,
+      });
+    } catch (err) {
+      setVideoStatusNotice({
+        tone: 'warning',
+        text: err instanceof Error ? err.message : activeVideoCapability.message,
+      });
+    } finally {
+      setVideoSubmitting(false);
+    }
+  }, [
+    activeVideoCapability.message,
+    videoCfgScale,
+    videoDurationSec,
+    videoExecMode,
+    videoExternalModel,
+    videoExternalUrl,
+    videoFps,
+    videoFraming,
+    videoHeight,
+    videoInitImage,
+    videoInputMode,
+    videoModelPreset,
+    videoNegativePrompt,
+    videoPrompt,
+    videoSeed,
+    videoSteps,
+    videoSubmitting,
+    videoWidth,
+  ]);
 
   useEffect(() => {
     setAppliedFlowShift(undefined);
@@ -1651,6 +1929,37 @@ export const App: React.FC = () => {
           {encoderField('T5-XXL', 'serverSelectedT5xxlId')}
           {encoderField('LLM 인코더', 'serverSelectedLlmEncoderId')}
         </div>
+
+        <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-3 min-w-0">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold truncate">권장 설정 알림 끄기</p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+              {ontologyAdviceEnabled
+                ? '모델과 LoRA 조합에 맞는 권장 설정 안내를 표시합니다.'
+                : '권장 설정 안내와 서버 경고를 표시하지 않습니다.'}
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!ontologyAdviceEnabled}
+            aria-label="권장 설정 알림 끄기"
+            disabled={ontologyAdviceSaving}
+            onClick={() => void handleToggleOntologyAdvice(!ontologyAdviceEnabled)}
+            className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 disabled:opacity-60 ${
+              !ontologyAdviceEnabled
+                ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                : 'bg-slate-300 dark:bg-white/20'
+            }`}
+          >
+            <div
+              className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                !ontologyAdviceEnabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
+        </div>
+
         {serverCatalogModels.length === 0 && (
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
             모델 목록이 비어 있습니다. PC 서버가 켜져 있는지 확인하고 폴더 재스캔을 눌러 주세요.
@@ -1677,31 +1986,79 @@ export const App: React.FC = () => {
             generating ? '' : 'shadow-sm'
           }`}
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <LanaRibbonMark />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 min-w-0">
-                <h1 className="text-base sm:text-lg font-bold tracking-tight truncate">
-                  Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
-                </h1>
-                <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30 shrink-0">
-                  v{moduleManifest.version}
-                </span>
+          <div className="flex items-center justify-between gap-2.5 min-w-0 w-full sm:w-auto sm:flex-1">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <LanaRibbonMark />
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h1 className="text-base sm:text-lg font-bold tracking-tight truncate">
+                    Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
+                  </h1>
+                  <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30 shrink-0">
+                    v{moduleManifest.version}
+                  </span>
+                </div>
+                <p
+                  className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+                  title={engineStatus?.sdActiveBackend || undefined}
+                >
+                  {studioMode === 'video'
+                    ? `영상 모드 · ${activeVideoCapability.label} (${
+                        activeVideoCapability.status === 'preparing' ? '준비 중' : '미연결'
+                      })`
+                    : studio?.imageBackend === 'server'
+                    ? serverSubtitle
+                    : engineStatus?.sdRunning
+                    ? `엔진 실행 중 · ${summarizeBackendBadge(engineStatus.sdActiveBackend) || '로컬 가속'}${
+                        engineStatus.sdLoadedModel ? ` · ${loadedModelDisplayName}` : ''
+                      }`
+                    : `${getWaitingEngineLabel(studio?.backendAccelerator)}${
+                        engineStatus?.freeRamGB ? ` · 여유 RAM ${engineStatus.freeRamGB.toFixed(1)}GB` : ''
+                      }`}
+                </p>
               </div>
-              <p
-                className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
-                title={engineStatus?.sdActiveBackend || undefined}
-              >
-                {studio?.imageBackend === 'server'
-                  ? serverSubtitle
-                  : engineStatus?.sdRunning
-                  ? `엔진 실행 중 · ${summarizeBackendBadge(engineStatus.sdActiveBackend) || '로컬 가속'}${
-                      engineStatus.sdLoadedModel ? ` · ${loadedModelDisplayName}` : ''
-                    }`
-                  : `${getWaitingEngineLabel(studio?.backendAccelerator)}${
-                      engineStatus?.freeRamGB ? ` · 여유 RAM ${engineStatus.freeRamGB.toFixed(1)}GB` : ''
+            </div>
+
+            <div
+              role="tablist"
+              aria-label="이미지 및 영상 모드 전환"
+              className="grid grid-cols-2 p-0.5 rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/12 shrink-0"
+            >
+              {(
+                [
+                  { id: 'image', label: '이미지' },
+                  { id: 'video', label: '영상' },
+                ] as const
+              ).map((item) => {
+                const active = studioMode === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => {
+                      setStudioMode(item.id);
+                      if (item.id === 'video') {
+                        setTab('generate');
+                        void window.rona?.videos
+                          ?.getCapabilities?.()
+                          .then((res) => {
+                            if (res?.backends) setVideoCapabilities(res.backends);
+                          })
+                          .catch(() => undefined);
+                      }
+                    }}
+                    className={`h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
+                      active
+                        ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714] shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-[#F1F5F9]'
                     }`}
-              </p>
+                  >
+                    {item.label}
+                  </button>
+                );
+              })}
             </div>
           </div>
 
@@ -1850,7 +2207,9 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {studio?.imageBackend === 'server' &&
+        {studioMode === 'image' &&
+          studio?.imageBackend === 'server' &&
+          ontologyAdviceEnabled &&
           (serverOntologyGuidance.advisories.length > 0 || serverOntologyGuidance.recommendedApply) && (
             <div
               className={`rounded-2xl px-3.5 py-3 border space-y-2 min-w-0 ${
@@ -1878,16 +2237,18 @@ export const App: React.FC = () => {
                     </span>
                   )}
                 </div>
-                {serverOntologyGuidance.recommendedApply && (
-                  <button
-                    type="button"
-                    disabled={generating}
-                    onClick={() => void handleApplyOntologyRecommendation()}
-                    className="h-9 px-3 rounded-xl bg-[#29B6F6] hover:bg-[#0EA5E9] text-white dark:bg-[#F472B6] dark:hover:bg-[#EC4899] dark:text-[#1F0714] text-xs font-bold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
-                  >
-                    권장값 적용
-                  </button>
-                )}
+                <div className="flex items-center gap-2 shrink-0">
+                  {serverOntologyGuidance.recommendedApply && (
+                    <button
+                      type="button"
+                      disabled={generating}
+                      onClick={() => void handleApplyOntologyRecommendation()}
+                      className="h-9 px-3 rounded-xl bg-[#29B6F6] hover:bg-[#0EA5E9] text-white dark:bg-[#F472B6] dark:hover:bg-[#EC4899] dark:text-[#1F0714] text-xs font-bold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+                    >
+                      권장값 적용
+                    </button>
+                  )}
+                </div>
               </div>
               {serverOntologyGuidance.advisories.length > 0 && (
                 <ul className="space-y-1.5 text-xs min-w-0">
@@ -1906,16 +2267,76 @@ export const App: React.FC = () => {
                   적용 예정: {serverOntologyGuidance.recommendedApply.summaryText} (직접 변경한 값은 자동으로 덮어쓰지 않습니다)
                 </p>
               )}
+              <div className="pt-1.5 border-t border-current/15 flex items-center justify-between gap-2 min-w-0">
+                <span className="text-[11px] font-semibold inline-flex items-center gap-1.5 min-w-0 truncate">
+                  <BellOff className="w-3.5 h-3.5 shrink-0 opacity-80" />
+                  <span className="truncate">권장 설정 알림 끄기</span>
+                </span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={!ontologyAdviceEnabled}
+                  aria-label="권장 설정 알림 끄기"
+                  disabled={ontologyAdviceSaving}
+                  onClick={() => void handleToggleOntologyAdvice(false)}
+                  className="w-10 h-6 rounded-full bg-slate-300/90 dark:bg-white/20 p-0.5 transition-colors shrink-0 disabled:opacity-60"
+                >
+                  <div className="w-5 h-5 rounded-full bg-white shadow-sm translate-x-0 transition-transform" />
+                </button>
+              </div>
             </div>
           )}
 
         {/* ==================== TAB 1: GENERATE ==================== */}
         {tab === 'generate' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-            {/* Top on mobile / Right on desktop: 1:1 Empty Preview Box, Live Preview & Recent Filmstrip */}
+            {/* Top on mobile / Right on desktop: 1:1 Empty Preview Box, Live Preview & Primary Generate Action */}
             <div className="order-first lg:order-last lg:col-span-5 space-y-4">
               <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
-                {(generating && progress?.previewDataUrl) || latestResult?.dataUrl ? (
+                {studioMode === 'video' ? (
+                  videoInputMode === 'i2v' && videoInitImage ? (
+                    <VideoFramingLivePreview
+                      imageDataUrl={videoInitImage}
+                      outputWidth={videoWidth}
+                      outputHeight={videoHeight}
+                      framing={videoFraming}
+                      onChangeFraming={setVideoFraming}
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center gap-3 py-2">
+                      <button
+                        type="button"
+                        onClick={() => void window.rona?.gallery.open()}
+                        aria-label="통합 갤러리 열기"
+                        title="탭하여 통합 갤러리로 이동"
+                        className="aspect-square w-full max-w-[232px] sm:max-w-[256px] mx-auto rounded-3xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 hover:border-[#0EA5E9] dark:hover:border-[#F472B6] p-4 flex flex-col items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#29B6F6] dark:focus-visible:ring-[#F472B6] cursor-pointer"
+                      >
+                        <img
+                          src={aronaRibbonIcon}
+                          alt="Lana Studio (Arona)"
+                          draggable={false}
+                          className="block dark:hidden w-36 h-36 sm:w-40 sm:h-40 object-contain select-none"
+                        />
+                        <img
+                          src={planaRibbonIcon}
+                          alt="Lana Studio (Plana)"
+                          draggable={false}
+                          className="hidden dark:block w-36 h-36 sm:w-40 sm:h-40 object-contain select-none"
+                        />
+                        <span className="text-[11px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] flex items-center gap-1">
+                          <Film className="w-3 h-3 shrink-0" />
+                          <span>
+                            {videoInputMode === 'i2v'
+                              ? '참조 이미지를 선택해 주세요'
+                              : `${activeVideoCapability.label} · ${
+                                  activeVideoCapability.status === 'preparing' ? '준비 중' : '미연결'
+                                }`}
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                  )
+                ) : (generating && progress?.previewDataUrl) || latestResult?.dataUrl ? (
                   <div
                     role={!generating ? 'button' : undefined}
                     tabIndex={!generating ? 0 : undefined}
@@ -2048,7 +2469,7 @@ export const App: React.FC = () => {
                 <LanaSdLogViewer progress={progress} generating={generating} />
 
                 {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
-                {!generating && latestResult && (
+                {studioMode === 'image' && !generating && latestResult && (
                   <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[11px] space-y-1">
                     <div className="flex items-center justify-between gap-2 font-semibold">
                       <span className="flex items-center gap-1.5 text-[#0EA5E9] dark:text-[#F472B6] tabular-nums">
@@ -2090,10 +2511,414 @@ export const App: React.FC = () => {
                 )}
 
               </section>
+
+              {/* Primary Generate / Cancel Action (between Preview/SD Logs and Positive Prompt) */}
+              {studioMode === 'video' ? (
+                <button
+                  type="button"
+                  disabled={videoSubmitting}
+                  onClick={() => void handleGenerateVideo()}
+                  className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#38BDF8] dark:from-[#F472B6] dark:to-[#E879F9] hover:opacity-95 text-white dark:text-[#1F0714] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-opacity disabled:opacity-65"
+                >
+                  {videoSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <Film className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{videoSubmitting ? '연결 상태 확인 중...' : 'Lana 영상 생성하기'}</span>
+                </button>
+              ) : generating ? (
+                <button
+                  type="button"
+                  onClick={() => void handleCancelGenerate()}
+                  className="w-full h-12 rounded-2xl bg-[#FB7185] hover:bg-[#F43F5E] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-colors"
+                >
+                  <Square className="w-4 h-4 fill-current shrink-0" />
+                  <span className="tabular-nums">
+                    생성 중단 (
+                    <LiveElapsedText
+                      active={generating}
+                      startedAt={genStartedAt}
+                      reportedElapsedMs={progress?.elapsedMs}
+                    />
+                    )
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void handleGenerate()}
+                  className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#38BDF8] dark:from-[#F472B6] dark:to-[#E879F9] hover:opacity-95 text-white dark:text-[#1F0714] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-opacity"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>Lana 이미지 생성하기</span>
+                </button>
+              )}
             </div>
 
             {/* Bottom on mobile / Left on desktop: Prompt & Sampling Controls */}
             <div className="order-last lg:order-first lg:col-span-7 space-y-4">
+              {studioMode === 'video' ? (
+                <>
+                  {videoStatusNotice && (
+                    <div
+                      className={`rounded-2xl px-3.5 py-2.5 border text-xs flex items-start justify-between gap-2 min-w-0 ${
+                        videoStatusNotice.tone === 'warning'
+                          ? 'bg-amber-500/10 border-amber-500/35 text-amber-900 dark:text-amber-200'
+                          : 'bg-[#29B6F6]/10 border-[#29B6F6]/30 text-slate-800 dark:bg-[#F472B6]/10 dark:border-[#F472B6]/30 dark:text-slate-100'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
+                        <Info className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span className="min-w-0 flex-1 break-words leading-relaxed">
+                          {videoStatusNotice.text}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setVideoStatusNotice(null)}
+                        className="shrink-0 opacity-75 hover:opacity-100"
+                        aria-label="안내 닫기"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Video Prompt */}
+                  <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-bold">긍정 프롬프트</label>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {videoInputMode === 'i2v' ? '이미지 움직임 묘사' : '장면과 움직임 묘사'}
+                      </span>
+                    </div>
+                    <textarea
+                      rows={3}
+                      value={videoPrompt}
+                      onChange={(e) => setVideoPrompt(e.target.value)}
+                      placeholder={
+                        videoInputMode === 'i2v'
+                          ? '참조 이미지에서 일어날 움직임과 카메라 연출을 입력하세요...'
+                          : '생성할 영상의 장면, 움직임, 카메라 구도를 입력하세요...'
+                      }
+                      className={`w-full p-3 text-xs leading-relaxed ${inputSurfaceCls}`}
+                    />
+                    <div className="space-y-1">
+                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">
+                        부정 프롬프트
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={videoNegativePrompt}
+                        onChange={(e) => setVideoNegativePrompt(e.target.value)}
+                        className={`w-full p-2.5 text-xs ${inputSurfaceCls}`}
+                      />
+                    </div>
+                  </section>
+
+                  {/* Unified Execution Mode (Local / PC Server / External API) & Input Mode (T2V / I2V) */}
+                  <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="text-xs font-bold truncate">실행 모드</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
+                          {activeVideoCapability.status === 'preparing' ? '준비 중' : '미연결'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'local', label: '로컬 엔진', icon: Cpu },
+                            { id: 'server', label: 'PC 서버', icon: Server },
+                            { id: 'external_api', label: '외부 API', icon: Globe },
+                          ] as const
+                        ).map(({ id, label, icon: Icon }) => {
+                          const active = videoExecMode === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              onClick={() => handleSelectVideoExecMode(id)}
+                              className={`h-9 px-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors ${
+                                active
+                                  ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                  : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              <Icon className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">{label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Target model presets for chosen mode */}
+                      <div className="flex flex-wrap gap-1.5">
+                        {VIDEO_MODEL_PRESETS[videoExecMode].map((preset) => {
+                          const active = videoModelPreset === preset.id;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => setVideoModelPreset(preset.id)}
+                              className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${
+                                active
+                                  ? 'border-[#29B6F6] bg-[#29B6F6]/14 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/16 dark:text-[#F472B6]'
+                                  : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              <span>{preset.label}</span>
+                              <span className="text-[10px] opacity-75">{preset.statusLabel}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                        {activeVideoCapability.message}
+                      </div>
+
+                      {videoExecMode === 'external_api' && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                              외부 API 주소
+                            </label>
+                            <input
+                              type="url"
+                              value={videoExternalUrl}
+                              onChange={(e) => setVideoExternalUrl(e.target.value)}
+                              placeholder="연결할 영상 API 주소"
+                              className={`w-full h-9 px-2.5 font-mono text-xs ${inputSurfaceCls}`}
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <label className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                              모델 이름
+                            </label>
+                            <input
+                              type="text"
+                              value={videoExternalModel}
+                              onChange={(e) => setVideoExternalModel(e.target.value)}
+                              placeholder="사용할 모델명"
+                              className={`w-full h-9 px-2.5 text-xs ${inputSurfaceCls}`}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* T2V / I2V Input Mode Toggle */}
+                    <div className="space-y-2 pt-2 border-t border-slate-200/70 dark:border-white/10">
+                      <span className="text-xs font-bold block">생성 방식</span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: 't2v', label: '텍스트 → 영상' },
+                            { id: 'i2v', label: '이미지 → 영상' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = videoInputMode === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setVideoInputMode(opt.id)}
+                              className={`h-9 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center transition-colors ${
+                                active
+                                  ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                  : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {videoInputMode === 'i2v' && (
+                        <VideoFramingControl
+                          imageDataUrl={videoInitImage}
+                          outputWidth={videoWidth}
+                          outputHeight={videoHeight}
+                          framing={videoFraming}
+                          onPickFromGallery={() => void handlePickVideoReferenceImage()}
+                          onSelectImageDataUrl={(dataUrl, dims) => {
+                            setVideoInitImage(dataUrl);
+                            setVideoFraming((prev) => {
+                              const next: VideoFramingState = {
+                                ...prev,
+                                sourceWidth: dims.width,
+                                sourceHeight: dims.height,
+                                panX: 0,
+                                panY: 0,
+                                zoom: 1,
+                              };
+                              if (next.fitMode === 'match_source' && dims.width > 0 && dims.height > 0) {
+                                const matched = computeMatchedVideoDimensions(dims.width, dims.height);
+                                setVideoWidth(matched.width);
+                                setVideoHeight(matched.height);
+                              }
+                              return next;
+                            });
+                          }}
+                          onClearImage={() => {
+                            setVideoInitImage('');
+                            setVideoFraming(DEFAULT_VIDEO_FRAMING);
+                          }}
+                          onChangeFraming={setVideoFraming}
+                          onApplyMatchedDimensions={(dims) => {
+                            setVideoWidth(dims.width);
+                            setVideoHeight(dims.height);
+                          }}
+                        />
+                      )}
+                    </div>
+                  </section>
+
+                  {/* Video Output Resolution, Duration, FPS, Steps, CFG, Seed */}
+                  <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {VIDEO_ASPECT_PRESETS.map((r) => {
+                        const active = videoWidth === r.width && videoHeight === r.height;
+                        return (
+                          <button
+                            key={r.id}
+                            type="button"
+                            onClick={() => {
+                              setVideoWidth(r.width);
+                              setVideoHeight(r.height);
+                              if (videoFraming.fitMode === 'match_source') {
+                                setVideoFraming((prev) => ({ ...prev, fitMode: 'contain_pad' }));
+                              }
+                            }}
+                            className={`h-8 w-full rounded-xl text-[11px] font-semibold border flex items-center justify-center transition-colors ${
+                              active
+                                ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {r.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                      <div>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">가로</label>
+                        <NumericInput
+                          min={256}
+                          max={1280}
+                          roundMultiple={16}
+                          fallbackOnEmpty={832}
+                          commitOnBlurOnly
+                          ariaLabel="영상 가로"
+                          value={videoWidth}
+                          onChange={setVideoWidth}
+                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">세로</label>
+                        <NumericInput
+                          min={256}
+                          max={1280}
+                          roundMultiple={16}
+                          fallbackOnEmpty={480}
+                          commitOnBlurOnly
+                          ariaLabel="영상 세로"
+                          value={videoHeight}
+                          onChange={setVideoHeight}
+                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">길이 (초)</label>
+                        <NumericInput
+                          min={1}
+                          max={15}
+                          fallbackOnEmpty={5}
+                          commitOnBlurOnly
+                          ariaLabel="영상 길이"
+                          value={videoDurationSec}
+                          onChange={setVideoDurationSec}
+                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">FPS</label>
+                        <NumericInput
+                          min={8}
+                          max={60}
+                          fallbackOnEmpty={24}
+                          commitOnBlurOnly
+                          ariaLabel="FPS"
+                          value={videoFps}
+                          onChange={setVideoFps}
+                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2.5 text-xs">
+                      <div>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스텝</label>
+                        <NumericInput
+                          min={1}
+                          max={100}
+                          fallbackOnEmpty={20}
+                          commitOnBlurOnly
+                          ariaLabel="영상 스텝"
+                          value={videoSteps}
+                          onChange={setVideoSteps}
+                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">CFG</label>
+                        <NumericInput
+                          min={1}
+                          max={20}
+                          allowFloat
+                          fallbackOnEmpty={5}
+                          commitOnBlurOnly
+                          ariaLabel="영상 CFG"
+                          value={videoCfgScale}
+                          onChange={setVideoCfgScale}
+                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">시드</label>
+                        <div className="flex items-center gap-1">
+                          <NumericInput
+                            allowMinusOne
+                            min={-1}
+                            fallbackOnEmpty={-1}
+                            commitOnBlurOnly
+                            placeholder="-1 랜덤"
+                            ariaLabel="영상 시드"
+                            value={videoSeed}
+                            onChange={setVideoSeed}
+                            className={`flex-1 min-w-0 h-9 px-2 font-mono ${inputSurfaceCls}`}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setVideoSeed(-1)}
+                            className="h-9 w-9 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center justify-center shrink-0 transition-colors"
+                            title="랜덤 시드"
+                          >
+                            <Dices className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6]" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+                </>
+              ) : (
+                <>
               <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-bold">긍정 프롬프트</label>
@@ -2397,36 +3222,9 @@ export const App: React.FC = () => {
                     </div>
                   )}
                 </div>
-
-                {/* Primary Generate / Cancel Action */}
-                {generating ? (
-                  <button
-                    type="button"
-                    onClick={() => void handleCancelGenerate()}
-                    className="w-full h-12 rounded-2xl bg-[#FB7185] hover:bg-[#F43F5E] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-colors"
-                  >
-                    <Square className="w-4 h-4 fill-current" />
-                    <span className="tabular-nums">
-                      생성 중단 (
-                      <LiveElapsedText
-                        active={generating}
-                        startedAt={genStartedAt}
-                        reportedElapsedMs={progress?.elapsedMs}
-                      />
-                      )
-                    </span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void handleGenerate()}
-                    className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#38BDF8] dark:from-[#F472B6] dark:to-[#E879F9] hover:opacity-95 text-white dark:text-[#1F0714] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-opacity"
-                  >
-                    <Sparkles className="w-4 h-4" />
-                    <span>Lana 이미지 생성하기</span>
-                  </button>
-                )}
               </section>
+                </>
+              )}
             </div>
           </div>
         )}
