@@ -47,6 +47,7 @@ import type {
   RonaVideoBackendCapability,
   RonaVideoExecutionMode,
   RonaVideoInputMode,
+  RonaVideoRecommendedModel,
 } from './rona-sdk';
 import { NumericInput, normalizeNumericDraftInput } from './components/NumericInput';
 import {
@@ -56,6 +57,16 @@ import {
   computeMatchedVideoDimensions,
   type VideoFramingState,
 } from './components/VideoFramingControl';
+import { VideoModelRecommendations } from './components/VideoModelRecommendations';
+import {
+  DEFAULT_RECOMMENDED_VIDEO_MODELS,
+  VIDEO_MODEL_CATALOG,
+  VIDEO_SPEC_WARNING_STORAGE_KEY,
+  loadLocalVideoSpecWarningPref,
+  resolveInitialVideoSpecWarningPref,
+  resolveVideoModelBadges,
+  saveLocalVideoSpecWarningPref,
+} from './data/videoModels';
 import { useLongPressReorder } from './hooks/useLongPressReorder';
 import {
   buildLocalLoraMetaKeys,
@@ -106,18 +117,6 @@ const VIDEO_ASPECT_PRESETS = [
   { id: '4:3', label: '4:3', width: 768, height: 576 },
   { id: '3:4', label: '3:4', width: 576, height: 768 },
 ] as const;
-
-const VIDEO_MODEL_PRESETS: Record<
-  RonaVideoExecutionMode,
-  Array<{ id: string; label: string; statusLabel: string }>
-> = {
-  local: [{ id: 'neodragon', label: 'Neodragon', statusLabel: '준비 중' }],
-  server: [
-    { id: 'wan22', label: 'Wan 2.2', statusLabel: '준비 중' },
-    { id: 'minimax_h3', label: 'MiniMax-H3', statusLabel: '준비 중' },
-  ],
-  external_api: [{ id: 'external_custom', label: '외부 영상 API', statusLabel: '미연결' }],
-};
 
 interface PromptPreset {
   id: string;
@@ -570,6 +569,12 @@ export const App: React.FC = () => {
   const [videoExternalUrl, setVideoExternalUrl] = useState('');
   const [videoExternalModel, setVideoExternalModel] = useState('');
   const [videoCapabilities, setVideoCapabilities] = useState<RonaVideoBackendCapability[]>([]);
+  const [videoRecommendedModels, setVideoRecommendedModels] = useState<
+    RonaVideoRecommendedModel[]
+  >([...DEFAULT_RECOMMENDED_VIDEO_MODELS]);
+  const [videoSpecWarningEnabled, setVideoSpecWarningEnabled] = useState<boolean>(
+    () => loadLocalVideoSpecWarningPref() ?? true
+  );
   const [videoSubmitting, setVideoSubmitting] = useState(false);
   const [videoStatusNotice, setVideoStatusNotice] = useState<{
     tone: 'info' | 'warning';
@@ -717,18 +722,29 @@ export const App: React.FC = () => {
     async (hydrateInputs = false) => {
       if (!window.rona) return;
       try {
-        const [info, snap, st, bks, savedPresets, savedDraft, savedLoraExt, savedOntologyPref, videoCaps] =
-          await Promise.all([
-            window.rona.info.get(),
-            window.rona.images.getStudioState(),
-            window.rona.models.getStatus(),
-            window.rona.images.listBackends(),
-            window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
-            window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
-            window.rona.storage.get<Record<string, RonaLoraMetadataEntry>>(LORA_EXT_META_STORAGE_KEY),
-            window.rona.storage.get<boolean>(ONTOLOGY_ADVICE_STORAGE_KEY).catch(() => null),
-            window.rona.videos?.getCapabilities?.().catch(() => null) ?? Promise.resolve(null),
-          ]);
+        const [
+          info,
+          snap,
+          st,
+          bks,
+          savedPresets,
+          savedDraft,
+          savedLoraExt,
+          savedOntologyPref,
+          savedVideoSpecWarningPref,
+          videoCaps,
+        ] = await Promise.all([
+          window.rona.info.get(),
+          window.rona.images.getStudioState(),
+          window.rona.models.getStatus(),
+          window.rona.images.listBackends(),
+          window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
+          window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
+          window.rona.storage.get<Record<string, RonaLoraMetadataEntry>>(LORA_EXT_META_STORAGE_KEY),
+          window.rona.storage.get<boolean>(ONTOLOGY_ADVICE_STORAGE_KEY).catch(() => null),
+          window.rona.storage.get<boolean>(VIDEO_SPEC_WARNING_STORAGE_KEY).catch(() => null),
+          window.rona.videos?.getCapabilities?.().catch(() => null) ?? Promise.resolve(null),
+        ]);
         document.documentElement.classList.toggle('dark', info.theme === 'dark');
         setStudio(snap);
         if (snap?.serverModels) setServerModels(snap.serverModels);
@@ -742,8 +758,14 @@ export const App: React.FC = () => {
         } else {
           setOntologyAdviceEnabled(true);
         }
+        const initialSpecWarning = resolveInitialVideoSpecWarningPref(savedVideoSpecWarningPref);
+        setVideoSpecWarningEnabled(initialSpecWarning);
+        saveLocalVideoSpecWarningPref(initialSpecWarning);
         if (videoCaps?.backends && Array.isArray(videoCaps.backends)) {
           setVideoCapabilities(videoCaps.backends);
+        }
+        if (Array.isArray(videoCaps?.recommendedModels) && videoCaps.recommendedModels.length > 0) {
+          setVideoRecommendedModels(videoCaps.recommendedModels);
         }
         setEngineStatus(st);
         setBackends(bks || []);
@@ -1564,10 +1586,34 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleToggleVideoSpecWarning = useCallback(async (nextEnabled: boolean) => {
+    setVideoSpecWarningEnabled(nextEnabled);
+    saveLocalVideoSpecWarningPref(nextEnabled);
+    await window.rona?.storage.set(VIDEO_SPEC_WARNING_STORAGE_KEY, nextEnabled).catch(() => undefined);
+    void window.rona?.ui
+      .toast(
+        nextEnabled
+          ? '영상 사양 경고를 켰습니다.'
+          : '영상 사양 경고를 껐습니다. 영상 설정에서 다시 켤 수 있습니다.'
+      )
+      .catch(() => undefined);
+  }, []);
+
+  const handleFindVideoModelInHub = useCallback((item: RonaVideoRecommendedModel) => {
+    void window.rona?.models.openModelHub({
+      tab: 'huggingface',
+      mode: 'video',
+      hfFilter: 'video',
+      query: item.searchQuery,
+    });
+  }, []);
+
   const handleSelectVideoExecMode = useCallback((nextMode: RonaVideoExecutionMode) => {
     setVideoExecMode(nextMode);
-    const firstPreset = VIDEO_MODEL_PRESETS[nextMode]?.[0]?.id || '';
-    setVideoModelPreset(firstPreset);
+    const options = VIDEO_MODEL_CATALOG[nextMode] || [];
+    setVideoModelPreset((prev) =>
+      options.some((opt) => opt.id === prev) ? prev : options[0]?.id || ''
+    );
     setVideoStatusNotice(null);
   }, []);
 
@@ -1616,7 +1662,8 @@ export const App: React.FC = () => {
         label: '로컬 엔진',
         ready: false,
         status: 'model_missing',
-        message: '로컬 영상 생성 모델이 아직 연결되지 않았습니다. 지원 모델이 준비되면 기기 내에서 바로 실행할 수 있습니다.',
+        message: '설치된 로컬 영상 모델이 없습니다. 아래 추천 모델을 모델허브에서 찾아 준비할 수 있습니다.',
+        detectedModels: [],
       };
     }
     if (videoExecMode === 'server') {
@@ -1629,6 +1676,7 @@ export const App: React.FC = () => {
         message: reachable
           ? 'PC 서버는 연결되어 있으나 영상 생성 백엔드가 아직 준비 중입니다.'
           : 'PC 서버에 연결되어 있지 않습니다. 설정에서 PC 서버를 먼저 연결해 주세요.',
+        detectedModels: [],
       };
     }
     return {
@@ -1637,8 +1685,40 @@ export const App: React.FC = () => {
       ready: false,
       status: 'not_connected',
       message: '외부 영상 생성 API가 아직 연결되지 않았습니다.',
+      detectedModels: [],
     };
   }, [videoCapabilities, videoExecMode, serverStatus?.reachable]);
+
+  const activeVideoModels = useMemo(
+    () => VIDEO_MODEL_CATALOG[videoExecMode] || [],
+    [videoExecMode]
+  );
+
+  const selectedVideoModelOption = useMemo(
+    () => activeVideoModels.find((m) => m.id === videoModelPreset) || activeVideoModels[0],
+    [activeVideoModels, videoModelPreset]
+  );
+
+  const detectedVideoModels = activeVideoCapability.detectedModels || [];
+  const shouldShowVideoRecommendations =
+    (videoExecMode === 'local' || videoExecMode === 'server') && detectedVideoModels.length === 0;
+  const activeVideoSpecWarning = useMemo(() => {
+    if (!videoSpecWarningEnabled || !selectedVideoModelOption) return null;
+    if (selectedVideoModelOption.isHighSpecWarning) {
+      return {
+        title: selectedVideoModelOption.specWarningTitle || '고사양 · 대용량 주의',
+        detail: selectedVideoModelOption.specWarningDetail || selectedVideoModelOption.requirementGuide,
+      };
+    }
+    if (videoExecMode === 'local') {
+      return {
+        title: '모바일 영상 생성 사양 · 용량 안내',
+        detail:
+          '로컬 영상 모델은 5B GGUF 기준 약 4GB 이상의 저장 공간과 여유 RAM이 필요합니다. Wan 2.2 14B와 MiniMax-H3는 대용량 모델이므로 PC 서버나 외부 API 병행을 권장합니다.',
+      };
+    }
+    return null;
+  }, [selectedVideoModelOption, videoExecMode, videoSpecWarningEnabled]);
 
   const handleGenerateVideo = useCallback(async () => {
     if (videoSubmitting) return;
@@ -2045,6 +2125,12 @@ export const App: React.FC = () => {
                           ?.getCapabilities?.()
                           .then((res) => {
                             if (res?.backends) setVideoCapabilities(res.backends);
+                            if (
+                              Array.isArray(res?.recommendedModels) &&
+                              res.recommendedModels.length > 0
+                            ) {
+                              setVideoRecommendedModels(res.recommendedModels);
+                            }
                           })
                           .catch(() => undefined);
                       }
@@ -2623,7 +2709,13 @@ export const App: React.FC = () => {
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <span className="text-xs font-bold truncate">실행 모드</span>
                         <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
-                          {activeVideoCapability.status === 'preparing' ? '준비 중' : '미연결'}
+                          {activeVideoCapability.status === 'ready'
+                            ? '준비됨'
+                            : activeVideoCapability.status === 'preparing'
+                              ? '준비 중'
+                              : activeVideoCapability.status === 'model_missing'
+                                ? '미설치'
+                                : '미연결'}
                         </span>
                       </div>
                       <div className="grid grid-cols-3 gap-1.5">
@@ -2654,30 +2746,112 @@ export const App: React.FC = () => {
                       </div>
 
                       {/* Target model presets for chosen mode */}
-                      <div className="flex flex-wrap gap-1.5">
-                        {VIDEO_MODEL_PRESETS[videoExecMode].map((preset) => {
-                          const active = videoModelPreset === preset.id;
+                      <div
+                        className={`grid gap-1.5 min-w-0 ${
+                          activeVideoModels.length > 1 ? 'grid-cols-2' : 'grid-cols-1'
+                        }`}
+                        data-testid="video-model-grid"
+                      >
+                        {activeVideoModels.map((preset) => {
+                          const active = selectedVideoModelOption?.id === preset.id;
+                          const badges = resolveVideoModelBadges(
+                            preset,
+                            videoExecMode,
+                            detectedVideoModels
+                          );
                           return (
                             <button
                               key={preset.id}
                               type="button"
+                              data-testid={`video-model-chip-${preset.id}`}
                               onClick={() => setVideoModelPreset(preset.id)}
-                              className={`h-8 px-2.5 rounded-lg border text-[11px] font-semibold flex items-center gap-1.5 transition-colors ${
+                              className={`p-2.5 rounded-xl border text-left min-w-0 flex flex-col justify-between gap-1.5 transition-colors ${
                                 active
-                                  ? 'border-[#29B6F6] bg-[#29B6F6]/14 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/16 dark:text-[#F472B6]'
-                                  : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
+                                  ? 'border-[#29B6F6] bg-[#29B6F6]/12 text-slate-900 dark:border-[#F472B6] dark:bg-[#F472B6]/14 dark:text-slate-100'
+                                  : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-700 dark:text-slate-200'
                               }`}
                             >
-                              <span>{preset.label}</span>
-                              <span className="text-[10px] opacity-75">{preset.statusLabel}</span>
+                              <div className="min-w-0">
+                                <span className="text-xs font-bold block truncate">
+                                  {preset.label}
+                                </span>
+                                <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block truncate mt-0.5">
+                                  {preset.shortSubLabel}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1 min-w-0">
+                                {badges.map((badge) => (
+                                  <span
+                                    key={badge.text}
+                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap ${
+                                      badge.tone === 'emerald'
+                                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                        : badge.tone === 'amber'
+                                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                          : badge.tone === 'rose'
+                                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                            : 'bg-slate-500/12 text-slate-600 dark:text-slate-300'
+                                    }`}
+                                  >
+                                    {badge.text}
+                                  </span>
+                                ))}
+                              </div>
                             </button>
                           );
                         })}
                       </div>
 
-                      <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
-                        {activeVideoCapability.message}
-                      </div>
+                      {selectedVideoModelOption && (
+                        <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 px-3 py-2 space-y-1 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words min-w-0">
+                          <p className="font-semibold text-slate-800 dark:text-slate-100 break-words">
+                            {selectedVideoModelOption.label} 안내
+                          </p>
+                          <p className="break-words">{selectedVideoModelOption.requirementGuide}</p>
+                          <p className="text-[10.5px] text-slate-500 dark:text-slate-400 break-words">
+                            {activeVideoCapability.message}
+                          </p>
+                        </div>
+                      )}
+
+                      {activeVideoSpecWarning && (
+                        <div
+                          data-testid="video-spec-warning-banner"
+                          className="rounded-xl px-3 py-2.5 border bg-amber-500/10 border-amber-500/35 text-amber-900 dark:text-amber-200 space-y-1.5 min-w-0"
+                        >
+                          <div className="flex items-start justify-between gap-2 min-w-0">
+                            <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                              <div className="min-w-0 flex-1 space-y-0.5">
+                                <p className="text-xs font-bold break-words">
+                                  {activeVideoSpecWarning.title}
+                                </p>
+                                <p className="text-[11px] leading-relaxed opacity-90 break-words">
+                                  {activeVideoSpecWarning.detail}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              data-testid="video-spec-warning-dismiss"
+                              onClick={() => void handleToggleVideoSpecWarning(false)}
+                              className="h-7 px-2 rounded-lg border border-amber-500/35 bg-white/70 dark:bg-black/25 text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap hover:bg-white dark:hover:bg-black/40 transition-colors"
+                            >
+                              <BellOff className="w-3 h-3 shrink-0" />
+                              <span>알림 끄기</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {shouldShowVideoRecommendations && (
+                        <VideoModelRecommendations
+                          models={videoRecommendedModels}
+                          execMode={videoExecMode}
+                          specWarningEnabled={videoSpecWarningEnabled}
+                          onFindInModelHub={handleFindVideoModelInHub}
+                        />
+                      )}
 
                       {videoExecMode === 'external_api' && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
@@ -2914,6 +3088,36 @@ export const App: React.FC = () => {
                           </button>
                         </div>
                       </div>
+                    </div>
+
+                    <div className="pt-2.5 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-3 min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold truncate">사양 경고 끄기</p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+                          {videoSpecWarningEnabled
+                            ? '고사양·대용량 경고와 추천 모델 용량 주의를 표시합니다.'
+                            : '사양·용량 경고 알림을 숨깁니다. 모델 상태 배지는 유지됩니다.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        data-testid="video-spec-warning-switch"
+                        aria-checked={!videoSpecWarningEnabled}
+                        aria-label="사양 경고 끄기"
+                        onClick={() => void handleToggleVideoSpecWarning(!videoSpecWarningEnabled)}
+                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                          !videoSpecWarningEnabled
+                            ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                            : 'bg-slate-300 dark:bg-white/20'
+                        }`}
+                      >
+                        <div
+                          className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                            !videoSpecWarningEnabled ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
                     </div>
                   </section>
                 </>
