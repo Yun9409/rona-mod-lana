@@ -1776,7 +1776,13 @@ export const App: React.FC = () => {
           panY: 0,
           zoom: 1,
         };
-        if (next.fitMode === 'match_source' && dims.width > 0 && dims.height > 0) {
+        const isFixedResolutionModel = videoModelPreset === 'neodragon';
+        if (
+          !isFixedResolutionModel &&
+          next.fitMode === 'match_source' &&
+          dims.width > 0 &&
+          dims.height > 0
+        ) {
           const matched = computeMatchedVideoDimensions(dims.width, dims.height);
           setVideoWidth(matched.width);
           setVideoHeight(matched.height);
@@ -1784,7 +1790,7 @@ export const App: React.FC = () => {
         return next;
       });
     },
-    []
+    [videoModelPreset]
   );
 
   const handlePickVideoReferenceImage = useCallback(async () => {
@@ -2169,6 +2175,23 @@ export const App: React.FC = () => {
         }
       }
 
+      const effectiveFps = selectedVideoVerifiedPreset.fixedFps
+        ? selectedVideoVerifiedPreset.fps
+        : committedFps;
+      const activeModelId = selectedVideoModelOption?.id || videoModelPreset || 'neodragon';
+      const scheduled = computeExpectedVideoSchedule(activeModelId, committedDurationSec, effectiveFps);
+      if (activeModelId === 'neodragon') {
+        setVideoProgress({
+          phase: 'Neodragon 엔진 준비 중…',
+          percent: 3,
+          elapsedMs: Date.now() - startedAt,
+          chunkIndex: 0,
+          totalChunks: scheduled.chunks,
+          framesDone: 0,
+          targetFrames: scheduled.frames,
+        });
+      }
+
       const res = await window.rona?.videos?.generate({
         mode: videoExecMode,
         inputMode: videoInputMode,
@@ -2179,7 +2202,8 @@ export const App: React.FC = () => {
         width: effectiveWidth,
         height: effectiveHeight,
         durationSec: committedDurationSec,
-        fps: selectedVideoVerifiedPreset.fixedFps ? selectedVideoVerifiedPreset.fps : committedFps,
+        fps: effectiveFps,
+        ...(activeModelId === 'neodragon' ? { targetFrames: scheduled.frames } : {}),
         steps: selectedVideoVerifiedPreset.fixedSteps ? selectedVideoVerifiedPreset.steps : committedSteps,
         cfgScale: selectedVideoVerifiedPreset.fixedCfg
           ? selectedVideoVerifiedPreset.cfgScale
@@ -3026,20 +3050,47 @@ export const App: React.FC = () => {
                       })()}
                       {videoSubmitting && (
                         <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-                            <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                          {typeof videoProgress?.totalChunks === 'number' &&
+                            typeof videoProgress?.targetFrames === 'number' && (
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums min-w-0">
+                                <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                                  {`청크 ${videoProgress.chunkIndex ?? 0}/${videoProgress.totalChunks} · ${videoProgress.framesDone ?? 0}/${videoProgress.targetFrames}프레임`}
+                                </span>
+                                <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
+                                  <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
+                                  <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                    경과{' '}
+                                    <LiveElapsedText
+                                      active={videoSubmitting}
+                                      startedAt={videoGenStartedAt}
+                                      reportedElapsedMs={videoProgress?.elapsedMs}
+                                    />
+                                  </span>
+                                </span>
+                              </div>
+                            )}
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums min-w-0">
+                            <span
+                              className={`truncate ${
+                                typeof videoProgress?.totalChunks === 'number'
+                                  ? 'text-[10.5px] text-slate-500 dark:text-slate-400'
+                                  : 'font-semibold text-[#0EA5E9] dark:text-[#F472B6]'
+                              }`}
+                            >
                               {videoProgress?.phase || '영상 생성 중…'}
                             </span>
-                            <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
-                              <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
-                              <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
-                                <LiveElapsedText
-                                  active={videoSubmitting}
-                                  startedAt={videoGenStartedAt}
-                                  reportedElapsedMs={videoProgress?.elapsedMs}
-                                />
+                            {typeof videoProgress?.totalChunks !== 'number' && (
+                              <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
+                                <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
+                                <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                  <LiveElapsedText
+                                    active={videoSubmitting}
+                                    startedAt={videoGenStartedAt}
+                                    reportedElapsedMs={videoProgress?.elapsedMs}
+                                  />
+                                </span>
                               </span>
-                            </span>
+                            )}
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                             <div
@@ -3105,20 +3156,47 @@ export const App: React.FC = () => {
 
                       {videoSubmitting && (
                         <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-                            <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                          {typeof videoProgress?.totalChunks === 'number' &&
+                            typeof videoProgress?.targetFrames === 'number' && (
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums min-w-0">
+                                <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                                  {`청크 ${videoProgress.chunkIndex ?? 0}/${videoProgress.totalChunks} · ${videoProgress.framesDone ?? 0}/${videoProgress.targetFrames}프레임`}
+                                </span>
+                                <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
+                                  <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
+                                  <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                    경과{' '}
+                                    <LiveElapsedText
+                                      active={videoSubmitting}
+                                      startedAt={videoGenStartedAt}
+                                      reportedElapsedMs={videoProgress?.elapsedMs}
+                                    />
+                                  </span>
+                                </span>
+                              </div>
+                            )}
+                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums min-w-0">
+                            <span
+                              className={`truncate ${
+                                typeof videoProgress?.totalChunks === 'number'
+                                  ? 'text-[10.5px] text-slate-500 dark:text-slate-400'
+                                  : 'font-semibold text-[#0EA5E9] dark:text-[#F472B6]'
+                              }`}
+                            >
                               {videoProgress?.phase || '영상 생성 중…'}
                             </span>
-                            <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
-                              <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
-                              <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
-                                <LiveElapsedText
-                                  active={videoSubmitting}
-                                  startedAt={videoGenStartedAt}
-                                  reportedElapsedMs={videoProgress?.elapsedMs}
-                                />
+                            {typeof videoProgress?.totalChunks !== 'number' && (
+                              <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
+                                <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
+                                <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                  <LiveElapsedText
+                                    active={videoSubmitting}
+                                    startedAt={videoGenStartedAt}
+                                    reportedElapsedMs={videoProgress?.elapsedMs}
+                                  />
+                                </span>
                               </span>
-                            </span>
+                            )}
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                             <div
@@ -3785,32 +3863,48 @@ export const App: React.FC = () => {
                         })}
                       </div>
 
-                      {videoInputMode === 'i2v' && (
-                        <VideoFramingControl
-                          imageDataUrl={videoInitImage}
-                          outputWidth={videoWidth}
-                          outputHeight={videoHeight}
-                          framing={videoFraming}
-                          onPickFromGallery={() => void handlePickVideoReferenceImage()}
-                          onSelectImageDataUrl={applyVideoReferenceImage}
-                          onClearImage={() => {
-                            setVideoInitImage('');
-                            setVideoResult(null);
-                            setVideoFraming(DEFAULT_VIDEO_FRAMING);
-                          }}
-                          onChangeFraming={setVideoFraming}
-                          onApplyMatchedDimensions={(dims) => {
-                            setVideoWidth(dims.width);
-                            setVideoHeight(dims.height);
-                          }}
-                          onError={(msg) =>
-                            setVideoStatusNotice({
-                              tone: 'warning',
-                              text: msg,
-                            })
-                          }
-                        />
-                      )}
+                      {videoInputMode === 'i2v' && (() => {
+                        const isNeo = (selectedVideoModelOption?.id || videoModelPreset) === 'neodragon';
+                        const reverseCropAuto = isNeo && videoFraming.fitMode !== 'crop_frame';
+                        const effectiveOutDims =
+                          reverseCropAuto && videoFraming.sourceWidth > 0 && videoFraming.sourceHeight > 0
+                            ? computeNeodragonReverseCroppedSize(
+                                videoFraming.sourceWidth,
+                                videoFraming.sourceHeight
+                              )
+                            : { width: videoWidth, height: videoHeight };
+                        return (
+                          <VideoFramingControl
+                            imageDataUrl={videoInitImage}
+                            outputWidth={effectiveOutDims.width}
+                            outputHeight={effectiveOutDims.height}
+                            internalWidth={isNeo ? 512 : undefined}
+                            internalHeight={isNeo ? 320 : undefined}
+                            reverseCropAuto={reverseCropAuto}
+                            framing={videoFraming}
+                            onPickFromGallery={() => void handlePickVideoReferenceImage()}
+                            onSelectImageDataUrl={applyVideoReferenceImage}
+                            onClearImage={() => {
+                              setVideoInitImage('');
+                              setVideoResult(null);
+                              setVideoFraming(DEFAULT_VIDEO_FRAMING);
+                            }}
+                            onChangeFraming={setVideoFraming}
+                            onApplyMatchedDimensions={(dims) => {
+                              if (!selectedVideoVerifiedPreset.fixedResolution) {
+                                setVideoWidth(dims.width);
+                                setVideoHeight(dims.height);
+                              }
+                            }}
+                            onError={(msg) =>
+                              setVideoStatusNotice({
+                                tone: 'warning',
+                                text: msg,
+                              })
+                            }
+                          />
+                        );
+                      })()}
                     </div>
                   </section>
 
@@ -3915,7 +4009,7 @@ export const App: React.FC = () => {
                         <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">길이 (초)</label>
                         <NumericInput
                           min={1}
-                          max={15}
+                          max={300}
                           fallbackOnEmpty={selectedVideoVerifiedPreset.durationSec}
                           commitOnBlurOnly
                           commitRef={videoDurationCommitRef}
@@ -3933,8 +4027,8 @@ export const App: React.FC = () => {
                           FPS{selectedVideoVerifiedPreset.fixedFps ? ' (고정)' : ''}
                         </label>
                         <NumericInput
-                          min={4}
-                          max={(selectedVideoModelOption?.id || videoModelPreset) === 'neodragon' ? 60 : 30}
+                          min={1}
+                          max={(selectedVideoModelOption?.id || videoModelPreset) === 'neodragon' ? 240 : 60}
                           fallbackOnEmpty={selectedVideoVerifiedPreset.fps}
                           commitOnBlurOnly
                           commitRef={videoFpsCommitRef}
@@ -3957,15 +4051,29 @@ export const App: React.FC = () => {
                         videoDurationSec,
                         selectedVideoVerifiedPreset.fixedFps ? selectedVideoVerifiedPreset.fps : videoFps
                       );
+                      const showLongNotice =
+                        videoSpecWarningEnabled &&
+                        activeModelId === 'neodragon' &&
+                        (sched.frames > 60 || (sched.chunks ?? 1) > 7);
                       return (
-                        <p
-                          data-testid="video-expected-schedule"
-                          className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 break-words tabular-nums"
-                        >
-                          실제 생성 예정: {sched.frames}프레임
-                          {typeof sched.chunks === 'number' ? ` (${sched.chunks}청크)` : ''} · 재생 약{' '}
-                          {sched.playbackSec.toFixed(1)}초 ({sched.effectiveFps}fps)
-                        </p>
+                        <div className="space-y-1 min-w-0">
+                          <p
+                            data-testid="video-expected-schedule"
+                            className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 break-words tabular-nums"
+                          >
+                            실제 생성 예정: {sched.frames}프레임
+                            {typeof sched.chunks === 'number' ? ` (${sched.chunks}청크)` : ''} · 재생{' '}
+                            {sched.playbackSec.toFixed(1)}초 ({sched.effectiveFps}fps)
+                          </p>
+                          {showLongNotice && (
+                            <p
+                              data-testid="video-long-duration-notice"
+                              className="text-[10.5px] text-amber-600 dark:text-amber-400 break-words leading-snug"
+                            >
+                              긴 영상·고프레임 설정입니다. 청크별 스트리밍 저장으로 메모리는 일정하게 유지되지만 생성 시간이 길어질 수 있습니다. (하단 사양 경고 끄기로 숨김 가능)
+                            </p>
+                          )}
+                        </div>
                       );
                     })()}
 

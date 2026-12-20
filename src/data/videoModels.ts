@@ -603,12 +603,11 @@ export function computeExpectedVideoSchedule(
   fps: number
 ): ExpectedVideoSchedule {
   const key = (modelKey || '').trim().toLowerCase();
-  const safeDur = Math.max(1, Math.min(15, Number.isFinite(durationSec) ? durationSec : 1));
+  const safeDur = Math.max(1, Number.isFinite(durationSec) ? durationSec : 1);
   if (key === 'neodragon') {
-    const effFps = Math.max(4, Math.min(60, Math.round(Number.isFinite(fps) ? fps : 8)));
-    const rawFrames = Math.round(safeDur * effFps) + 1;
-    const chunks = rawFrames <= 9 ? 1 : Math.max(1, Math.min(6, Math.round((rawFrames - 1) / 8)));
-    const frames = 1 + chunks * 8;
+    const effFps = Math.max(1, Math.min(240, Math.round(Number.isFinite(fps) ? fps : 8)));
+    const frames = Math.max(1, Math.round(safeDur * effFps));
+    const chunks = frames <= 9 ? 1 : 1 + Math.ceil((frames - 9) / 8);
     return {
       frames,
       chunks,
@@ -618,7 +617,7 @@ export function computeExpectedVideoSchedule(
   }
   if (key === 'minimax_h3') {
     const effFps = 24;
-    const rawFrames = Math.round(safeDur * effFps);
+    const rawFrames = Math.round(Math.min(15, safeDur) * effFps);
     const k = Math.max(1, Math.min(7, Math.round((Math.max(22, rawFrames) - 5) / 17)));
     const frames = 17 * k + 5;
     return {
@@ -627,7 +626,7 @@ export function computeExpectedVideoSchedule(
       playbackSec: Number((frames / effFps).toFixed(1)),
     };
   }
-  const effFps = Math.max(4, Math.min(30, Math.round(Number.isFinite(fps) ? fps : 16)));
+  const effFps = Math.max(4, Math.min(60, Math.round(Number.isFinite(fps) ? fps : 16)));
   const rawFrames = Math.max(5, Math.round(safeDur * effFps) + 1);
   const frames = Math.max(5, Math.floor((rawFrames - 1) / 4) * 4 + 1);
   return {
@@ -659,13 +658,25 @@ export function computeNeodragonReverseCroppedSize(
 export function formatVideoMetadataSummary(res: {
   width?: number;
   height?: number;
+  internalWidth?: number;
+  internalHeight?: number;
   fps?: number;
   frameCount?: number;
   durationSec?: number;
   elapsedMs?: number;
 }): string {
   const parts: string[] = [];
-  if (res.width && res.height) parts.push(`${res.width}×${res.height}`);
+  if (res.width && res.height) {
+    if (
+      res.internalWidth &&
+      res.internalHeight &&
+      (res.internalWidth !== res.width || res.internalHeight !== res.height)
+    ) {
+      parts.push(`${res.width}×${res.height} (내부 ${res.internalWidth}×${res.internalHeight})`);
+    } else {
+      parts.push(`${res.width}×${res.height}`);
+    }
+  }
   if (res.fps && res.fps > 0) parts.push(`${res.fps}fps`);
   if (res.frameCount && res.frameCount > 0) parts.push(`${res.frameCount}프레임`);
   const dur =

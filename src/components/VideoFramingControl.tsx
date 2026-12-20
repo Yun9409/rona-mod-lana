@@ -395,6 +395,9 @@ interface VideoFramingControlProps {
   imageDataUrl: string;
   outputWidth: number;
   outputHeight: number;
+  internalWidth?: number;
+  internalHeight?: number;
+  reverseCropAuto?: boolean;
   framing: VideoFramingState;
   onPickFromGallery: () => void;
   onSelectImageDataUrl: (dataUrl: string, dims: { width: number; height: number }) => void;
@@ -408,6 +411,9 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
   imageDataUrl,
   outputWidth,
   outputHeight,
+  internalWidth,
+  internalHeight,
+  reverseCropAuto = false,
   framing,
   onPickFromGallery,
   onSelectImageDataUrl,
@@ -480,7 +486,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
       fitMode,
     };
     onChangeFraming(next);
-    if (fitMode === 'match_source' && framing.sourceWidth > 0 && framing.sourceHeight > 0) {
+    if (!reverseCropAuto && fitMode === 'match_source' && framing.sourceWidth > 0 && framing.sourceHeight > 0) {
       onApplyMatchedDimensions(
         computeMatchedVideoDimensions(framing.sourceWidth, framing.sourceHeight)
       );
@@ -595,8 +601,10 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
           {framing.fitMode === 'contain_pad' && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2 text-[11px]">
-                <span className="text-slate-500 dark:text-slate-400">
-                  원본 비율을 유지하고 남는 영역을 여백으로 채웁니다.
+                <span className="text-slate-500 dark:text-slate-400 break-words">
+                  {reverseCropAuto
+                    ? `내부 추론 ${internalWidth ?? 512}×${internalHeight ?? 320} → 생성 후 역크롭 출력 ${outputWidth}×${outputHeight} (${formatRatioBadge(outputWidth, outputHeight)})로 여백 없이 저장됩니다.`
+                    : '원본 비율을 유지하고 남는 영역을 여백으로 채웁니다.'}
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-1.5">
@@ -696,9 +704,11 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
           {framing.fitMode === 'match_source' && (
             <div className="rounded-lg bg-[#29B6F6]/10 dark:bg-[#F472B6]/10 border border-[#29B6F6]/30 dark:border-[#F472B6]/30 px-3 py-2 text-[11px] flex items-center justify-between gap-2 min-w-0">
               <span className="min-w-0 break-words">
-                출력 영상 비율을 참조 이미지에 자동으로 맞췄습니다 ({outputWidth}×{outputHeight}).
+                {reverseCropAuto
+                  ? `내부 추론 ${internalWidth ?? 512}×${internalHeight ?? 320} → 역크롭 출력 ${outputWidth}×${outputHeight} (${formatRatioBadge(outputWidth, outputHeight)})로 참조 이미지 비율을 유지합니다.`
+                  : `출력 영상 비율을 참조 이미지에 자동으로 맞췄습니다 (${outputWidth}×${outputHeight} · ${formatRatioBadge(outputWidth, outputHeight)}).`}
               </span>
-              {framing.sourceWidth > 0 && framing.sourceHeight > 0 && (
+              {!reverseCropAuto && framing.sourceWidth > 0 && framing.sourceHeight > 0 && (
                 <button
                   type="button"
                   onClick={() =>
