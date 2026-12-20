@@ -238,6 +238,7 @@ interface VideoFramingPreviewProps {
   outputWidth: number;
   outputHeight: number;
   framing: VideoFramingState;
+  reverseCropAuto?: boolean;
   onChangeFraming: (next: VideoFramingState) => void;
 }
 
@@ -246,6 +247,7 @@ export const VideoFramingLivePreview: React.FC<VideoFramingPreviewProps> = ({
   outputWidth,
   outputHeight,
   framing,
+  reverseCropAuto = false,
   onChangeFraming,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -258,10 +260,11 @@ export const VideoFramingLivePreview: React.FC<VideoFramingPreviewProps> = ({
   } | null>(null);
   const [dragging, setDragging] = useState(false);
 
-  const safeW = Math.max(256, outputWidth || 832);
-  const safeH = Math.max(256, outputHeight || 480);
+  const safeW = Math.max(16, outputWidth || 832);
+  const safeH = Math.max(16, outputHeight || 480);
   const isCrop = framing.fitMode === 'crop_frame';
-  const isPad = framing.fitMode === 'contain_pad';
+  const isAutoReverseCrop = reverseCropAuto && !isCrop;
+  const isPad = framing.fitMode === 'contain_pad' && !isAutoReverseCrop;
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isCrop) return;
@@ -298,11 +301,13 @@ export const VideoFramingLivePreview: React.FC<VideoFramingPreviewProps> = ({
     }
   };
 
-  const modeBadge = isPad
-    ? '여백 포함'
-    : isCrop
-      ? `크롭 · ${framing.zoom.toFixed(2)}x`
-      : '원본 비율 맞춤';
+  const modeBadge = isAutoReverseCrop
+    ? '원본 비율 유지 · 여백 자동 제거'
+    : isPad
+      ? '여백 포함'
+      : isCrop
+        ? `크롭 · ${framing.zoom.toFixed(2)}x`
+        : '원본 비율 맞춤';
 
   const posX = 50 - framing.panX * 50;
   const posY = 50 - framing.panY * 50;
@@ -329,7 +334,7 @@ export const VideoFramingLivePreview: React.FC<VideoFramingPreviewProps> = ({
             aspectRatio: `${safeW} / ${safeH}`,
             backgroundColor: isPad ? framing.padColor : '#0F1117',
           }}
-          className={`relative w-full max-h-[300px] rounded-lg overflow-hidden border border-[#29B6F6]/45 dark:border-[#F472B6]/45 select-none ${
+          className={`relative w-full max-h-[300px] mx-auto rounded-lg overflow-hidden border border-[#29B6F6]/45 dark:border-[#F472B6]/45 select-none ${
             isCrop ? (dragging ? 'cursor-grabbing touch-none' : 'cursor-grab touch-none') : ''
           }`}
         >

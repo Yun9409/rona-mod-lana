@@ -55,6 +55,9 @@ export interface VideoParamValues {
   scheduler?: string;
   vaeTiling?: boolean;
   fixedResolution?: boolean;
+  fixedSteps?: boolean;
+  fixedCfg?: boolean;
+  fixedFps?: boolean;
   recommendedInputMode?: 'i2v' | 't2v';
   summaryLabel: string;
 }
@@ -77,8 +80,10 @@ export const VIDEO_MODEL_VERIFIED_PRESETS: Record<VideoModelId, RonaVideoModelDe
     scheduler: 'discrete',
     vaeTiling: false,
     fixedResolution: true,
+    fixedSteps: true,
+    fixedCfg: true,
     recommendedInputMode: 'i2v',
-    summaryLabel: '512×320 · 9프레임 · 8fps · 3단계',
+    summaryLabel: '512×320 · 9프레임 · 8fps · 고정 3단계',
   },
   wan22_5b: {
     width: 512,
@@ -120,16 +125,18 @@ export const VIDEO_MODEL_VERIFIED_PRESETS: Record<VideoModelId, RonaVideoModelDe
     serverWidth: 832,
     serverHeight: 480,
     durationSec: 2,
-    fps: 16,
-    videoFrames: 17,
+    fps: 24,
+    videoFrames: 56,
     steps: 20,
-    cfgScale: 5.0,
-    flowShift: 3.0,
+    cfgScale: 1.0,
+    flowShift: 12.0,
     sampler: 'euler',
     scheduler: 'discrete',
     vaeTiling: true,
     vaeTileSize: 512,
-    summaryLabel: '640×384 · 16fps · 20스텝 · CFG 5.0',
+    fixedFps: true,
+    fixedCfg: true,
+    summaryLabel: '640×384 · 24fps · 56프레임 · 20스텝 · CFG 1.0',
   },
   external_custom: {
     width: 832,
@@ -507,6 +514,9 @@ export function resolveVerifiedVideoPreset(
     scheduler: src.scheduler,
     vaeTiling: src.vaeTiling,
     fixedResolution: src.fixedResolution,
+    fixedSteps: src.fixedSteps,
+    fixedCfg: src.fixedCfg,
+    fixedFps: src.fixedFps,
     recommendedInputMode: src.recommendedInputMode,
     summaryLabel: useServerDims
       ? `${src.serverWidth}×${src.serverHeight} · ${src.fps ?? 16}fps · ${src.steps}스텝 · CFG ${src.cfgScale}`
@@ -553,19 +563,124 @@ export function mergeVideoPresetWithOverrides(
   if (!overrides) return { ...verified };
   return {
     ...verified,
-    width: typeof overrides.width === 'number' && overrides.width >= 256 ? overrides.width : verified.width,
-    height: typeof overrides.height === 'number' && overrides.height >= 256 ? overrides.height : verified.height,
+    width:
+      !verified.fixedResolution && typeof overrides.width === 'number' && overrides.width >= 256
+        ? overrides.width
+        : verified.width,
+    height:
+      !verified.fixedResolution && typeof overrides.height === 'number' && overrides.height >= 256
+        ? overrides.height
+        : verified.height,
     durationSec:
       typeof overrides.durationSec === 'number' && overrides.durationSec >= 1
         ? overrides.durationSec
         : verified.durationSec,
-    fps: typeof overrides.fps === 'number' && overrides.fps >= 4 ? overrides.fps : verified.fps,
-    steps: typeof overrides.steps === 'number' && overrides.steps >= 1 ? overrides.steps : verified.steps,
+    fps:
+      !verified.fixedFps && typeof overrides.fps === 'number' && overrides.fps >= 4
+        ? overrides.fps
+        : verified.fps,
+    steps:
+      !verified.fixedSteps && typeof overrides.steps === 'number' && overrides.steps >= 1
+        ? overrides.steps
+        : verified.steps,
     cfgScale:
-      typeof overrides.cfgScale === 'number' && overrides.cfgScale >= 1
+      !verified.fixedCfg && typeof overrides.cfgScale === 'number' && overrides.cfgScale >= 1
         ? overrides.cfgScale
         : verified.cfgScale,
   };
+}
+
+export interface ExpectedVideoSchedule {
+  frames: number;
+  chunks?: number;
+  effectiveFps: number;
+  playbackSec: number;
+}
+
+export function computeExpectedVideoSchedule(
+  modelKey: string,
+  durationSec: number,
+  fps: number
+): ExpectedVideoSchedule {
+  const key = (modelKey || '').trim().toLowerCase();
+  const safeDur = Math.max(1, Math.min(15, Number.isFinite(durationSec) ? durationSec : 1));
+  if (key === 'neodragon') {
+    const effFps = Math.max(4, Math.min(60, Math.round(Number.isFinite(fps) ? fps : 8)));
+    const rawFrames = Math.round(safeDur * effFps) + 1;
+    const chunks = rawFrames <= 9 ? 1 : Math.max(1, Math.min(6, Math.round((rawFrames - 1) / 8)));
+    const frames = 1 + chunks * 8;
+    return {
+      frames,
+      chunks,
+      effectiveFps: effFps,
+      playbackSec: Number((frames / effFps).toFixed(1)),
+    };
+  }
+  if (key === 'minimax_h3') {
+    const effFps = 24;
+    const rawFrames = Math.round(safeDur * effFps);
+    const k = Math.max(1, Math.min(7, Math.round((Math.max(22, rawFrames) - 5) / 17)));
+    const frames = 17 * k + 5;
+    return {
+      frames,
+      effectiveFps: effFps,
+      playbackSec: Number((frames / effFps).toFixed(1)),
+    };
+  }
+  const effFps = Math.max(4, Math.min(30, Math.round(Number.isFinite(fps) ? fps : 16)));
+  const rawFrames = Math.max(5, Math.round(safeDur * effFps) + 1);
+  const frames = Math.max(5, Math.floor((rawFrames - 1) / 4) * 4 + 1);
+  return {
+    frames,
+    effectiveFps: effFps,
+    playbackSec: Number((frames / effFps).toFixed(1)),
+  };
+}
+
+export function computeNeodragonReverseCroppedSize(
+  srcWidth: number,
+  srcHeight: number
+): { width: number; height: number } {
+  if (srcWidth <= 0 || srcHeight <= 0) {
+    return { width: 512, height: 320 };
+  }
+  const scale = Math.min(512 / srcWidth, 320 / srcHeight);
+  const rawW = Math.max(16, Math.min(512, Math.round(srcWidth * scale)));
+  const rawH = Math.max(16, Math.min(320, Math.round(srcHeight * scale)));
+  if (rawW >= 511 && rawH >= 319) {
+    return { width: 512, height: 320 };
+  }
+  return {
+    width: Math.max(16, rawW & ~1),
+    height: Math.max(16, rawH & ~1),
+  };
+}
+
+export function formatVideoMetadataSummary(res: {
+  width?: number;
+  height?: number;
+  fps?: number;
+  frameCount?: number;
+  durationSec?: number;
+  elapsedMs?: number;
+}): string {
+  const parts: string[] = [];
+  if (res.width && res.height) parts.push(`${res.width}×${res.height}`);
+  if (res.fps && res.fps > 0) parts.push(`${res.fps}fps`);
+  if (res.frameCount && res.frameCount > 0) parts.push(`${res.frameCount}프레임`);
+  const dur =
+    typeof res.durationSec === 'number' && res.durationSec > 0
+      ? res.durationSec
+      : res.frameCount && res.fps
+        ? res.frameCount / res.fps
+        : 0;
+  if (dur > 0) parts.push(`재생 ${dur.toFixed(1)}초`);
+  const base = parts.join(' · ');
+  if (typeof res.elapsedMs === 'number' && res.elapsedMs > 0) {
+    const genText = `생성 ${(res.elapsedMs / 1000).toFixed(1)}초`;
+    return base ? `${base} (${genText})` : genText;
+  }
+  return base;
 }
 
 export function sanitizeVideoBannerError(raw: string | undefined | null): string {

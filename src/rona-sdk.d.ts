@@ -255,6 +255,9 @@ export interface RonaVideoModelDefaultPreset {
   vaeTiling: boolean;
   vaeTileSize?: number;
   fixedResolution?: boolean;
+  fixedSteps?: boolean;
+  fixedCfg?: boolean;
+  fixedFps?: boolean;
   recommendedInputMode?: 'i2v' | 't2v';
   summaryLabel: string;
 }
@@ -331,6 +334,11 @@ export interface RonaVideoProgress {
   stage?: string;
   previewDataUrl?: string;
   elapsedMs?: number;
+  stageTeMs?: number;
+  stageDitMs?: number;
+  stageDitSteps?: number;
+  stageVaeMs?: number;
+  timingSummary?: string;
 }
 
 export interface RonaVideoGenerateRequest {
@@ -372,6 +380,7 @@ export interface RonaVideoGenerateResponse {
   seed?: number;
   model?: string;
   elapsedMs?: number;
+  timingSummary?: string;
 }
 
 export type RonaServerModelCategory =

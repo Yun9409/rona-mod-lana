@@ -67,6 +67,9 @@ import {
   VIDEO_MODEL_CATALOG,
   VIDEO_SPEC_WARNING_STORAGE_KEY,
   buildVideoPresetOverrideKey,
+  computeExpectedVideoSchedule,
+  computeNeodragonReverseCroppedSize,
+  formatVideoMetadataSummary,
   loadLocalVideoSpecWarningPref,
   loadVideoManualOverrides,
   mergeVideoPresetWithOverrides,
@@ -362,13 +365,29 @@ function resolveLanaProgressPresentation(
   };
 }
 
-const LanaSdLogViewer: React.FC<{ progress: RonaImageProgress | null; generating: boolean }> = React.memo(
+const LanaSdLogViewer: React.FC<{
+  progress: (RonaImageProgress | RonaVideoProgress) | null;
+  generating: boolean;
+}> = React.memo(
   ({ progress, generating }) => {
     const [open, setOpen] = useState(false);
     const [mode, setMode] = useState<'live' | 'last'>('live');
     const [snap, setSnap] = useState<RonaSdLogsSnapshot | null>(null);
     const [lastRun, setLastRun] = useState<RonaSdLastRunLog | null>(null);
     const [copied, setCopied] = useState(false);
+    const prevGeneratingRef = useRef(generating);
+
+    useEffect(() => {
+      if (prevGeneratingRef.current && !generating) {
+        window.rona?.models
+          .getSdLogs?.({ includeLogs: open, maxLogLines: 140 })
+          .then((s) => {
+            if (s) setSnap(s);
+          })
+          .catch(() => undefined);
+      }
+      prevGeneratingRef.current = generating;
+    }, [generating, open]);
 
     useEffect(() => {
       if (!open || mode !== 'live') return;
@@ -391,7 +410,6 @@ const LanaSdLogViewer: React.FC<{ progress: RonaImageProgress | null; generating
 
     useEffect(() => {
       if (!open) {
-        setSnap(null);
         setLastRun(null);
       }
     }, [open]);
@@ -459,24 +477,51 @@ const LanaSdLogViewer: React.FC<{ progress: RonaImageProgress | null; generating
       void window.rona?.ui.toast('SD 로그를 복사했습니다.').catch(() => undefined);
     };
 
-    const alive = snap?.alive ?? progress?.alive;
-    const exitCode = snap?.exitCode ?? progress?.exitCode;
-    const ageMs = snap?.lastLogAgeMs ?? progress?.lastLogAgeMs;
-    const stageName = snap?.stage || progress?.stage || '';
-    const stageMs = snap?.stageElapsedMs ?? progress?.stageElapsedMs ?? 0;
+    const imgProg = progress as RonaImageProgress | null;
+    const vidProg = progress as RonaVideoProgress | null;
+    const alive = snap?.alive ?? imgProg?.alive ?? (generating ? true : undefined);
+    const exitCode = snap?.exitCode ?? imgProg?.exitCode;
+    const ageMs = snap?.lastLogAgeMs ?? imgProg?.lastLogAgeMs;
+    const stageName = (generating && progress?.stage) ? progress.stage : (snap?.stage || progress?.stage || '');
+    const stageMs = snap?.stageElapsedMs ?? imgProg?.stageElapsedMs ?? 0;
+    const effTeMs = snap?.stageTeMs || vidProg?.stageTeMs || 0;
+    const effDitMs = snap?.stageDitMs || vidProg?.stageDitMs || 0;
+    const effVaeMs = snap?.stageVaeMs || vidProg?.stageVaeMs || 0;
     const stageLabel =
       stageName === 'conditioning'
         ? 'TE'
-        : stageName === 'sampling'
+        : stageName === 'sampling' || stageName === 'generating'
           ? 'DiT'
           : stageName === 'vae_decode' || stageName === 'tiling'
             ? 'VAE'
-            : stageName;
-    const http = snap?.lastPollHttpStatus ?? progress?.httpStatus;
+            : stageName === 'encoding'
+              ? '인코딩'
+              : stageName === 'done'
+                ? '완료'
+                : stageName === 'idle'
+                  ? ''
+                  : stageName;
+    const http = snap?.lastPollHttpStatus ?? imgProg?.httpStatus;
+    const stateText =
+      generating || alive === true
+        ? '실행 중'
+        : stageName === 'done' || (alive === false && exitCode === 0)
+          ? '완료'
+          : stageName === 'cancelled'
+            ? '중단됨'
+            : stageName === 'idle' && (exitCode === undefined || exitCode === -1)
+              ? '대기 중'
+              : alive === undefined
+                ? ''
+                : `종료(exit=${exitCode ?? '?'})`;
+    const timingQuick =
+      !generating && (effTeMs > 0 || effDitMs > 0 || effVaeMs > 0)
+        ? `TE ${(effTeMs / 1000).toFixed(1)}s · DiT ${(effDitMs / 1000).toFixed(1)}s · VAE ${(effVaeMs / 1000).toFixed(1)}s`
+        : '';
     const statusLine = [
-      alive === undefined ? '' : alive ? '실행 중' : `종료(exit=${exitCode ?? '?'})`,
-      typeof ageMs === 'number' && ageMs >= 0 ? `최근 로그 ${(ageMs / 1000).toFixed(1)}s 전` : '',
-      stageLabel ? `${stageLabel} ${(stageMs / 1000).toFixed(1)}s` : '',
+      stateText,
+      timingQuick || (stageLabel && stageLabel !== '완료' ? `${stageLabel} ${(stageMs / 1000).toFixed(1)}s` : ''),
+      typeof ageMs === 'number' && ageMs >= 0 && generating ? `최근 로그 ${(ageMs / 1000).toFixed(1)}s 전` : '',
       http ? `HTTP ${http}` : '',
     ]
       .filter(Boolean)
@@ -600,6 +645,13 @@ export const App: React.FC = () => {
   const [videoProgress, setVideoProgress] = useState<RonaVideoProgress | null>(null);
   const [videoResult, setVideoResult] = useState<RonaVideoGenerateResponse | null>(null);
   const [videoSaving, setVideoSaving] = useState(false);
+  const videoWidthCommitRef = useRef<(() => number) | null>(null);
+  const videoHeightCommitRef = useRef<(() => number) | null>(null);
+  const videoDurationCommitRef = useRef<(() => number) | null>(null);
+  const videoFpsCommitRef = useRef<(() => number) | null>(null);
+  const videoStepsCommitRef = useRef<(() => number) | null>(null);
+  const videoCfgCommitRef = useRef<(() => number) | null>(null);
+  const videoSeedCommitRef = useRef<(() => number) | null>(null);
   const videoAbortRef = useRef<AbortController | null>(null);
   const [videoStatusNotice, setVideoStatusNotice] = useState<{
     tone: 'info' | 'warning';
@@ -2071,6 +2123,16 @@ export const App: React.FC = () => {
       });
       return;
     }
+    const committedWidth = videoWidthCommitRef.current ? videoWidthCommitRef.current() : videoWidth;
+    const committedHeight = videoHeightCommitRef.current ? videoHeightCommitRef.current() : videoHeight;
+    const committedDurationSec = videoDurationCommitRef.current
+      ? videoDurationCommitRef.current()
+      : videoDurationSec;
+    const committedFps = videoFpsCommitRef.current ? videoFpsCommitRef.current() : videoFps;
+    const committedSteps = videoStepsCommitRef.current ? videoStepsCommitRef.current() : videoSteps;
+    const committedCfgScale = videoCfgCommitRef.current ? videoCfgCommitRef.current() : videoCfgScale;
+    const committedSeed = videoSeedCommitRef.current ? videoSeedCommitRef.current() : videoSeed;
+
     const controller = new AbortController();
     videoAbortRef.current = controller;
     const startedAt = Date.now();
@@ -2080,34 +2142,49 @@ export const App: React.FC = () => {
     setVideoStatusNotice(null);
     try {
       let effectiveInitImage = videoInitImage;
-      let effectiveWidth = videoWidth;
-      let effectiveHeight = videoHeight;
+      let effectiveWidth = committedWidth;
+      let effectiveHeight = committedHeight;
+      const isNeodragonLocalI2v =
+        videoExecMode === 'local' &&
+        (selectedVideoModelOption?.id || videoModelPreset) === 'neodragon' &&
+        videoInputMode === 'i2v';
       if (videoInputMode === 'i2v' && videoInitImage) {
-        setVideoProgress({ phase: '참조 이미지 프레이밍 적용 중…', percent: 4, elapsedMs: Date.now() - startedAt });
-        const framed = await renderFramedInitImage(
-          videoInitImage,
-          videoWidth,
-          videoHeight,
-          videoFraming
-        );
-        effectiveInitImage = framed.dataUrl;
-        effectiveWidth = framed.width;
-        effectiveHeight = framed.height;
+        if (isNeodragonLocalI2v && videoFraming.fitMode !== 'crop_frame') {
+          // Pass original unpadded image so NeodragonVideoEngine pads internally and reverse-crops back
+          // to the exact original aspect ratio without baking black pillarbox/letterbox bars.
+          effectiveInitImage = videoInitImage;
+          effectiveWidth = 512;
+          effectiveHeight = 320;
+        } else {
+          setVideoProgress({ phase: '참조 이미지 프레이밍 적용 중…', percent: 4, elapsedMs: Date.now() - startedAt });
+          const framed = await renderFramedInitImage(
+            videoInitImage,
+            committedWidth,
+            committedHeight,
+            videoFraming
+          );
+          effectiveInitImage = framed.dataUrl;
+          effectiveWidth = framed.width;
+          effectiveHeight = framed.height;
+        }
       }
 
       const res = await window.rona?.videos?.generate({
         mode: videoExecMode,
         inputMode: videoInputMode,
         prompt: cleanPrompt,
-        negativePrompt: videoNegativePrompt.trim() || undefined,
+        negativePrompt:
+          selectedVideoVerifiedPreset.fixedCfg ? undefined : videoNegativePrompt.trim() || undefined,
         modelPreset: videoModelPreset || undefined,
         width: effectiveWidth,
         height: effectiveHeight,
-        durationSec: videoDurationSec,
-        fps: videoFps,
-        steps: videoSteps,
-        cfgScale: videoCfgScale,
-        seed: videoSeed,
+        durationSec: committedDurationSec,
+        fps: selectedVideoVerifiedPreset.fixedFps ? selectedVideoVerifiedPreset.fps : committedFps,
+        steps: selectedVideoVerifiedPreset.fixedSteps ? selectedVideoVerifiedPreset.steps : committedSteps,
+        cfgScale: selectedVideoVerifiedPreset.fixedCfg
+          ? selectedVideoVerifiedPreset.cfgScale
+          : committedCfgScale,
+        seed: committedSeed,
         signal: controller.signal,
         onProgress: (p) => {
           setVideoProgress(p);
@@ -2144,11 +2221,15 @@ export const App: React.FC = () => {
       }
       if (res.ok && res.videoUrl) {
         setVideoResult(res);
+        const metaSummary = formatVideoMetadataSummary(res);
+        const doneText = metaSummary
+          ? `영상 생성 완료 · ${metaSummary}`
+          : res.message || '영상 생성이 완료되었습니다.';
         setVideoStatusNotice({
           tone: 'info',
-          text: res.message || '영상 생성이 완료되었습니다.',
+          text: doneText,
         });
-        void window.rona?.ui.toast('영상 생성이 완료되었습니다.', { tone: 'success' });
+        void window.rona?.ui.toast(doneText, { tone: 'success' });
       } else {
         setVideoStatusNotice({
           tone: res.ok ? 'info' : 'warning',
@@ -2176,6 +2257,13 @@ export const App: React.FC = () => {
     }
   }, [
     activeVideoCapability.message,
+    selectedVideoModelOption?.id,
+    selectedVideoVerifiedPreset.cfgScale,
+    selectedVideoVerifiedPreset.fixedCfg,
+    selectedVideoVerifiedPreset.fixedFps,
+    selectedVideoVerifiedPreset.fixedSteps,
+    selectedVideoVerifiedPreset.fps,
+    selectedVideoVerifiedPreset.steps,
     videoCfgScale,
     videoDurationSec,
     videoExecMode,
@@ -2868,30 +2956,29 @@ export const App: React.FC = () => {
                 {studioMode === 'video' ? (
                   videoResult?.videoUrl && !videoSubmitting ? (
                     <div className="space-y-2.5 min-w-0" data-testid="video-result-player">
-                      <div className="w-full rounded-xl overflow-hidden border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-black flex items-center justify-center">
+                      <div
+                        style={
+                          videoResult.width && videoResult.height
+                            ? { aspectRatio: `${videoResult.width} / ${videoResult.height}` }
+                            : undefined
+                        }
+                        className="w-full max-h-[340px] mx-auto rounded-xl overflow-hidden border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-black flex items-center justify-center"
+                      >
                         <video
                           key={videoResult.videoUrl}
                           src={videoResult.videoUrl}
                           controls
                           playsInline
                           loop
-                          className="w-full max-h-[340px] object-contain"
+                          className="w-full h-full max-h-[340px] object-contain"
                         />
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] min-w-0">
-                        <span className="font-mono text-slate-500 dark:text-slate-400 truncate tabular-nums">
-                          {[
-                            videoResult.width && videoResult.height
-                              ? `${videoResult.width}×${videoResult.height}`
-                              : null,
-                            videoResult.fps ? `${videoResult.fps}fps` : null,
-                            videoResult.frameCount ? `${videoResult.frameCount}프레임` : null,
-                            videoResult.elapsedMs
-                              ? `${(videoResult.elapsedMs / 1000).toFixed(1)}초`
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
+                        <span
+                          data-testid="video-result-metadata"
+                          className="font-mono text-slate-500 dark:text-slate-400 break-words tabular-nums min-w-0"
+                        >
+                          {formatVideoMetadataSummary(videoResult)}
                         </span>
                         <div className="flex items-center gap-1.5 shrink-0">
                           {videoInputMode === 'i2v' && videoInitImage && (
@@ -2917,13 +3004,26 @@ export const App: React.FC = () => {
                     </div>
                   ) : videoInputMode === 'i2v' && videoInitImage ? (
                     <div className="space-y-2.5 min-w-0">
-                      <VideoFramingLivePreview
-                        imageDataUrl={videoInitImage}
-                        outputWidth={videoWidth}
-                        outputHeight={videoHeight}
-                        framing={videoFraming}
-                        onChangeFraming={setVideoFraming}
-                      />
+                      {(() => {
+                        const isNeo = (selectedVideoModelOption?.id || videoModelPreset) === 'neodragon';
+                        const previewDims =
+                          isNeo && videoFraming.fitMode !== 'crop_frame'
+                            ? computeNeodragonReverseCroppedSize(
+                                videoFraming.sourceWidth,
+                                videoFraming.sourceHeight
+                              )
+                            : { width: videoWidth, height: videoHeight };
+                        return (
+                          <VideoFramingLivePreview
+                            imageDataUrl={videoInitImage}
+                            outputWidth={previewDims.width}
+                            outputHeight={previewDims.height}
+                            framing={videoFraming}
+                            reverseCropAuto={isNeo}
+                            onChangeFraming={setVideoFraming}
+                          />
+                        );
+                      })()}
                       {videoSubmitting && (
                         <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
                           <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
@@ -3159,8 +3259,11 @@ export const App: React.FC = () => {
                   </div>
                 )}
 
-                {/* SD log viewer (collapsed by default; polls only while opened) */}
-                <LanaSdLogViewer progress={progress} generating={generating} />
+                {/* SD / Video engine diagnostics viewer (collapsed by default; polls while opened and refreshes on completion) */}
+                <LanaSdLogViewer
+                  progress={studioMode === 'video' ? videoProgress : progress}
+                  generating={studioMode === 'video' ? videoSubmitting : generating}
+                />
 
                 {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
                 {studioMode === 'image' && !generating && latestResult && (
@@ -3313,14 +3416,27 @@ export const App: React.FC = () => {
                       className={`w-full p-3 text-xs leading-relaxed ${inputSurfaceCls}`}
                     />
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">
-                        부정 프롬프트
-                      </label>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">
+                          부정 프롬프트
+                        </label>
+                        {selectedVideoVerifiedPreset.fixedCfg && (
+                          <span className="text-[10.5px] text-slate-400 dark:text-slate-500">
+                            증류 모델 미사용
+                          </span>
+                        )}
+                      </div>
                       <textarea
                         rows={2}
+                        disabled={Boolean(selectedVideoVerifiedPreset.fixedCfg)}
                         value={videoNegativePrompt}
                         onChange={(e) => setVideoNegativePrompt(e.target.value)}
-                        className={`w-full p-2.5 text-xs ${inputSurfaceCls}`}
+                        placeholder={
+                          selectedVideoVerifiedPreset.fixedCfg
+                            ? '현재 선택한 증류 모델은 부정 프롬프트를 사용하지 않습니다.'
+                            : undefined
+                        }
+                        className={`w-full p-2.5 text-xs disabled:opacity-55 disabled:cursor-not-allowed ${inputSurfaceCls}`}
                       />
                     </div>
                   </section>
@@ -3712,7 +3828,7 @@ export const App: React.FC = () => {
                         </span>
                         {selectedVideoVerifiedPreset.fixedResolution && (
                           <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block break-words">
-                            고정 출력 512×320 · 다른 비율의 참조 이미지는 왜곡 없이 자동 패딩됩니다.
+                            내부 512×320 고정 · I2V는 원본 비율로 자동 역크롭되어 검은 여백 없이 출력됩니다.
                           </span>
                         )}
                       </div>
@@ -3730,10 +3846,12 @@ export const App: React.FC = () => {
                     <div className="grid grid-cols-5 gap-1.5">
                       {VIDEO_ASPECT_PRESETS.map((r) => {
                         const active = videoWidth === r.width && videoHeight === r.height;
+                        const lockedRes = Boolean(selectedVideoVerifiedPreset.fixedResolution);
                         return (
                           <button
                             key={r.id}
                             type="button"
+                            disabled={lockedRes}
                             onClick={() => {
                               setVideoWidth(r.width);
                               setVideoHeight(r.height);
@@ -3742,7 +3860,7 @@ export const App: React.FC = () => {
                                 setVideoFraming((prev) => ({ ...prev, fitMode: 'contain_pad' }));
                               }
                             }}
-                            className={`h-8 w-full rounded-xl text-[11px] font-semibold border flex items-center justify-center transition-colors ${
+                            className={`h-8 w-full rounded-xl text-[11px] font-semibold border flex items-center justify-center transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                               active
                                 ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
                                 : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
@@ -3760,16 +3878,18 @@ export const App: React.FC = () => {
                         <NumericInput
                           min={256}
                           max={1280}
-                          roundMultiple={16}
+                          roundMultiple={(selectedVideoModelOption?.id || videoModelPreset) === 'minimax_h3' ? 32 : 16}
                           fallbackOnEmpty={selectedVideoVerifiedPreset.width}
                           commitOnBlurOnly
+                          commitRef={videoWidthCommitRef}
+                          disabled={Boolean(selectedVideoVerifiedPreset.fixedResolution)}
                           ariaLabel="영상 가로"
                           value={videoWidth}
                           onChange={(val) => {
                             setVideoWidth(val);
                             recordVideoManualOverride({ width: val });
                           }}
-                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                          className={`w-full h-9 px-2.5 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
                       </div>
                       <div>
@@ -3777,16 +3897,18 @@ export const App: React.FC = () => {
                         <NumericInput
                           min={256}
                           max={1280}
-                          roundMultiple={16}
+                          roundMultiple={(selectedVideoModelOption?.id || videoModelPreset) === 'minimax_h3' ? 32 : 16}
                           fallbackOnEmpty={selectedVideoVerifiedPreset.height}
                           commitOnBlurOnly
+                          commitRef={videoHeightCommitRef}
+                          disabled={Boolean(selectedVideoVerifiedPreset.fixedResolution)}
                           ariaLabel="영상 세로"
                           value={videoHeight}
                           onChange={(val) => {
                             setVideoHeight(val);
                             recordVideoManualOverride({ height: val });
                           }}
-                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                          className={`w-full h-9 px-2.5 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
                       </div>
                       <div>
@@ -3796,6 +3918,7 @@ export const App: React.FC = () => {
                           max={15}
                           fallbackOnEmpty={selectedVideoVerifiedPreset.durationSec}
                           commitOnBlurOnly
+                          commitRef={videoDurationCommitRef}
                           ariaLabel="영상 길이"
                           value={videoDurationSec}
                           onChange={(val) => {
@@ -3806,56 +3929,99 @@ export const App: React.FC = () => {
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">FPS</label>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">
+                          FPS{selectedVideoVerifiedPreset.fixedFps ? ' (고정)' : ''}
+                        </label>
                         <NumericInput
                           min={4}
-                          max={60}
+                          max={(selectedVideoModelOption?.id || videoModelPreset) === 'neodragon' ? 60 : 30}
                           fallbackOnEmpty={selectedVideoVerifiedPreset.fps}
                           commitOnBlurOnly
+                          commitRef={videoFpsCommitRef}
+                          disabled={Boolean(selectedVideoVerifiedPreset.fixedFps)}
                           ariaLabel="FPS"
-                          value={videoFps}
+                          value={selectedVideoVerifiedPreset.fixedFps ? selectedVideoVerifiedPreset.fps : videoFps}
                           onChange={(val) => {
                             setVideoFps(val);
                             recordVideoManualOverride({ fps: val });
                           }}
-                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                          className={`w-full h-9 px-2.5 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
                       </div>
                     </div>
 
+                    {(() => {
+                      const activeModelId = selectedVideoModelOption?.id || videoModelPreset || 'neodragon';
+                      const sched = computeExpectedVideoSchedule(
+                        activeModelId,
+                        videoDurationSec,
+                        selectedVideoVerifiedPreset.fixedFps ? selectedVideoVerifiedPreset.fps : videoFps
+                      );
+                      return (
+                        <p
+                          data-testid="video-expected-schedule"
+                          className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 break-words tabular-nums"
+                        >
+                          실제 생성 예정: {sched.frames}프레임
+                          {typeof sched.chunks === 'number' ? ` (${sched.chunks}청크)` : ''} · 재생 약{' '}
+                          {sched.playbackSec.toFixed(1)}초 ({sched.effectiveFps}fps)
+                        </p>
+                      );
+                    })()}
+
                     <div className="grid grid-cols-3 gap-2.5 text-xs">
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스텝</label>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">
+                          {selectedVideoVerifiedPreset.fixedSteps ? '단계 (고정)' : '스텝'}
+                        </label>
                         <NumericInput
                           min={1}
                           max={100}
                           fallbackOnEmpty={selectedVideoVerifiedPreset.steps}
                           commitOnBlurOnly
+                          commitRef={videoStepsCommitRef}
+                          disabled={Boolean(selectedVideoVerifiedPreset.fixedSteps)}
                           ariaLabel="영상 스텝"
-                          value={videoSteps}
+                          value={selectedVideoVerifiedPreset.fixedSteps ? selectedVideoVerifiedPreset.steps : videoSteps}
                           onChange={(val) => {
                             setVideoSteps(val);
                             recordVideoManualOverride({ steps: val });
                           }}
-                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                          className={`w-full h-9 px-2.5 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
+                        {selectedVideoVerifiedPreset.fixedSteps && (
+                          <span className="text-[10px] text-slate-400 dark:text-slate-500 block mt-0.5 leading-tight">
+                            고정 3단계 (단계당 1회 증류 추론)
+                          </span>
+                        )}
                       </div>
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">CFG</label>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">
+                          CFG{selectedVideoVerifiedPreset.fixedCfg ? ' (고정)' : ''}
+                        </label>
                         <NumericInput
                           min={1}
                           max={20}
                           allowFloat
                           fallbackOnEmpty={selectedVideoVerifiedPreset.cfgScale}
                           commitOnBlurOnly
+                          commitRef={videoCfgCommitRef}
+                          disabled={Boolean(selectedVideoVerifiedPreset.fixedCfg)}
                           ariaLabel="영상 CFG"
-                          value={videoCfgScale}
+                          value={selectedVideoVerifiedPreset.fixedCfg ? selectedVideoVerifiedPreset.cfgScale : videoCfgScale}
                           onChange={(val) => {
                             setVideoCfgScale(val);
                             recordVideoManualOverride({ cfgScale: val });
                           }}
-                          className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+                          className={`w-full h-9 px-2.5 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
+                        {selectedVideoVerifiedPreset.fixedCfg && (
+                          <span className="text-[10px] text-slate-400 dark:text-slate-500 block mt-0.5 leading-tight">
+                            {(selectedVideoModelOption?.id || videoModelPreset) === 'neodragon'
+                              ? '증류 고정 (미사용)'
+                              : 'CFG 증류 고정 (1.0)'}
+                          </span>
+                        )}
                       </div>
                       <div>
                         <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">시드</label>
@@ -3865,6 +4031,7 @@ export const App: React.FC = () => {
                             min={-1}
                             fallbackOnEmpty={-1}
                             commitOnBlurOnly
+                            commitRef={videoSeedCommitRef}
                             placeholder="-1 랜덤"
                             ariaLabel="영상 시드"
                             value={videoSeed}
