@@ -237,6 +237,44 @@ export interface RonaVideoFramingConfig {
   sourceHeight?: number;
 }
 
+export type RonaVideoModelInstallState = 'installed' | 'partial' | 'not_installed';
+
+export interface RonaVideoModelDefaultPreset {
+  width: number;
+  height: number;
+  serverWidth?: number;
+  serverHeight?: number;
+  durationSec?: number;
+  fps?: number;
+  videoFrames?: number;
+  steps: number;
+  cfgScale: number;
+  flowShift?: number;
+  sampler: string;
+  scheduler: string;
+  vaeTiling: boolean;
+  vaeTileSize?: number;
+  fixedResolution?: boolean;
+  recommendedInputMode?: 'i2v' | 't2v';
+  summaryLabel: string;
+}
+
+export interface RonaVideoInstallBundleRequest {
+  modelKey: string;
+  optionalGroup?: 't2v_first_frame' | 'high_noise';
+}
+
+export interface RonaVideoInstallBundleResult {
+  ok: boolean;
+  modelKey: string;
+  queuedCount: number;
+  reusedCount: number;
+  reusedLabels?: string[];
+  alreadyInstalled?: boolean;
+  fallbackOpenModelHub?: boolean;
+  message: string;
+}
+
 export interface RonaVideoBackendCapability {
   mode: RonaVideoExecutionMode;
   label: string;
@@ -250,7 +288,15 @@ export interface RonaVideoBackendCapability {
     name: string;
     modelKey?: string;
     ready: boolean;
+    installState?: RonaVideoModelInstallState;
+    installedRequiredCount?: number;
+    totalRequiredCount?: number;
+    i2vReady?: boolean;
+    t2vReady?: boolean;
     missingComponents?: string[];
+    missingOptionalComponents?: string[];
+    directBundleDownloadable?: boolean;
+    defaultPreset?: RonaVideoModelDefaultPreset;
   }>;
 }
 
@@ -268,6 +314,8 @@ export interface RonaVideoRecommendedModel {
   approxSizeLabel: string;
   summary: string;
   specCaution: string;
+  directBundleDownloadable?: boolean;
+  defaultPreset?: RonaVideoModelDefaultPreset;
 }
 
 export interface RonaVideoCapabilitiesSnapshot {
@@ -892,6 +940,7 @@ export interface RonaSdk {
     getCapabilities: () => Promise<RonaVideoCapabilitiesSnapshot>;
     generate: (req: RonaVideoGenerateRequest) => Promise<RonaVideoGenerateResponse>;
     cancel: () => Promise<void>;
+    installModelBundle?: (req: RonaVideoInstallBundleRequest) => Promise<RonaVideoInstallBundleResult>;
   };
   gallery: {
     list: (opts?: { limit?: number; offset?: number }) => Promise<RonaGalleryItem[]>;

@@ -20,6 +20,7 @@ import {
   Loader2,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Server,
   Sliders,
@@ -65,12 +66,20 @@ import {
   DEFAULT_RECOMMENDED_VIDEO_MODELS,
   VIDEO_MODEL_CATALOG,
   VIDEO_SPEC_WARNING_STORAGE_KEY,
+  buildVideoPresetOverrideKey,
   loadLocalVideoSpecWarningPref,
+  loadVideoManualOverrides,
+  mergeVideoPresetWithOverrides,
   resolveInitialVideoSpecWarningPref,
   resolvePreferredVideoModelPreset,
+  resolveVerifiedVideoPreset,
   resolveVideoModelBadges,
   resolveVideoModelHubQuery,
+  resolveVideoModelInstallInfo,
+  sanitizeVideoBannerError,
   saveLocalVideoSpecWarningPref,
+  saveVideoManualOverrides,
+  type VideoManualOverrideFields,
 } from './data/videoModels';
 import { useLongPressReorder } from './hooks/useLongPressReorder';
 import {
@@ -562,13 +571,19 @@ export const App: React.FC = () => {
   const [videoNegativePrompt, setVideoNegativePrompt] = useState(
     'lowres, blurry, flicker, watermark, distorted motion'
   );
-  const [videoWidth, setVideoWidth] = useState(832);
-  const [videoHeight, setVideoHeight] = useState(480);
-  const [videoDurationSec, setVideoDurationSec] = useState(5);
-  const [videoFps, setVideoFps] = useState(24);
-  const [videoSteps, setVideoSteps] = useState(20);
-  const [videoCfgScale, setVideoCfgScale] = useState(5.0);
+  const [videoWidth, setVideoWidth] = useState(512);
+  const [videoHeight, setVideoHeight] = useState(320);
+  const [videoDurationSec, setVideoDurationSec] = useState(1);
+  const [videoFps, setVideoFps] = useState(8);
+  const [videoSteps, setVideoSteps] = useState(3);
+  const [videoCfgScale, setVideoCfgScale] = useState(1.0);
   const [videoSeed, setVideoSeed] = useState(-1);
+  const [videoManualOverrides, setVideoManualOverrides] = useState<
+    Record<string, VideoManualOverrideFields>
+  >(() => loadVideoManualOverrides());
+  const [videoInputModeManual, setVideoInputModeManual] = useState(false);
+  const [installingVideoBundleKey, setInstallingVideoBundleKey] = useState<string | null>(null);
+  const prevVideoInstalledSetRef = useRef<Set<string>>(new Set());
   const [videoInitImage, setVideoInitImage] = useState('');
   const [videoFraming, setVideoFraming] = useState<VideoFramingState>(DEFAULT_VIDEO_FRAMING);
   const [videoExternalUrl, setVideoExternalUrl] = useState('');
@@ -775,8 +790,13 @@ export const App: React.FC = () => {
           setVideoCapabilities(videoCaps.backends);
           const localCap = videoCaps.backends.find((b) => b.mode === 'local');
           const localDetected = localCap?.detectedModels || [];
+          const prevInstalled = prevVideoInstalledSetRef.current;
+          const newlyInstalled = localDetected.find((k) => !prevInstalled.has(k));
+          prevVideoInstalledSetRef.current = new Set(localDetected);
           setVideoModelPreset((prev) =>
-            resolvePreferredVideoModelPreset('local', localDetected, prev)
+            newlyInstalled
+              ? newlyInstalled
+              : resolvePreferredVideoModelPreset('local', localDetected, prev, localCap)
           );
         }
         if (Array.isArray(videoCaps?.recommendedModels) && videoCaps.recommendedModels.length > 0) {
@@ -1623,13 +1643,59 @@ export const App: React.FC = () => {
     });
   }, []);
 
+  const handleInstallVideoModelBundle = useCallback(
+    async (modelKey: string, optionalGroup?: 't2v_first_frame' | 'high_noise') => {
+      if (installingVideoBundleKey) return;
+      setInstallingVideoBundleKey(modelKey);
+      try {
+        const installer = window.rona?.videos?.installModelBundle;
+        if (!installer) {
+          const fallbackOpt = (VIDEO_MODEL_CATALOG[videoExecMode] || []).find(
+            (m) => m.id === modelKey
+          );
+          void window.rona?.models.openModelHub({
+            tab: 'huggingface',
+            mode: 'video',
+            hfFilter: 'video',
+            query: fallbackOpt
+              ? resolveVideoModelHubQuery(fallbackOpt, videoRecommendedModels)
+              : modelKey,
+          });
+          return;
+        }
+        const res = await installer({ modelKey, ...(optionalGroup ? { optionalGroup } : {}) });
+        if (res?.message) {
+          setVideoStatusNotice({
+            tone: res.ok ? 'info' : 'warning',
+            text: res.message,
+          });
+          void window.rona?.ui
+            .toast(res.message, { tone: res.ok ? 'success' : 'info' })
+            .catch(() => undefined);
+        }
+        const refreshed = await window.rona?.videos?.getCapabilities?.().catch(() => null);
+        if (refreshed?.backends && Array.isArray(refreshed.backends)) {
+          setVideoCapabilities(refreshed.backends);
+        }
+      } catch (err) {
+        setVideoStatusNotice({
+          tone: 'warning',
+          text: sanitizeVideoBannerError(err instanceof Error ? err.message : ''),
+        });
+      } finally {
+        setInstallingVideoBundleKey(null);
+      }
+    },
+    [installingVideoBundleKey, videoExecMode, videoRecommendedModels]
+  );
+
   const handleSelectVideoExecMode = useCallback(
     (nextMode: RonaVideoExecutionMode) => {
       setVideoExecMode(nextMode);
       const nextCap = videoCapabilities.find((b) => b.mode === nextMode);
       const nextDetected = nextCap?.detectedModels || [];
       setVideoModelPreset((prev) =>
-        resolvePreferredVideoModelPreset(nextMode, nextDetected, prev)
+        resolvePreferredVideoModelPreset(nextMode, nextDetected, prev, nextCap)
       );
       setVideoStatusNotice(null);
     },
@@ -1770,6 +1836,203 @@ export const App: React.FC = () => {
     [activeVideoModels, videoModelPreset]
   );
 
+  const selectedVideoInstallInfo = useMemo(
+    () =>
+      selectedVideoModelOption
+        ? resolveVideoModelInstallInfo(
+            selectedVideoModelOption.id,
+            videoExecMode,
+            activeVideoCapability
+          )
+        : null,
+    [activeVideoCapability, selectedVideoModelOption, videoExecMode]
+  );
+
+  const selectedVideoVerifiedPreset = useMemo(
+    () =>
+      resolveVerifiedVideoPreset(
+        selectedVideoModelOption?.id || videoModelPreset || 'neodragon',
+        videoExecMode,
+        activeVideoCapability
+      ),
+    [activeVideoCapability, selectedVideoModelOption?.id, videoExecMode, videoModelPreset]
+  );
+
+  const activeVideoOverrideKey = buildVideoPresetOverrideKey(
+    videoExecMode,
+    selectedVideoModelOption?.id || videoModelPreset || 'neodragon'
+  );
+  const hasVideoManualOverrides = Boolean(
+    videoManualOverrides[activeVideoOverrideKey] &&
+      Object.keys(videoManualOverrides[activeVideoOverrideKey]).length > 0
+  );
+
+  // Automatically apply verified safe defaults whenever the selected video model or mode changes,
+  // preserving only fields the user explicitly overrode for that model.
+  useEffect(() => {
+    const modelId = selectedVideoModelOption?.id || videoModelPreset;
+    if (!modelId) return;
+    const key = buildVideoPresetOverrideKey(videoExecMode, modelId);
+    const merged = mergeVideoPresetWithOverrides(
+      selectedVideoVerifiedPreset,
+      videoManualOverrides[key]
+    );
+    setVideoWidth(merged.width);
+    setVideoHeight(merged.height);
+    setVideoDurationSec(merged.durationSec);
+    setVideoFps(merged.fps);
+    setVideoSteps(merged.steps);
+    setVideoCfgScale(merged.cfgScale);
+
+    if (
+      !videoInputModeManual &&
+      modelId === 'neodragon' &&
+      selectedVideoInstallInfo?.i2vReady &&
+      !selectedVideoInstallInfo?.t2vReady
+    ) {
+      setVideoInputMode('i2v');
+    }
+  }, [
+    selectedVideoInstallInfo?.i2vReady,
+    selectedVideoInstallInfo?.t2vReady,
+    selectedVideoModelOption?.id,
+    selectedVideoVerifiedPreset,
+    videoExecMode,
+    videoInputModeManual,
+    videoManualOverrides,
+    videoModelPreset,
+  ]);
+
+  const recordVideoManualOverride = useCallback(
+    (patch: VideoManualOverrideFields) => {
+      const modelId = selectedVideoModelOption?.id || videoModelPreset || 'neodragon';
+      const key = buildVideoPresetOverrideKey(videoExecMode, modelId);
+      setVideoManualOverrides((prev) => {
+        const next = {
+          ...prev,
+          [key]: {
+            ...(prev[key] || {}),
+            ...patch,
+          },
+        };
+        saveVideoManualOverrides(next);
+        return next;
+      });
+    },
+    [selectedVideoModelOption?.id, videoExecMode, videoModelPreset]
+  );
+
+  const handleRestoreVideoDefaults = useCallback(() => {
+    const modelId = selectedVideoModelOption?.id || videoModelPreset || 'neodragon';
+    const key = buildVideoPresetOverrideKey(videoExecMode, modelId);
+    setVideoManualOverrides((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      saveVideoManualOverrides(next);
+      return next;
+    });
+    setVideoWidth(selectedVideoVerifiedPreset.width);
+    setVideoHeight(selectedVideoVerifiedPreset.height);
+    setVideoDurationSec(selectedVideoVerifiedPreset.durationSec);
+    setVideoFps(selectedVideoVerifiedPreset.fps);
+    setVideoSteps(selectedVideoVerifiedPreset.steps);
+    setVideoCfgScale(selectedVideoVerifiedPreset.cfgScale);
+    if (selectedVideoVerifiedPreset.recommendedInputMode) {
+      setVideoInputMode(selectedVideoVerifiedPreset.recommendedInputMode);
+      setVideoInputModeManual(false);
+    }
+    void window.rona?.ui
+      .toast(`${selectedVideoModelOption?.label || '모델'} 검증 기본값을 복원했습니다.`)
+      .catch(() => undefined);
+  }, [selectedVideoModelOption, selectedVideoVerifiedPreset, videoExecMode, videoModelPreset]);
+
+  const handleRestoreImageDefaults = useCallback(async () => {
+    const targetName =
+      studio?.imageBackend === 'server'
+        ? `${serverSelectedMain?.displayName || ''} ${serverSelectedMain?.filename || ''}`
+        : `${selectedModel?.name || ''} ${selectedModel?.checkpointPath || ''} ${selectedModel?.ditModelPath || ''}`;
+    const low = targetName.toLowerCase();
+    let nextPreset: {
+      width: number;
+      height: number;
+      steps: number;
+      cfgScale: number;
+      sampler: string;
+      scheduler: string;
+      clipSkip: number;
+    };
+    if (/z[-_.]?image/i.test(low)) {
+      nextPreset = {
+        width: 768,
+        height: 1024,
+        steps: 8,
+        cfgScale: 1.0,
+        sampler: 'euler',
+        scheduler: 'simple',
+        clipSkip: -1,
+      };
+    } else if (/flux.*schnell/i.test(low)) {
+      nextPreset = {
+        width: 1024,
+        height: 1024,
+        steps: 4,
+        cfgScale: 1.0,
+        sampler: 'euler',
+        scheduler: 'simple',
+        clipSkip: -1,
+      };
+    } else if (/flux/i.test(low)) {
+      nextPreset = {
+        width: 1024,
+        height: 1024,
+        steps: 20,
+        cfgScale: 1.0,
+        sampler: 'euler',
+        scheduler: 'simple',
+        clipSkip: -1,
+      };
+    } else if (/sd1\.?5|v1-5/i.test(low)) {
+      nextPreset = {
+        width: 512,
+        height: 512,
+        steps: 25,
+        cfgScale: 7.0,
+        sampler: 'euler_a',
+        scheduler: 'karras',
+        clipSkip: 2,
+      };
+    } else {
+      nextPreset = {
+        width: 832,
+        height: 1216,
+        steps: 24,
+        cfgScale: 6.0,
+        sampler: 'euler_a',
+        scheduler: 'karras',
+        clipSkip: 2,
+      };
+    }
+    setWidth(nextPreset.width);
+    setHeight(nextPreset.height);
+    setAspectRatio(detectAspectRatioPreset(nextPreset.width, nextPreset.height));
+    setSteps(nextPreset.steps);
+    setCfgScale(nextPreset.cfgScale);
+    setSampler(nextPreset.sampler);
+    setScheduler(nextPreset.scheduler);
+    setClipSkip(nextPreset.clipSkip);
+    await commitParamPatch({
+      width: nextPreset.width,
+      height: nextPreset.height,
+      steps: nextPreset.steps,
+      cfgScale: nextPreset.cfgScale,
+      sampler: nextPreset.sampler,
+      scheduler: nextPreset.scheduler,
+      clipSkip: nextPreset.clipSkip,
+    });
+    void window.rona?.ui.toast('현재 이미지 모델의 검증 기본값을 복원했습니다.').catch(() => undefined);
+  }, [commitParamPatch, selectedModel, serverSelectedMain, studio?.imageBackend]);
+
   const detectedVideoModels = activeVideoCapability.detectedModels || [];
   const shouldShowVideoRecommendations =
     (videoExecMode === 'local' || videoExecMode === 'server') && detectedVideoModels.length === 0;
@@ -1889,7 +2152,7 @@ export const App: React.FC = () => {
       } else {
         setVideoStatusNotice({
           tone: res.ok ? 'info' : 'warning',
-          text: res.message || activeVideoCapability.message,
+          text: sanitizeVideoBannerError(res.message || activeVideoCapability.message),
         });
       }
     } catch (err) {
@@ -1900,9 +2163,9 @@ export const App: React.FC = () => {
         tone: isAbort ? 'info' : 'warning',
         text: isAbort
           ? '영상 생성을 중단했습니다.'
-          : err instanceof Error
-            ? err.message
-            : activeVideoCapability.message,
+          : sanitizeVideoBannerError(
+              err instanceof Error ? err.message : activeVideoCapability.message
+            ),
       });
     } finally {
       if (videoAbortRef.current === controller) {
@@ -2340,11 +2603,23 @@ export const App: React.FC = () => {
                   className="w-full h-9 pl-7 pr-7 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold text-slate-900 dark:text-slate-100 truncate appearance-none cursor-pointer disabled:opacity-80 transition-colors"
                 >
                   {activeVideoModels.map((opt) => {
-                    const installed =
-                      videoExecMode !== 'external_api' && detectedVideoModels.includes(opt.id);
+                    const info = resolveVideoModelInstallInfo(
+                      opt.id,
+                      videoExecMode,
+                      activeVideoCapability
+                    );
+                    const suffix =
+                      videoExecMode === 'external_api'
+                        ? ''
+                        : info.state === 'installed'
+                          ? ' · 설치됨'
+                          : info.state === 'partial'
+                            ? ' · 일부 누락'
+                            : ' · 미설치';
                     return (
                       <option key={opt.id} value={opt.id}>
-                        {installed ? `${opt.label} · 설치됨` : opt.label}
+                        {opt.label}
+                        {suffix}
                       </option>
                     );
                   })}
@@ -3104,7 +3379,8 @@ export const App: React.FC = () => {
                           const badges = resolveVideoModelBadges(
                             preset,
                             videoExecMode,
-                            detectedVideoModels
+                            detectedVideoModels,
+                            activeVideoCapability
                           );
                           return (
                             <button
@@ -3152,37 +3428,138 @@ export const App: React.FC = () => {
                       {selectedVideoModelOption && (
                         <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 px-3 py-2.5 space-y-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words min-w-0">
                           <div className="space-y-1 min-w-0">
-                            <p className="font-semibold text-slate-800 dark:text-slate-100 break-words">
-                              {selectedVideoModelOption.label} 안내
-                            </p>
+                            <div className="flex items-center justify-between gap-2 min-w-0">
+                              <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                {selectedVideoModelOption.label} 안내
+                              </p>
+                              {videoExecMode !== 'external_api' && selectedVideoInstallInfo && (
+                                <span
+                                  data-testid="selected-video-model-status-badge"
+                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 whitespace-nowrap ${
+                                    selectedVideoInstallInfo.state === 'installed'
+                                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                      : selectedVideoInstallInfo.state === 'partial'
+                                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                        : 'bg-slate-500/12 text-slate-600 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {selectedVideoInstallInfo.state === 'installed'
+                                    ? '설치됨'
+                                    : selectedVideoInstallInfo.state === 'partial'
+                                      ? `일부 누락 (${selectedVideoInstallInfo.installedRequiredCount}/${selectedVideoInstallInfo.totalRequiredCount})`
+                                      : '미설치'}
+                                </span>
+                              )}
+                            </div>
                             <p className="break-words">{selectedVideoModelOption.requirementGuide}</p>
                             <p className="text-[10.5px] text-slate-500 dark:text-slate-400 break-words">
-                              {activeVideoCapability.message}
+                              기본 설정: {selectedVideoVerifiedPreset.summaryLabel}
                             </p>
+                            {selectedVideoInstallInfo?.state === 'partial' &&
+                              selectedVideoInstallInfo.missingComponents.length > 0 && (
+                                <p
+                                  data-testid="selected-video-missing-list"
+                                  className="text-[10.5px] text-amber-700 dark:text-amber-300 break-words"
+                                >
+                                  누락 구성품: {selectedVideoInstallInfo.missingComponents.slice(0, 4).join(', ')}
+                                  {selectedVideoInstallInfo.missingComponents.length > 4
+                                    ? ` 외 ${selectedVideoInstallInfo.missingComponents.length - 4}개`
+                                    : ''}
+                                </p>
+                              )}
                           </div>
-                          {videoExecMode !== 'external_api' &&
-                            !detectedVideoModels.includes(selectedVideoModelOption.id) && (
+
+                          {videoExecMode === 'local' &&
+                            selectedVideoInstallInfo &&
+                            selectedVideoInstallInfo.state === 'partial' && (
                               <button
                                 type="button"
-                                data-testid="selected-video-model-find-btn"
+                                data-testid="video-download-missing-btn"
+                                disabled={installingVideoBundleKey === selectedVideoModelOption.id}
                                 onClick={() =>
-                                  void window.rona?.models.openModelHub({
-                                    tab: 'huggingface',
-                                    mode: 'video',
-                                    hfFilter: 'video',
-                                    query: resolveVideoModelHubQuery(
-                                      selectedVideoModelOption,
-                                      videoRecommendedModels
-                                    ),
-                                  })
+                                  void handleInstallVideoModelBundle(selectedVideoModelOption.id)
                                 }
-                                className="h-9 w-full px-3 rounded-xl border border-[#29B6F6]/45 bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 text-[#0284C7] dark:border-[#F472B6]/45 dark:bg-[#F472B6]/14 dark:hover:bg-[#F472B6]/24 dark:text-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors"
+                                className="h-9 w-full px-3 rounded-xl bg-[#29B6F6] hover:bg-[#0EA5E9] text-white dark:bg-[#F472B6] dark:hover:bg-[#EC4899] dark:text-[#1F0714] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors disabled:opacity-65"
                               >
-                                <Search className="w-3.5 h-3.5 shrink-0" />
+                                <Download className="w-3.5 h-3.5 shrink-0" />
                                 <span className="truncate">
-                                  {selectedVideoModelOption.label} 모델허브에서 찾기
+                                  {installingVideoBundleKey === selectedVideoModelOption.id
+                                    ? '누락 구성품 대기열 추가 중…'
+                                    : `누락 구성품 받기 (${selectedVideoInstallInfo.missingComponents.length}개)`}
                                 </span>
                               </button>
+                            )}
+
+                          {videoExecMode === 'local' &&
+                            selectedVideoModelOption.id === 'neodragon' &&
+                            selectedVideoInstallInfo?.state === 'installed' &&
+                            videoInputMode === 't2v' &&
+                            !selectedVideoInstallInfo.t2vReady && (
+                              <button
+                                type="button"
+                                data-testid="video-download-neodragon-t2v-btn"
+                                disabled={installingVideoBundleKey === 'neodragon'}
+                                onClick={() =>
+                                  void handleInstallVideoModelBundle('neodragon', 't2v_first_frame')
+                                }
+                                className="h-9 w-full px-3 rounded-xl border border-[#29B6F6]/45 bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 text-[#0284C7] dark:border-[#F472B6]/45 dark:bg-[#F472B6]/14 dark:hover:bg-[#F472B6]/24 dark:text-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors disabled:opacity-65"
+                              >
+                                <Download className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">
+                                  T2V 첫 프레임 구성품 받기 (4개)
+                                </span>
+                              </button>
+                            )}
+
+                          {videoExecMode !== 'external_api' &&
+                            selectedVideoInstallInfo?.state === 'not_installed' && (
+                              <div
+                                className={`grid gap-1.5 min-w-0 ${
+                                  videoExecMode === 'local' &&
+                                  selectedVideoInstallInfo.directBundleDownloadable
+                                    ? 'grid-cols-2'
+                                    : 'grid-cols-1'
+                                }`}
+                              >
+                                {videoExecMode === 'local' &&
+                                  selectedVideoInstallInfo.directBundleDownloadable && (
+                                    <button
+                                      type="button"
+                                      data-testid="selected-video-model-bundle-btn"
+                                      disabled={
+                                        installingVideoBundleKey === selectedVideoModelOption.id
+                                      }
+                                      onClick={() =>
+                                        void handleInstallVideoModelBundle(
+                                          selectedVideoModelOption.id
+                                        )
+                                      }
+                                      className="h-9 w-full px-2.5 rounded-xl bg-[#29B6F6] hover:bg-[#0EA5E9] text-white dark:bg-[#F472B6] dark:hover:bg-[#EC4899] dark:text-[#1F0714] text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors disabled:opacity-65"
+                                    >
+                                      <Download className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate">필수 묶음 받기</span>
+                                    </button>
+                                  )}
+                                <button
+                                  type="button"
+                                  data-testid="selected-video-model-find-btn"
+                                  onClick={() =>
+                                    void window.rona?.models.openModelHub({
+                                      tab: 'huggingface',
+                                      mode: 'video',
+                                      hfFilter: 'video',
+                                      query: resolveVideoModelHubQuery(
+                                        selectedVideoModelOption,
+                                        videoRecommendedModels
+                                      ),
+                                    })
+                                  }
+                                  className="h-9 w-full px-2.5 rounded-xl border border-[#29B6F6]/45 bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 text-[#0284C7] dark:border-[#F472B6]/45 dark:bg-[#F472B6]/14 dark:hover:bg-[#F472B6]/24 dark:text-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors"
+                                >
+                                  <Search className="w-3.5 h-3.5 shrink-0" />
+                                  <span className="truncate">모델허브에서 찾기</span>
+                                </button>
+                              </div>
                             )}
                         </div>
                       )}
@@ -3221,8 +3598,13 @@ export const App: React.FC = () => {
                         <VideoModelRecommendations
                           models={videoRecommendedModels}
                           execMode={videoExecMode}
+                          capability={activeVideoCapability}
                           specWarningEnabled={videoSpecWarningEnabled}
+                          installingModelKey={installingVideoBundleKey}
                           onFindInModelHub={handleFindVideoModelInHub}
+                          onInstallBundle={(item) =>
+                            void handleInstallVideoModelBundle(item.modelKey)
+                          }
                         />
                       )}
 
@@ -3271,7 +3653,10 @@ export const App: React.FC = () => {
                             <button
                               key={opt.id}
                               type="button"
-                              onClick={() => setVideoInputMode(opt.id)}
+                              onClick={() => {
+                                setVideoInputMode(opt.id);
+                                setVideoInputModeManual(true);
+                              }}
                               className={`h-9 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center transition-colors ${
                                 active
                                   ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
@@ -3315,6 +3700,33 @@ export const App: React.FC = () => {
 
                   {/* Video Output Resolution, Duration, FPS, Steps, CFG, Seed */}
                   <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <div className="min-w-0 flex-1">
+                        <span
+                          data-testid="video-preset-status-label"
+                          className="text-[11px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] block truncate"
+                        >
+                          {hasVideoManualOverrides
+                            ? '사용자 설정 적용 중'
+                            : `검증 기본값 적용됨 · ${selectedVideoModelOption?.label || ''}`}
+                        </span>
+                        {selectedVideoVerifiedPreset.fixedResolution && (
+                          <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block break-words">
+                            고정 출력 512×320 · 다른 비율의 참조 이미지는 왜곡 없이 자동 패딩됩니다.
+                          </span>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="video-restore-defaults-btn"
+                        onClick={handleRestoreVideoDefaults}
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3 shrink-0" />
+                        <span>기본값 복원</span>
+                      </button>
+                    </div>
+
                     <div className="grid grid-cols-5 gap-1.5">
                       {VIDEO_ASPECT_PRESETS.map((r) => {
                         const active = videoWidth === r.width && videoHeight === r.height;
@@ -3325,6 +3737,7 @@ export const App: React.FC = () => {
                             onClick={() => {
                               setVideoWidth(r.width);
                               setVideoHeight(r.height);
+                              recordVideoManualOverride({ width: r.width, height: r.height });
                               if (videoFraming.fitMode === 'match_source') {
                                 setVideoFraming((prev) => ({ ...prev, fitMode: 'contain_pad' }));
                               }
@@ -3348,11 +3761,14 @@ export const App: React.FC = () => {
                           min={256}
                           max={1280}
                           roundMultiple={16}
-                          fallbackOnEmpty={832}
+                          fallbackOnEmpty={selectedVideoVerifiedPreset.width}
                           commitOnBlurOnly
                           ariaLabel="영상 가로"
                           value={videoWidth}
-                          onChange={setVideoWidth}
+                          onChange={(val) => {
+                            setVideoWidth(val);
+                            recordVideoManualOverride({ width: val });
+                          }}
                           className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                         />
                       </div>
@@ -3362,11 +3778,14 @@ export const App: React.FC = () => {
                           min={256}
                           max={1280}
                           roundMultiple={16}
-                          fallbackOnEmpty={480}
+                          fallbackOnEmpty={selectedVideoVerifiedPreset.height}
                           commitOnBlurOnly
                           ariaLabel="영상 세로"
                           value={videoHeight}
-                          onChange={setVideoHeight}
+                          onChange={(val) => {
+                            setVideoHeight(val);
+                            recordVideoManualOverride({ height: val });
+                          }}
                           className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                         />
                       </div>
@@ -3375,24 +3794,30 @@ export const App: React.FC = () => {
                         <NumericInput
                           min={1}
                           max={15}
-                          fallbackOnEmpty={5}
+                          fallbackOnEmpty={selectedVideoVerifiedPreset.durationSec}
                           commitOnBlurOnly
                           ariaLabel="영상 길이"
                           value={videoDurationSec}
-                          onChange={setVideoDurationSec}
+                          onChange={(val) => {
+                            setVideoDurationSec(val);
+                            recordVideoManualOverride({ durationSec: val });
+                          }}
                           className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                         />
                       </div>
                       <div>
                         <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">FPS</label>
                         <NumericInput
-                          min={8}
+                          min={4}
                           max={60}
-                          fallbackOnEmpty={24}
+                          fallbackOnEmpty={selectedVideoVerifiedPreset.fps}
                           commitOnBlurOnly
                           ariaLabel="FPS"
                           value={videoFps}
-                          onChange={setVideoFps}
+                          onChange={(val) => {
+                            setVideoFps(val);
+                            recordVideoManualOverride({ fps: val });
+                          }}
                           className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                         />
                       </div>
@@ -3404,11 +3829,14 @@ export const App: React.FC = () => {
                         <NumericInput
                           min={1}
                           max={100}
-                          fallbackOnEmpty={20}
+                          fallbackOnEmpty={selectedVideoVerifiedPreset.steps}
                           commitOnBlurOnly
                           ariaLabel="영상 스텝"
                           value={videoSteps}
-                          onChange={setVideoSteps}
+                          onChange={(val) => {
+                            setVideoSteps(val);
+                            recordVideoManualOverride({ steps: val });
+                          }}
                           className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                         />
                       </div>
@@ -3418,11 +3846,14 @@ export const App: React.FC = () => {
                           min={1}
                           max={20}
                           allowFloat
-                          fallbackOnEmpty={5}
+                          fallbackOnEmpty={selectedVideoVerifiedPreset.cfgScale}
                           commitOnBlurOnly
                           ariaLabel="영상 CFG"
                           value={videoCfgScale}
-                          onChange={setVideoCfgScale}
+                          onChange={(val) => {
+                            setVideoCfgScale(val);
+                            recordVideoManualOverride({ cfgScale: val });
+                          }}
                           className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
                         />
                       </div>
@@ -3593,6 +4024,20 @@ export const App: React.FC = () => {
 
               {/* Resolution, Sampler, Steps, CFG, Seed */}
               <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
+                <div className="flex items-center justify-between gap-2 min-w-0">
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+                    해상도 · 샘플링 설정
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="image-restore-defaults-btn"
+                    onClick={() => void handleRestoreImageDefaults()}
+                    className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3 shrink-0" />
+                    <span>기본값 복원</span>
+                  </button>
+                </div>
                 <div className="grid grid-cols-5 gap-1.5">
                   {ASPECT_RATIO_PRESETS.map((r) => {
                     const active = aspectRatio === r.id;
