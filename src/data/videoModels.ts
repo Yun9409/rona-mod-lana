@@ -80,10 +80,10 @@ export const VIDEO_MODEL_VERIFIED_PRESETS: Record<VideoModelId, RonaVideoModelDe
     scheduler: 'discrete',
     vaeTiling: false,
     fixedResolution: true,
-    fixedSteps: true,
-    fixedCfg: true,
+    fixedSteps: false,
+    fixedCfg: false,
     recommendedInputMode: 'i2v',
-    summaryLabel: '512×320 · 9프레임 · 8fps · 고정 3단계',
+    summaryLabel: '512×320 · 9프레임 · 8fps · 기본 3스텝 · CFG 1',
   },
   wan22_5b: {
     width: 512,
@@ -159,7 +159,7 @@ export const VIDEO_MODEL_CATALOG: Record<RonaVideoExecutionMode, ReadonlyArray<V
       label: 'Neodragon',
       shortSubLabel: 'LiteRT · 512×320',
       requirementGuide:
-        '공개 LiteRT 묶음으로 폰 로컬 CPU에서 512×320 영상을 바로 생성합니다. 이미지→영상은 12개 필수 파일(약 4.3GB), 텍스트→영상은 SSD1B 4개 파일이 추가로 필요합니다.',
+        '공개 LiteRT 묶음으로 폰 로컬 CPU에서 512×320 영상을 바로 생성합니다. 이미지→영상은 12개 필수 파일 약 4.3GB, 텍스트→영상은 SSD1B 4개 파일이 추가로 필요합니다.',
       isHighSpecWarning: false,
       defaultHubQuery: 'litert-community/Neo_Dragon',
     },
@@ -253,18 +253,18 @@ export const DEFAULT_RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommende
     id: 'neodragon-litert-tflite',
     repoId: 'litert-community/Neo_Dragon',
     modelKey: 'neodragon',
-    title: 'Neodragon (LiteRT 모바일)',
+    title: 'Neodragon LiteRT 모바일',
     searchQuery: 'litert-community/Neo_Dragon',
     taskBadge: 'T2V+I2V',
     pipelineTags: ['text-to-video', 'image-to-video'],
     envBadge: '폰 로컬 즉시 실행',
     envTier: 'mobile_local',
     isGguf: false,
-    approxSizeLabel: '약 4.3GB(I2V) · T2V +8.5GB · .tflite',
+    approxSizeLabel: 'I2V 약 4.3GB · T2V +8.5GB',
     summary:
       '안드로이드 폰 로컬에서 512×320 영상을 바로 생성할 수 있는 공개 LiteRT 변환 묶음입니다.',
     specCaution:
-      'LiteRT CPU 안전 실행으로 동작하며, 이미지→영상은 12개 필수 파일(약 4.3GB), 텍스트→영상은 SSD1B 4개 파일이 추가로 필요합니다.',
+      'LiteRT CPU 안전 실행으로 동작하며, 이미지→영상은 12개 필수 파일 약 4.3GB, 텍스트→영상은 SSD1B 4개 파일이 추가로 필요합니다.',
     directBundleDownloadable: true,
     defaultPreset: VIDEO_MODEL_VERIFIED_PRESETS.neodragon,
   },
@@ -272,16 +272,16 @@ export const DEFAULT_RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommende
     id: 'neodragon-official-bf16',
     repoId: 'Qualcomm-AI-Research/Neodragon',
     modelKey: 'neodragon',
-    title: 'Neodragon 공식 원본',
+    title: 'Neodragon BF16 원본',
     searchQuery: 'Qualcomm-AI-Research/Neodragon',
     taskBadge: 'T2V+I2V',
     pipelineTags: ['text-to-video', 'image-to-video'],
-    envBadge: '공식 원본 · BF16',
+    envBadge: '원본 · BF16',
     envTier: 'pc_high_spec',
     isGguf: false,
-    approxSizeLabel: '4.95B · BF16 원본 가중치',
+    approxSizeLabel: '4.95B · BF16 가중치',
     summary:
-      'Qualcomm AI Research가 공개한 Neodragon 공식 원본 모델로, PC 추론이나 변환 기준입니다.',
+      'Qualcomm AI Research가 공개한 Neodragon BF16 가중치로, PC 추론이나 모델 변환에 쓰입니다.',
     specCaution:
       '모바일 폰에서 바로 실행하려면 위의 litert-community/Neo_Dragon 묶음을 내려받아 주세요.',
     directBundleDownloadable: false,
@@ -307,17 +307,17 @@ export const DEFAULT_RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommende
   },
   {
     id: 'wan22-5b-sdcpp-gguf',
-    repoId: 'isfs/wan-2.2-5b-ti2v-gguf-stable-diffusion-cpp',
+    repoId: 'unsloth/Wan2.2-TI2V-5B-GGUF',
     modelKey: 'wan22_5b',
-    title: 'Wan 2.2 5B TI2V 호환판',
-    searchQuery: 'wan-2.2-5b-ti2v-gguf-stable-diffusion-cpp',
+    title: 'Wan 2.2 TI2V 5B Unsloth',
+    searchQuery: 'unsloth/Wan2.2-TI2V-5B-GGUF',
     taskBadge: 'T2V+I2V',
     pipelineTags: ['text-to-video', 'image-to-video'],
     envBadge: '폰 로컬',
     envTier: 'mobile_local',
     isGguf: true,
     approxSizeLabel: '약 3.5~5.5GB · GGUF',
-    summary: '로컬 확산 엔진 연동에 맞춰 정리된 Wan 2.2 5B TI2V GGUF 저장소입니다.',
+    summary: 'Unsloth가 공개한 Wan 2.2 5B TI2V GGUF 양자화 저장소입니다.',
     specCaution: '모바일 실행 시 여유 RAM 12GB 이상과 충분한 저장 공간을 권장합니다.',
     directBundleDownloadable: true,
     defaultPreset: VIDEO_MODEL_VERIFIED_PRESETS.wan22_5b,
@@ -501,6 +501,7 @@ export function resolveVerifiedVideoPreset(
     VIDEO_MODEL_VERIFIED_PRESETS[(modelKey as VideoModelId) || 'neodragon'] ||
     VIDEO_MODEL_VERIFIED_PRESETS.wan22_5b;
   const src = availPreset || fallback;
+  const isNeodragon = (modelKey || '').trim().toLowerCase() === 'neodragon';
   const useServerDims = mode === 'server' && src.serverWidth && src.serverHeight;
   return {
     width: useServerDims ? src.serverWidth! : src.width,
@@ -514,13 +515,15 @@ export function resolveVerifiedVideoPreset(
     scheduler: src.scheduler,
     vaeTiling: src.vaeTiling,
     fixedResolution: src.fixedResolution,
-    fixedSteps: src.fixedSteps,
-    fixedCfg: src.fixedCfg,
+    fixedSteps: isNeodragon ? false : src.fixedSteps,
+    fixedCfg: isNeodragon ? false : src.fixedCfg,
     fixedFps: src.fixedFps,
     recommendedInputMode: src.recommendedInputMode,
     summaryLabel: useServerDims
       ? `${src.serverWidth}×${src.serverHeight} · ${src.fps ?? 16}fps · ${src.steps}스텝 · CFG ${src.cfgScale}`
-      : src.summaryLabel,
+      : isNeodragon
+        ? '512×320 · 9프레임 · 8fps · 기본 3스텝 · CFG 1'
+        : src.summaryLabel,
   };
 }
 

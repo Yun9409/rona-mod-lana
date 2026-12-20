@@ -35,6 +35,8 @@ interface NumericInputProps {
   disabled?: boolean;
   /** true이면 타이핑 중 onChange를 호출하지 않고 blur/Enter/외부 commitRef 실행 시에만 유효 범위로 확정 */
   commitOnBlurOnly?: boolean;
+  /** true이면 사용자가 입력칸을 모두 지웠을 때 기본값을 강제로 다시 채우지 않고 빈 칸(placeholder)을 유지 */
+  allowEmptyDisplay?: boolean;
   /** 생성/저장 버튼 클릭 직전 아직 blur 되지 않은 입력값을 즉시 확정해 반환하기 위한 ref */
   commitRef?: React.MutableRefObject<(() => number) | null>;
 }
@@ -54,6 +56,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   ariaLabel,
   disabled = false,
   commitOnBlurOnly = false,
+  allowEmptyDisplay = false,
   commitRef,
 }) => {
   const canBeNegative = Boolean(allowNegative || allowMinusOne || (min !== undefined && min < 0));
@@ -64,6 +67,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
   const draftRef = useRef(draft);
   const valueRef = useRef(value);
   const onChangeRef = useRef(onChange);
+  const emptyClearedRef = useRef(false);
 
   draftRef.current = draft;
   valueRef.current = value;
@@ -71,11 +75,15 @@ export const NumericInput: React.FC<NumericInputProps> = ({
 
   useEffect(() => {
     if (!focused) {
+      if (allowEmptyDisplay && emptyClearedRef.current && value === fallbackOnEmpty) {
+        return;
+      }
+      emptyClearedRef.current = false;
       const nextStr = String(value);
       setDraft(nextStr);
       draftRef.current = nextStr;
     }
-  }, [value, focused]);
+  }, [value, focused, allowEmptyDisplay, fallbackOnEmpty]);
 
   const clampValue = (n: number): number => {
     if (allowMinusOne && n === -1) return -1;
@@ -97,6 +105,16 @@ export const NumericInput: React.FC<NumericInputProps> = ({
       const rawNext =
         allowMinusOne && fallbackOnEmpty === -1 ? -1 : clampRef.current(fallbackOnEmpty);
       const next = Object.is(rawNext, -0) ? 0 : rawNext;
+      if (allowEmptyDisplay && trimmed === '') {
+        emptyClearedRef.current = true;
+        if (next !== valueRef.current) {
+          onChangeRef.current(next);
+        }
+        setDraft('');
+        draftRef.current = '';
+        return next;
+      }
+      emptyClearedRef.current = false;
       if (next !== valueRef.current) {
         onChangeRef.current(next);
       }
@@ -105,6 +123,7 @@ export const NumericInput: React.FC<NumericInputProps> = ({
       draftRef.current = nextStr;
       return next;
     }
+    emptyClearedRef.current = false;
     const parsed = Number(trimmed);
     if (!Number.isFinite(parsed)) {
       const prev = valueRef.current;
@@ -167,6 +186,11 @@ export const NumericInput: React.FC<NumericInputProps> = ({
         (allowFloat && (raw === '.' || /^\d*\.?\d*$/.test(raw))) ||
         /^\d+$/.test(raw);
     if (isValidDraft) {
+      if (raw === '' && allowEmptyDisplay) {
+        emptyClearedRef.current = true;
+      } else if (raw !== '') {
+        emptyClearedRef.current = false;
+      }
       setDraft(raw);
       draftRef.current = raw;
       if (!commitOnBlurOnly && raw !== '' && raw !== '-' && raw !== '.' && raw !== '-.') {

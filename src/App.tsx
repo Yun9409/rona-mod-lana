@@ -634,6 +634,9 @@ export const App: React.FC = () => {
   const [videoExternalUrl, setVideoExternalUrl] = useState('');
   const [videoExternalModel, setVideoExternalModel] = useState('');
   const [videoCapabilities, setVideoCapabilities] = useState<RonaVideoBackendCapability[]>([]);
+  const [videoCapsReady, setVideoCapsReady] = useState(false);
+  const [inlineDownloadModelKey, setInlineDownloadModelKey] = useState<string | null>(null);
+  const videoDownloadListRef = useRef<HTMLDivElement | null>(null);
   const [videoRecommendedModels, setVideoRecommendedModels] = useState<
     RonaVideoRecommendedModel[]
   >([...DEFAULT_RECOMMENDED_VIDEO_MODELS]);
@@ -851,6 +854,7 @@ export const App: React.FC = () => {
               : resolvePreferredVideoModelPreset('local', localDetected, prev, localCap)
           );
         }
+        setVideoCapsReady(true);
         if (Array.isArray(videoCaps?.recommendedModels) && videoCaps.recommendedModels.length > 0) {
           setVideoRecommendedModels(videoCaps.recommendedModels);
         }
@@ -1729,6 +1733,7 @@ export const App: React.FC = () => {
         if (refreshed?.backends && Array.isArray(refreshed.backends)) {
           setVideoCapabilities(refreshed.backends);
         }
+        setVideoCapsReady(true);
       } catch (err) {
         setVideoStatusNotice({
           tone: 'warning',
@@ -2092,8 +2097,20 @@ export const App: React.FC = () => {
   }, [commitParamPatch, selectedModel, serverSelectedMain, studio?.imageBackend]);
 
   const detectedVideoModels = activeVideoCapability.detectedModels || [];
+  const selectedModelMissingOrPartial =
+    videoCapsReady &&
+    (videoExecMode === 'local' || videoExecMode === 'server') &&
+    Boolean(selectedVideoInstallInfo) &&
+    selectedVideoInstallInfo?.state !== 'installed';
+  const inlineTargetDownloadModels = useMemo(() => {
+    const targetKey = inlineDownloadModelKey || (selectedModelMissingOrPartial ? selectedVideoModelOption?.id : null);
+    if (!targetKey) return [];
+    return videoRecommendedModels.filter((m) => m.modelKey === targetKey);
+  }, [inlineDownloadModelKey, selectedModelMissingOrPartial, selectedVideoModelOption?.id, videoRecommendedModels]);
   const shouldShowVideoRecommendations =
-    (videoExecMode === 'local' || videoExecMode === 'server') && detectedVideoModels.length === 0;
+    videoCapsReady &&
+    (videoExecMode === 'local' || videoExecMode === 'server') &&
+    (detectedVideoModels.length === 0 || Boolean(inlineDownloadModelKey));
   const activeVideoSpecWarning = useMemo(() => {
     if (!videoSpecWarningEnabled || !selectedVideoModelOption) return null;
     if (selectedVideoModelOption.isHighSpecWarning) {
@@ -2114,6 +2131,38 @@ export const App: React.FC = () => {
 
   const handleGenerateVideo = useCallback(async () => {
     if (videoSubmitting) return;
+    if (
+      videoExecMode !== 'external_api' &&
+      videoCapsReady &&
+      selectedVideoModelOption &&
+      selectedVideoInstallInfo &&
+      selectedVideoInstallInfo.state !== 'installed'
+    ) {
+      const matchingCards = videoRecommendedModels.filter(
+        (m) => m.modelKey === selectedVideoModelOption.id
+      );
+      if (matchingCards.length > 0) {
+        setInlineDownloadModelKey(selectedVideoModelOption.id);
+        setVideoStatusNotice({
+          tone: 'info',
+          text:
+            selectedVideoInstallInfo.state === 'partial'
+              ? `${selectedVideoModelOption.label} 구성품이 일부 누락되어 있습니다. 아래에서 누락 파일을 내려받은 뒤 바로 생성해 주세요.`
+              : `${selectedVideoModelOption.label} 모델이 아직 설치되지 않았습니다. 아래에서 바로 내려받거나 모델허브에서 설치해 주세요.`,
+        });
+        window.setTimeout(() => {
+          videoDownloadListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 60);
+      } else {
+        void window.rona?.models.openModelHub({
+          tab: 'huggingface',
+          mode: 'video',
+          hfFilter: 'video',
+          query: resolveVideoModelHubQuery(selectedVideoModelOption, videoRecommendedModels),
+        });
+      }
+      return;
+    }
     const cleanPrompt = videoPrompt.trim();
     if (videoInputMode === 't2v' && !cleanPrompt) {
       setVideoStatusNotice({
@@ -2281,13 +2330,15 @@ export const App: React.FC = () => {
     }
   }, [
     activeVideoCapability.message,
-    selectedVideoModelOption?.id,
+    selectedVideoInstallInfo,
+    selectedVideoModelOption,
     selectedVideoVerifiedPreset.cfgScale,
     selectedVideoVerifiedPreset.fixedCfg,
     selectedVideoVerifiedPreset.fixedFps,
     selectedVideoVerifiedPreset.fixedSteps,
     selectedVideoVerifiedPreset.fps,
     selectedVideoVerifiedPreset.steps,
+    videoCapsReady,
     videoCfgScale,
     videoDurationSec,
     videoExecMode,
@@ -2298,6 +2349,7 @@ export const App: React.FC = () => {
     videoHeight,
     videoInitImage,
     videoInputMode,
+    videoRecommendedModels,
     videoModelPreset,
     videoNegativePrompt,
     videoPrompt,
@@ -2620,15 +2672,7 @@ export const App: React.FC = () => {
                   title={engineStatus?.sdActiveBackend || undefined}
                 >
                   {studioMode === 'video'
-                    ? `영상 모드 · ${activeVideoCapability.label} (${
-                        activeVideoCapability.status === 'ready'
-                          ? '준비됨'
-                          : activeVideoCapability.status === 'model_missing'
-                            ? '미설치'
-                            : activeVideoCapability.status === 'preparing'
-                              ? '준비 중'
-                              : '미연결'
-                      })`
+                    ? `영상 모드 · ${activeVideoCapability.label}`
                     : studio?.imageBackend === 'server'
                     ? serverSubtitle
                     : engineStatus?.sdRunning
@@ -2685,8 +2729,11 @@ export const App: React.FC = () => {
                             ) {
                               setVideoRecommendedModels(res.recommendedModels);
                             }
+                            setVideoCapsReady(true);
                           })
-                          .catch(() => undefined);
+                          .catch(() => {
+                            setVideoCapsReady(true);
+                          });
                       }
                     }}
                     className={`h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
@@ -2711,30 +2758,27 @@ export const App: React.FC = () => {
                   data-testid="header-video-model-select"
                   disabled={videoSubmitting}
                   value={selectedVideoModelOption?.id || ''}
-                  onChange={(e) => setVideoModelPreset(e.target.value)}
-                  className="w-full h-9 pl-7 pr-7 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold text-slate-900 dark:text-slate-100 truncate appearance-none cursor-pointer disabled:opacity-80 transition-colors"
-                >
-                  {activeVideoModels.map((opt) => {
-                    const info = resolveVideoModelInstallInfo(
-                      opt.id,
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setVideoModelPreset(nextId);
+                    const nextInfo = resolveVideoModelInstallInfo(
+                      nextId,
                       videoExecMode,
                       activeVideoCapability
                     );
-                    const suffix =
-                      videoExecMode === 'external_api'
-                        ? ''
-                        : info.state === 'installed'
-                          ? ' · 설치됨'
-                          : info.state === 'partial'
-                            ? ' · 일부 누락'
-                            : ' · 미설치';
-                    return (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                        {suffix}
-                      </option>
+                    setInlineDownloadModelKey(
+                      videoExecMode !== 'external_api' && videoCapsReady && nextInfo.state !== 'installed'
+                        ? nextId
+                        : null
                     );
-                  })}
+                  }}
+                  className="w-full h-9 pl-7 pr-7 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold text-slate-900 dark:text-slate-100 truncate appearance-none cursor-pointer disabled:opacity-80 transition-colors"
+                >
+                  {activeVideoModels.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
                 <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0 pointer-events-none absolute right-2.5" />
               </div>
@@ -2909,7 +2953,7 @@ export const App: React.FC = () => {
                   ) : (
                     <Info className="w-4 h-4 text-[#0EA5E9] dark:text-[#F472B6] shrink-0" />
                   )}
-                  <span className="text-xs font-bold">호환 · 권장 설정 안내</span>
+                  <span className="text-xs font-bold">권장 설정 안내</span>
                   {serverOntologyGuidance.architectureLabel && (
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/70 dark:bg-black/30 border border-current/15 truncate max-w-[160px]">
                       {serverOntologyGuidance.architectureLabel}
@@ -3524,15 +3568,15 @@ export const App: React.FC = () => {
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <span className="text-xs font-bold truncate">실행 모드</span>
-                        <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
-                          {activeVideoCapability.status === 'ready'
-                            ? '준비됨'
-                            : activeVideoCapability.status === 'preparing'
-                              ? '준비 중'
-                              : activeVideoCapability.status === 'model_missing'
-                                ? '미설치'
+                        {videoCapsReady && activeVideoCapability.status !== 'model_missing' && (
+                          <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
+                            {activeVideoCapability.status === 'ready'
+                              ? '준비됨'
+                              : activeVideoCapability.status === 'preparing'
+                                ? '준비 중'
                                 : '미연결'}
-                        </span>
+                          </span>
+                        )}
                       </div>
                       <div className="grid grid-cols-3 gap-1.5">
                         {(
@@ -3581,7 +3625,21 @@ export const App: React.FC = () => {
                               key={preset.id}
                               type="button"
                               data-testid={`video-model-chip-${preset.id}`}
-                              onClick={() => setVideoModelPreset(preset.id)}
+                              onClick={() => {
+                                setVideoModelPreset(preset.id);
+                                const nextInfo = resolveVideoModelInstallInfo(
+                                  preset.id,
+                                  videoExecMode,
+                                  activeVideoCapability
+                                );
+                                setInlineDownloadModelKey(
+                                  videoExecMode !== 'external_api' &&
+                                    videoCapsReady &&
+                                    nextInfo.state !== 'installed'
+                                    ? preset.id
+                                    : null
+                                );
+                              }}
                               className={`p-2.5 rounded-xl border text-left min-w-0 flex flex-col justify-between gap-1.5 transition-colors ${
                                 active
                                   ? 'border-[#29B6F6] bg-[#29B6F6]/12 text-slate-900 dark:border-[#F472B6] dark:bg-[#F472B6]/14 dark:text-slate-100'
@@ -3626,7 +3684,7 @@ export const App: React.FC = () => {
                               <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">
                                 {selectedVideoModelOption.label} 안내
                               </p>
-                              {videoExecMode !== 'external_api' && selectedVideoInstallInfo && (
+                              {videoCapsReady && videoExecMode !== 'external_api' && selectedVideoInstallInfo && (
                                 <span
                                   data-testid="selected-video-model-status-badge"
                                   className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 whitespace-nowrap ${
@@ -3640,7 +3698,7 @@ export const App: React.FC = () => {
                                   {selectedVideoInstallInfo.state === 'installed'
                                     ? '설치됨'
                                     : selectedVideoInstallInfo.state === 'partial'
-                                      ? `일부 누락 (${selectedVideoInstallInfo.installedRequiredCount}/${selectedVideoInstallInfo.totalRequiredCount})`
+                                      ? `일부 누락 ${selectedVideoInstallInfo.installedRequiredCount}/${selectedVideoInstallInfo.totalRequiredCount}`
                                       : '미설치'}
                                 </span>
                               )}
@@ -3679,7 +3737,7 @@ export const App: React.FC = () => {
                                 <span className="truncate">
                                   {installingVideoBundleKey === selectedVideoModelOption.id
                                     ? '누락 구성품 대기열 추가 중…'
-                                    : `누락 구성품 받기 (${selectedVideoInstallInfo.missingComponents.length}개)`}
+                                    : `누락 구성품 ${selectedVideoInstallInfo.missingComponents.length}개 받기`}
                                 </span>
                               </button>
                             )}
@@ -3700,7 +3758,7 @@ export const App: React.FC = () => {
                               >
                                 <Download className="w-3.5 h-3.5 shrink-0" />
                                 <span className="truncate">
-                                  T2V 첫 프레임 구성품 받기 (4개)
+                                  T2V 첫 프레임 구성품 4개 받기
                                 </span>
                               </button>
                             )}
@@ -3789,17 +3847,28 @@ export const App: React.FC = () => {
                       )}
 
                       {shouldShowVideoRecommendations && (
-                        <VideoModelRecommendations
-                          models={videoRecommendedModels}
-                          execMode={videoExecMode}
-                          capability={activeVideoCapability}
-                          specWarningEnabled={videoSpecWarningEnabled}
-                          installingModelKey={installingVideoBundleKey}
-                          onFindInModelHub={handleFindVideoModelInHub}
-                          onInstallBundle={(item) =>
-                            void handleInstallVideoModelBundle(item.modelKey)
-                          }
-                        />
+                        <div ref={videoDownloadListRef}>
+                          <VideoModelRecommendations
+                            models={
+                              inlineDownloadModelKey && inlineTargetDownloadModels.length > 0
+                                ? inlineTargetDownloadModels
+                                : videoRecommendedModels
+                            }
+                            headingOverride={
+                              inlineDownloadModelKey && selectedVideoModelOption
+                                ? `${selectedVideoModelOption.label} 다운로드`
+                                : undefined
+                            }
+                            execMode={videoExecMode}
+                            capability={activeVideoCapability}
+                            specWarningEnabled={videoSpecWarningEnabled}
+                            installingModelKey={installingVideoBundleKey}
+                            onFindInModelHub={handleFindVideoModelInHub}
+                            onInstallBundle={(item) =>
+                              void handleInstallVideoModelBundle(item.modelKey)
+                            }
+                          />
+                        </div>
                       )}
 
                       {videoExecMode === 'external_api' && (
@@ -4006,7 +4075,7 @@ export const App: React.FC = () => {
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">길이 (초)</label>
+                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">길이 · 초</label>
                         <NumericInput
                           min={1}
                           max={300}
@@ -4024,7 +4093,7 @@ export const App: React.FC = () => {
                       </div>
                       <div>
                         <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">
-                          FPS{selectedVideoVerifiedPreset.fixedFps ? ' (고정)' : ''}
+                          FPS{selectedVideoVerifiedPreset.fixedFps ? ' · 고정' : ''}
                         </label>
                         <NumericInput
                           min={1}
@@ -4062,8 +4131,8 @@ export const App: React.FC = () => {
                             className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 break-words tabular-nums"
                           >
                             실제 생성 예정: {sched.frames}프레임
-                            {typeof sched.chunks === 'number' ? ` (${sched.chunks}청크)` : ''} · 재생{' '}
-                            {sched.playbackSec.toFixed(1)}초 ({sched.effectiveFps}fps)
+                            {typeof sched.chunks === 'number' ? ` · ${sched.chunks}청크` : ''} · 재생{' '}
+                            {sched.playbackSec.toFixed(1)}초 · {sched.effectiveFps}fps
                           </p>
                           {showLongNotice && (
                             <p
@@ -4080,12 +4149,14 @@ export const App: React.FC = () => {
                     <div className="grid grid-cols-3 gap-2.5 text-xs">
                       <div>
                         <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">
-                          {selectedVideoVerifiedPreset.fixedSteps ? '단계 (고정)' : '스텝'}
+                          {selectedVideoVerifiedPreset.fixedSteps ? '단계 · 고정' : '스텝'}
                         </label>
                         <NumericInput
                           min={1}
                           max={100}
                           fallbackOnEmpty={selectedVideoVerifiedPreset.steps}
+                          placeholder={String(selectedVideoVerifiedPreset.steps)}
+                          allowEmptyDisplay={(selectedVideoModelOption?.id || videoModelPreset) === 'neodragon'}
                           commitOnBlurOnly
                           commitRef={videoStepsCommitRef}
                           disabled={Boolean(selectedVideoVerifiedPreset.fixedSteps)}
@@ -4095,23 +4166,25 @@ export const App: React.FC = () => {
                             setVideoSteps(val);
                             recordVideoManualOverride({ steps: val });
                           }}
-                          className={`w-full h-9 px-2.5 disabled:opacity-55 ${inputSurfaceCls}`}
+                          className={`w-full h-9 px-2.5 placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
                         {selectedVideoVerifiedPreset.fixedSteps && (
                           <span className="text-[10px] text-slate-400 dark:text-slate-500 block mt-0.5 leading-tight">
-                            고정 3단계 (단계당 1회 증류 추론)
+                            고정 3단계 · 단계당 1회 추론
                           </span>
                         )}
                       </div>
                       <div>
                         <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">
-                          CFG{selectedVideoVerifiedPreset.fixedCfg ? ' (고정)' : ''}
+                          CFG{selectedVideoVerifiedPreset.fixedCfg ? ' · 고정' : ''}
                         </label>
                         <NumericInput
                           min={1}
                           max={20}
                           allowFloat
                           fallbackOnEmpty={selectedVideoVerifiedPreset.cfgScale}
+                          placeholder={String(selectedVideoVerifiedPreset.cfgScale)}
+                          allowEmptyDisplay={(selectedVideoModelOption?.id || videoModelPreset) === 'neodragon'}
                           commitOnBlurOnly
                           commitRef={videoCfgCommitRef}
                           disabled={Boolean(selectedVideoVerifiedPreset.fixedCfg)}
@@ -4121,13 +4194,11 @@ export const App: React.FC = () => {
                             setVideoCfgScale(val);
                             recordVideoManualOverride({ cfgScale: val });
                           }}
-                          className={`w-full h-9 px-2.5 disabled:opacity-55 ${inputSurfaceCls}`}
+                          className={`w-full h-9 px-2.5 placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
                         {selectedVideoVerifiedPreset.fixedCfg && (
                           <span className="text-[10px] text-slate-400 dark:text-slate-500 block mt-0.5 leading-tight">
-                            {(selectedVideoModelOption?.id || videoModelPreset) === 'neodragon'
-                              ? '증류 고정 (미사용)'
-                              : 'CFG 증류 고정 (1.0)'}
+                            CFG 1.0 고정
                           </span>
                         )}
                       </div>

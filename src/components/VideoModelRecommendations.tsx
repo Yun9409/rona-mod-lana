@@ -13,6 +13,7 @@ interface VideoModelRecommendationsProps {
   capability?: RonaVideoBackendCapability | null;
   specWarningEnabled: boolean;
   installingModelKey?: string | null;
+  headingOverride?: string;
   onFindInModelHub: (item: RonaVideoRecommendedModel) => void;
   onInstallBundle?: (item: RonaVideoRecommendedModel) => void;
 }
@@ -23,6 +24,7 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
   capability,
   specWarningEnabled,
   installingModelKey,
+  headingOverride,
   onFindInModelHub,
   onInstallBundle,
 }) => {
@@ -37,7 +39,7 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
         <div className="min-w-0 flex-1">
           <p className="text-xs font-bold flex items-center gap-1.5 min-w-0">
             <Sparkles className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-            <span className="truncate">추천 영상 모델</span>
+            <span className="truncate">{headingOverride || '추천 영상 모델'}</span>
           </p>
           <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words mt-0.5">
             {execMode === 'local'
@@ -169,7 +171,9 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
                           {busy
                             ? '추가 중…'
                             : state === 'partial'
-                              ? `누락 받기${missingCount > 0 ? ` (${missingCount})` : ''}`
+                              ? missingCount > 0
+                                ? `누락 ${missingCount}개 받기`
+                                : '누락 받기'
                               : '필수 묶음 받기'}
                         </span>
                       </>
