@@ -125,6 +125,9 @@ import moduleManifest from '../manifest.json';
 type StudioTab = 'generate' | 'presets_lora' | 'engine';
 type StudioMode = 'image' | 'video';
 
+// 영상 모드 잠정 중단·아카이브 플래그 (향후 재활성화 시 true로 전환)
+export const VIDEO_MODE_ENABLED = false;
+
 const ONTOLOGY_ADVICE_STORAGE_KEY = 'lana_ontology_advice_enabled_v1';
 
 const VIDEO_ASPECT_PRESETS = [
@@ -598,6 +601,7 @@ const LanaSdLogViewer: React.FC<{
 export const App: React.FC = () => {
   const [tab, setTab] = useState<StudioTab>('generate');
   const [studioMode, setStudioMode] = useState<StudioMode>('image');
+  const activeStudioMode: StudioMode = VIDEO_MODE_ENABLED ? studioMode : 'image';
   const [studio, setStudio] = useState<RonaSdStudioSnapshot | null>(null);
   const [engineStatus, setEngineStatus] = useState<RonaEngineStatusSnapshot | null>(null);
   const [backends, setBackends] = useState<RonaImageBackendInfo[]>([]);
@@ -625,7 +629,7 @@ export const App: React.FC = () => {
   const [videoSeed, setVideoSeed] = useState(-1);
   const [videoManualOverrides, setVideoManualOverrides] = useState<
     Record<string, VideoManualOverrideFields>
-  >(() => loadVideoManualOverrides());
+  >(() => (VIDEO_MODE_ENABLED ? loadVideoManualOverrides() : {}));
   const [videoInputModeManual, setVideoInputModeManual] = useState(false);
   const [installingVideoBundleKey, setInstallingVideoBundleKey] = useState<string | null>(null);
   const prevVideoInstalledSetRef = useRef<Set<string>>(new Set());
@@ -641,7 +645,7 @@ export const App: React.FC = () => {
     RonaVideoRecommendedModel[]
   >([...DEFAULT_RECOMMENDED_VIDEO_MODELS]);
   const [videoSpecWarningEnabled, setVideoSpecWarningEnabled] = useState<boolean>(
-    () => loadLocalVideoSpecWarningPref() ?? true
+    () => (VIDEO_MODE_ENABLED ? loadLocalVideoSpecWarningPref() ?? true : true)
   );
   const [videoSubmitting, setVideoSubmitting] = useState(false);
   const [videoGenStartedAt, setVideoGenStartedAt] = useState(0);
@@ -822,8 +826,12 @@ export const App: React.FC = () => {
           window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
           window.rona.storage.get<Record<string, RonaLoraMetadataEntry>>(LORA_EXT_META_STORAGE_KEY),
           window.rona.storage.get<boolean>(ONTOLOGY_ADVICE_STORAGE_KEY).catch(() => null),
-          window.rona.storage.get<boolean>(VIDEO_SPEC_WARNING_STORAGE_KEY).catch(() => null),
-          window.rona.videos?.getCapabilities?.().catch(() => null) ?? Promise.resolve(null),
+          VIDEO_MODE_ENABLED
+            ? window.rona.storage.get<boolean>(VIDEO_SPEC_WARNING_STORAGE_KEY).catch(() => null)
+            : Promise.resolve(null),
+          VIDEO_MODE_ENABLED
+            ? window.rona.videos?.getCapabilities?.().catch(() => null) ?? Promise.resolve(null)
+            : Promise.resolve(null),
         ]);
         document.documentElement.classList.toggle('dark', info.theme === 'dark');
         setStudio(snap);
@@ -838,25 +846,27 @@ export const App: React.FC = () => {
         } else {
           setOntologyAdviceEnabled(true);
         }
-        const initialSpecWarning = resolveInitialVideoSpecWarningPref(savedVideoSpecWarningPref);
-        setVideoSpecWarningEnabled(initialSpecWarning);
-        saveLocalVideoSpecWarningPref(initialSpecWarning);
-        if (videoCaps?.backends && Array.isArray(videoCaps.backends)) {
-          setVideoCapabilities(videoCaps.backends);
-          const localCap = videoCaps.backends.find((b) => b.mode === 'local');
-          const localDetected = localCap?.detectedModels || [];
-          const prevInstalled = prevVideoInstalledSetRef.current;
-          const newlyInstalled = localDetected.find((k) => !prevInstalled.has(k));
-          prevVideoInstalledSetRef.current = new Set(localDetected);
-          setVideoModelPreset((prev) =>
-            newlyInstalled
-              ? newlyInstalled
-              : resolvePreferredVideoModelPreset('local', localDetected, prev, localCap)
-          );
-        }
-        setVideoCapsReady(true);
-        if (Array.isArray(videoCaps?.recommendedModels) && videoCaps.recommendedModels.length > 0) {
-          setVideoRecommendedModels(videoCaps.recommendedModels);
+        if (VIDEO_MODE_ENABLED) {
+          const initialSpecWarning = resolveInitialVideoSpecWarningPref(savedVideoSpecWarningPref);
+          setVideoSpecWarningEnabled(initialSpecWarning);
+          saveLocalVideoSpecWarningPref(initialSpecWarning);
+          if (videoCaps?.backends && Array.isArray(videoCaps.backends)) {
+            setVideoCapabilities(videoCaps.backends);
+            const localCap = videoCaps.backends.find((b) => b.mode === 'local');
+            const localDetected = localCap?.detectedModels || [];
+            const prevInstalled = prevVideoInstalledSetRef.current;
+            const newlyInstalled = localDetected.find((k) => !prevInstalled.has(k));
+            prevVideoInstalledSetRef.current = new Set(localDetected);
+            setVideoModelPreset((prev) =>
+              newlyInstalled
+                ? newlyInstalled
+                : resolvePreferredVideoModelPreset('local', localDetected, prev, localCap)
+            );
+          }
+          setVideoCapsReady(true);
+          if (Array.isArray(videoCaps?.recommendedModels) && videoCaps.recommendedModels.length > 0) {
+            setVideoRecommendedModels(videoCaps.recommendedModels);
+          }
         }
         setEngineStatus(st);
         setBackends(bks || []);
@@ -1933,6 +1943,7 @@ export const App: React.FC = () => {
   // Automatically apply verified safe defaults whenever the selected video model or mode changes,
   // preserving only fields the user explicitly overrode for that model.
   useEffect(() => {
+    if (!VIDEO_MODE_ENABLED) return;
     const modelId = selectedVideoModelOption?.id || videoModelPreset;
     if (!modelId) return;
     const key = buildVideoPresetOverrideKey(videoExecMode, modelId);
@@ -2130,7 +2141,7 @@ export const App: React.FC = () => {
   }, [selectedVideoModelOption, videoExecMode, videoSpecWarningEnabled]);
 
   const handleGenerateVideo = useCallback(async () => {
-    if (videoSubmitting) return;
+    if (!VIDEO_MODE_ENABLED || videoSubmitting) return;
     if (
       videoExecMode !== 'external_api' &&
       videoCapsReady &&
@@ -2671,7 +2682,7 @@ export const App: React.FC = () => {
                   className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
                   title={engineStatus?.sdActiveBackend || undefined}
                 >
-                  {studioMode === 'video'
+                  {activeStudioMode === 'video'
                     ? `영상 모드 · ${activeVideoCapability.label}`
                     : studio?.imageBackend === 'server'
                     ? serverSubtitle
@@ -2686,71 +2697,73 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            <div
-              role="tablist"
-              aria-label="이미지 및 영상 모드 전환"
-              className="grid grid-cols-2 p-0.5 rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/12 shrink-0"
-            >
-              {(
-                [
-                  { id: 'image', label: '이미지' },
-                  { id: 'video', label: '영상' },
-                ] as const
-              ).map((item) => {
-                const active = studioMode === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      setStudioMode(item.id);
-                      if (item.id === 'video') {
-                        setTab('generate');
-                        setModelPickerOpen(false);
-                        void window.rona?.videos
-                          ?.getCapabilities?.()
-                          .then((res) => {
-                            if (res?.backends) {
-                              setVideoCapabilities(res.backends);
-                              const cap = res.backends.find((b) => b.mode === videoExecMode);
-                              setVideoModelPreset((prev) =>
-                                resolvePreferredVideoModelPreset(
-                                  videoExecMode,
-                                  cap?.detectedModels || [],
-                                  prev
-                                )
-                              );
-                            }
-                            if (
-                              Array.isArray(res?.recommendedModels) &&
-                              res.recommendedModels.length > 0
-                            ) {
-                              setVideoRecommendedModels(res.recommendedModels);
-                            }
-                            setVideoCapsReady(true);
-                          })
-                          .catch(() => {
-                            setVideoCapsReady(true);
-                          });
-                      }
-                    }}
-                    className={`h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714] shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-[#F1F5F9]'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </div>
+            {VIDEO_MODE_ENABLED && (
+              <div
+                role="tablist"
+                aria-label="이미지 및 영상 모드 전환"
+                className="grid grid-cols-2 p-0.5 rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/12 shrink-0"
+              >
+                {(
+                  [
+                    { id: 'image', label: '이미지' },
+                    { id: 'video', label: '영상' },
+                  ] as const
+                ).map((item) => {
+                  const active = activeStudioMode === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setStudioMode(item.id);
+                        if (item.id === 'video') {
+                          setTab('generate');
+                          setModelPickerOpen(false);
+                          void window.rona?.videos
+                            ?.getCapabilities?.()
+                            .then((res) => {
+                              if (res?.backends) {
+                                setVideoCapabilities(res.backends);
+                                const cap = res.backends.find((b) => b.mode === videoExecMode);
+                                setVideoModelPreset((prev) =>
+                                  resolvePreferredVideoModelPreset(
+                                    videoExecMode,
+                                    cap?.detectedModels || [],
+                                    prev
+                                  )
+                                );
+                              }
+                              if (
+                                Array.isArray(res?.recommendedModels) &&
+                                res.recommendedModels.length > 0
+                              ) {
+                                setVideoRecommendedModels(res.recommendedModels);
+                              }
+                              setVideoCapsReady(true);
+                            })
+                            .catch(() => {
+                              setVideoCapsReady(true);
+                            });
+                        }
+                      }}
+                      className={`h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
+                        active
+                          ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714] shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-[#F1F5F9]'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0 shrink-0">
-            {studioMode === 'video' ? (
+            {activeStudioMode === 'video' ? (
               <div className="relative flex items-center min-w-0 flex-1 sm:flex-initial sm:max-w-[210px]">
                 <Film className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0 pointer-events-none absolute left-2.5" />
                 <select
@@ -2828,9 +2841,9 @@ export const App: React.FC = () => {
               </button>
             )}
 
-            {!(studioMode === 'video' ? videoSubmitting : generating) && (
+            {!(activeStudioMode === 'video' ? videoSubmitting : generating) && (
               <>
-                {studioMode === 'image' && (
+                {activeStudioMode === 'image' && (
                   <button
                     type="button"
                     onClick={() => void handleOpenModelConfig()}
@@ -2846,7 +2859,7 @@ export const App: React.FC = () => {
                   type="button"
                   onClick={() =>
                     void window.rona?.models.openModelHub(
-                      studioMode === 'video'
+                      activeStudioMode === 'video'
                         ? { tab: 'huggingface', mode: 'video', hfFilter: 'video' }
                         : { tab: 'huggingface', mode: 'image' }
                     )
@@ -2935,7 +2948,7 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {studioMode === 'image' &&
+        {activeStudioMode === 'image' &&
           studio?.imageBackend === 'server' &&
           ontologyAdviceEnabled &&
           (serverOntologyGuidance.advisories.length > 0 || serverOntologyGuidance.recommendedApply) && (
@@ -3021,7 +3034,7 @@ export const App: React.FC = () => {
             {/* Top on mobile / Right on desktop: 1:1 Empty Preview Box, Live Preview & Primary Generate Action */}
             <div className="order-first lg:order-last lg:col-span-5 space-y-4">
               <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
-                {studioMode === 'video' ? (
+                {activeStudioMode === 'video' ? (
                   videoResult?.videoUrl && !videoSubmitting ? (
                     <div className="space-y-2.5 min-w-0" data-testid="video-result-player">
                       <div
@@ -3383,12 +3396,12 @@ export const App: React.FC = () => {
 
                 {/* SD / Video engine diagnostics viewer (collapsed by default; polls while opened and refreshes on completion) */}
                 <LanaSdLogViewer
-                  progress={studioMode === 'video' ? videoProgress : progress}
-                  generating={studioMode === 'video' ? videoSubmitting : generating}
+                  progress={activeStudioMode === 'video' ? videoProgress : progress}
+                  generating={activeStudioMode === 'video' ? videoSubmitting : generating}
                 />
 
                 {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
-                {studioMode === 'image' && !generating && latestResult && (
+                {activeStudioMode === 'image' && !generating && latestResult && (
                   <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[11px] space-y-1">
                     <div className="flex items-center justify-between gap-2 font-semibold">
                       <span className="flex items-center gap-1.5 text-[#0EA5E9] dark:text-[#F472B6] tabular-nums">
@@ -3432,7 +3445,7 @@ export const App: React.FC = () => {
               </section>
 
               {/* Primary Generate / Cancel Action (between Preview/SD Logs and Positive Prompt) */}
-              {studioMode === 'video' ? (
+              {activeStudioMode === 'video' ? (
                 videoSubmitting ? (
                   <button
                     type="button"
@@ -3491,7 +3504,7 @@ export const App: React.FC = () => {
 
             {/* Bottom on mobile / Left on desktop: Prompt & Sampling Controls */}
             <div className="order-last lg:order-first lg:col-span-7 space-y-4">
-              {studioMode === 'video' ? (
+              {activeStudioMode === 'video' ? (
                 <>
                   {videoStatusNotice && (
                     <div
