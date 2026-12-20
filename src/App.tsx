@@ -255,7 +255,7 @@ function resolveLanaProgressPresentation(
         : 0;
   const isTeStage = /TE 인코딩|텍스트 인코더|프롬프트 인코딩|참조 이미지 조건|conditioning/i.test(rawPhase);
   const isVaeStage =
-    !isTeStage && /vae|타일|최종.*png|이미지 복원|업스케일/i.test(rawPhase);
+    !isTeStage && /vae|타일|png|이미지 복원|업스케일/i.test(rawPhase);
   const rawStepMatch = !isTeStage && !isVaeStage ? rawPhase.match(/(\d+)\s*\/\s*(\d+)/) : null;
   const parsedStepFromPhase = rawStepMatch ? Number(rawStepMatch[1]) : 0;
   const parsedTotalFromPhase = rawStepMatch ? Number(rawStepMatch[2]) : 0;
@@ -1636,41 +1636,93 @@ export const App: React.FC = () => {
     [videoCapabilities]
   );
 
-  const handlePickVideoReferenceImage = useCallback(async () => {
-    const picked = await window.rona?.gallery
-      .pick({ title: '영상 참조 이미지 선택' })
-      .catch(() => null);
-    if (!picked?.dataUrl) return;
-    const srcW = picked.width || 0;
-    const srcH = picked.height || 0;
-    const applyWithDims = (w: number, h: number) => {
-      setVideoInitImage(picked.dataUrl);
+  const applyVideoReferenceImage = useCallback(
+    (dataUrl: string, dims: { width: number; height: number }) => {
+      const cleanUrl = (dataUrl || '').trim();
+      if (!cleanUrl) {
+        setVideoStatusNotice({
+          tone: 'warning',
+          text: '선택한 참조 이미지를 불러올 수 없습니다. 다른 이미지를 선택해 주세요.',
+        });
+        return;
+      }
+      setVideoInitImage(cleanUrl);
+      setVideoResult(null);
+      setVideoStatusNotice(null);
       setVideoFraming((prev) => {
         const next: VideoFramingState = {
           ...prev,
-          sourceWidth: w,
-          sourceHeight: h,
+          sourceWidth: dims.width,
+          sourceHeight: dims.height,
           panX: 0,
           panY: 0,
           zoom: 1,
         };
-        if (next.fitMode === 'match_source' && w > 0 && h > 0) {
-          const matched = computeMatchedVideoDimensions(w, h);
+        if (next.fitMode === 'match_source' && dims.width > 0 && dims.height > 0) {
+          const matched = computeMatchedVideoDimensions(dims.width, dims.height);
           setVideoWidth(matched.width);
           setVideoHeight(matched.height);
         }
         return next;
       });
-    };
+    },
+    []
+  );
+
+  const handlePickVideoReferenceImage = useCallback(async () => {
+    if (!window.rona?.gallery?.pick) {
+      setVideoStatusNotice({
+        tone: 'warning',
+        text: '갤러리 선택 기능을 사용할 수 없습니다. 기기 파일 열기를 이용해 주세요.',
+      });
+      return;
+    }
+    let picked: Awaited<ReturnType<NonNullable<typeof window.rona>['gallery']['pick']>> = null;
+    try {
+      picked = await window.rona.gallery.pick({ title: '영상 참조 이미지 선택' });
+    } catch (err) {
+      setVideoStatusNotice({
+        tone: 'warning',
+        text:
+          err instanceof Error && err.message
+            ? `갤러리에서 이미지를 불러오지 못했습니다: ${err.message}`
+            : '갤러리에서 이미지를 불러오지 못했습니다. 다시 시도해 주세요.',
+      });
+      return;
+    }
+    if (!picked) return;
+    const candidateUrl = (picked.dataUrl || picked.thumbnailDataUrl || '').trim();
+    if (!candidateUrl) {
+      setVideoStatusNotice({
+        tone: 'warning',
+        text: '선택한 이미지 데이터를 불러오지 못했습니다. 다른 이미지나 기기 파일을 선택해 주세요.',
+      });
+      return;
+    }
+    const srcW = picked.width || 0;
+    const srcH = picked.height || 0;
     if (srcW > 0 && srcH > 0) {
-      applyWithDims(srcW, srcH);
+      applyVideoReferenceImage(candidateUrl, { width: srcW, height: srcH });
       return;
     }
     const img = new Image();
-    img.onload = () => applyWithDims(img.naturalWidth || 0, img.naturalHeight || 0);
-    img.onerror = () => applyWithDims(0, 0);
-    img.src = picked.dataUrl;
-  }, []);
+    if (/^https?:\/\//i.test(candidateUrl)) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      applyVideoReferenceImage(candidateUrl, {
+        width: img.naturalWidth || 0,
+        height: img.naturalHeight || 0,
+      });
+    };
+    img.onerror = () => {
+      setVideoStatusNotice({
+        tone: 'warning',
+        text: '선택한 이미지를 표시할 수 없습니다. 기기 파일 열기로 PNG 또는 JPG 이미지를 선택해 주세요.',
+      });
+    };
+    img.src = candidateUrl;
+  }, [applyVideoReferenceImage]);
 
   const activeVideoCapability = useMemo<RonaVideoBackendCapability>(() => {
     const found = videoCapabilities.find((b) => b.mode === videoExecMode);
@@ -2237,6 +2289,7 @@ export const App: React.FC = () => {
                       setStudioMode(item.id);
                       if (item.id === 'video') {
                         setTab('generate');
+                        setModelPickerOpen(false);
                         void window.rona?.videos
                           ?.getCapabilities?.()
                           .then((res) => {
@@ -2275,65 +2328,97 @@ export const App: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0 shrink-0">
-            <button
-              type="button"
-              disabled={generating}
-              onClick={() => {
-                if (!generating) setModelPickerOpen(true);
-              }}
-              className={`h-9 px-2.5 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial sm:max-w-[200px] transition-colors ${
-                generating ? 'opacity-80 cursor-default' : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6]'
-              }`}
-            >
-              <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-              <span className="min-w-0 flex-1 text-left truncate">
-                {studio?.imageBackend === 'server'
-                  ? serverSelectedMain?.displayName || 'PC 서버 모델 선택'
-                  : studio?.imageBackend !== 'sd'
-                  ? studio?.imageBackend?.toUpperCase()
-                  : selectedModel?.name || '모델 선택'}
-              </span>
-              {studio?.imageBackend === 'sd' &&
-                selectedModel &&
-                (() => {
-                  const sv =
-                    normalizeModelVariantTag(selectedModel.modelVariant) ||
-                    inferModelVariantTag({
-                      name: selectedModel.name,
-                      filePath: selectedModel.ditModelPath || selectedModel.checkpointPath,
-                      tags: selectedModel.tags,
-                    });
-                  return sv ? (
-                    <span
-                      className={`px-1 py-0.2 rounded text-[9px] font-mono font-bold uppercase shrink-0 ${
-                        sv === 'sft'
-                          ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                          : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
-                      }`}
-                    >
-                      {sv}
-                    </span>
-                  ) : null;
-                })()}
-              {!generating && <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />}
-            </button>
-
-            {!generating && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleOpenModelConfig()}
-                  className="h-9 px-2.5 rounded-xl border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 whitespace-nowrap transition-colors"
-                  title="모델 설정"
+            {studioMode === 'video' ? (
+              <div className="relative flex items-center min-w-0 flex-1 sm:flex-initial sm:max-w-[210px]">
+                <Film className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0 pointer-events-none absolute left-2.5" />
+                <select
+                  aria-label="영상 모델 선택"
+                  data-testid="header-video-model-select"
+                  disabled={videoSubmitting}
+                  value={selectedVideoModelOption?.id || ''}
+                  onChange={(e) => setVideoModelPreset(e.target.value)}
+                  className="w-full h-9 pl-7 pr-7 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold text-slate-900 dark:text-slate-100 truncate appearance-none cursor-pointer disabled:opacity-80 transition-colors"
                 >
-                  <Sliders className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-                  <span>모델 설정</span>
-                </button>
+                  {activeVideoModels.map((opt) => {
+                    const installed =
+                      videoExecMode !== 'external_api' && detectedVideoModels.includes(opt.id);
+                    return (
+                      <option key={opt.id} value={opt.id}>
+                        {installed ? `${opt.label} · 설치됨` : opt.label}
+                      </option>
+                    );
+                  })}
+                </select>
+                <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0 pointer-events-none absolute right-2.5" />
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={generating}
+                data-testid="header-image-model-btn"
+                onClick={() => {
+                  if (!generating) setModelPickerOpen(true);
+                }}
+                className={`h-9 px-2.5 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial sm:max-w-[200px] transition-colors ${
+                  generating ? 'opacity-80 cursor-default' : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6]'
+                }`}
+              >
+                <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                <span className="min-w-0 flex-1 text-left truncate">
+                  {studio?.imageBackend === 'server'
+                    ? serverSelectedMain?.displayName || 'PC 서버 모델 선택'
+                    : studio?.imageBackend !== 'sd'
+                    ? studio?.imageBackend?.toUpperCase()
+                    : selectedModel?.name || '모델 선택'}
+                </span>
+                {studio?.imageBackend === 'sd' &&
+                  selectedModel &&
+                  (() => {
+                    const sv =
+                      normalizeModelVariantTag(selectedModel.modelVariant) ||
+                      inferModelVariantTag({
+                        name: selectedModel.name,
+                        filePath: selectedModel.ditModelPath || selectedModel.checkpointPath,
+                        tags: selectedModel.tags,
+                      });
+                    return sv ? (
+                      <span
+                        className={`px-1 py-0.2 rounded text-[9px] font-mono font-bold uppercase shrink-0 ${
+                          sv === 'sft'
+                            ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                            : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                        }`}
+                      >
+                        {sv}
+                      </span>
+                    ) : null;
+                  })()}
+                {!generating && <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />}
+              </button>
+            )}
+
+            {!(studioMode === 'video' ? videoSubmitting : generating) && (
+              <>
+                {studioMode === 'image' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenModelConfig()}
+                    className="h-9 px-2.5 rounded-xl border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+                    title="모델 설정"
+                  >
+                    <Sliders className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                    <span>모델 설정</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
                   onClick={() =>
-                    void window.rona?.models.openModelHub({ tab: 'huggingface', mode: 'image' })
+                    void window.rona?.models.openModelHub(
+                      studioMode === 'video'
+                        ? { tab: 'huggingface', mode: 'video', hfFilter: 'video' }
+                        : { tab: 'huggingface', mode: 'image' }
+                    )
                   }
                   className="h-9 w-9 sm:w-auto sm:px-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 transition-colors"
                   title="모델 허브 열기"
@@ -2596,10 +2681,21 @@ export const App: React.FC = () => {
                         type="button"
                         disabled={videoSubmitting}
                         onClick={() => {
-                          if (!videoSubmitting) void window.rona?.gallery.open();
+                          if (videoSubmitting) return;
+                          if (videoInputMode === 'i2v') {
+                            void handlePickVideoReferenceImage();
+                          } else {
+                            void window.rona?.gallery.open();
+                          }
                         }}
-                        aria-label="통합 갤러리 열기"
-                        title={videoSubmitting ? undefined : '탭하여 통합 갤러리로 이동'}
+                        aria-label={videoInputMode === 'i2v' ? '참조 이미지 선택' : '통합 갤러리 열기'}
+                        title={
+                          videoSubmitting
+                            ? undefined
+                            : videoInputMode === 'i2v'
+                              ? '탭하여 참조 이미지 선택'
+                              : '탭하여 통합 갤러리로 이동'
+                        }
                         className="aspect-square w-full max-w-[232px] sm:max-w-[256px] mx-auto rounded-3xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 hover:border-[#0EA5E9] dark:hover:border-[#F472B6] p-4 flex flex-col items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#29B6F6] dark:focus-visible:ring-[#F472B6] cursor-pointer disabled:opacity-90"
                       >
                         <img
@@ -3195,27 +3291,10 @@ export const App: React.FC = () => {
                           outputHeight={videoHeight}
                           framing={videoFraming}
                           onPickFromGallery={() => void handlePickVideoReferenceImage()}
-                          onSelectImageDataUrl={(dataUrl, dims) => {
-                            setVideoInitImage(dataUrl);
-                            setVideoFraming((prev) => {
-                              const next: VideoFramingState = {
-                                ...prev,
-                                sourceWidth: dims.width,
-                                sourceHeight: dims.height,
-                                panX: 0,
-                                panY: 0,
-                                zoom: 1,
-                              };
-                              if (next.fitMode === 'match_source' && dims.width > 0 && dims.height > 0) {
-                                const matched = computeMatchedVideoDimensions(dims.width, dims.height);
-                                setVideoWidth(matched.width);
-                                setVideoHeight(matched.height);
-                              }
-                              return next;
-                            });
-                          }}
+                          onSelectImageDataUrl={applyVideoReferenceImage}
                           onClearImage={() => {
                             setVideoInitImage('');
+                            setVideoResult(null);
                             setVideoFraming(DEFAULT_VIDEO_FRAMING);
                           }}
                           onChangeFraming={setVideoFraming}
@@ -3223,6 +3302,12 @@ export const App: React.FC = () => {
                             setVideoWidth(dims.width);
                             setVideoHeight(dims.height);
                           }}
+                          onError={(msg) =>
+                            setVideoStatusNotice({
+                              tone: 'warning',
+                              text: msg,
+                            })
+                          }
                         />
                       )}
                     </div>

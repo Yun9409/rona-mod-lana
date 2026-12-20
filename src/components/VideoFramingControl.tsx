@@ -75,15 +75,19 @@ export async function renderFramedInitImage(
 
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
+    if (/^https?:\/\//i.test(imageDataUrl)) {
+      el.crossOrigin = 'anonymous';
+    }
     el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('참조 이미지를 불러오지 못했습니다.'));
+    el.onerror = () =>
+      reject(new Error('참조 이미지를 불러오지 못했습니다. PNG, JPG 또는 WebP 이미지를 다시 선택해 주세요.'));
     el.src = imageDataUrl;
   });
 
-  const srcW = img.naturalWidth || framing.sourceWidth || safeW;
-  const srcH = img.naturalHeight || framing.sourceHeight || safeH;
+  const srcW = img.naturalWidth || framing.sourceWidth || 0;
+  const srcH = img.naturalHeight || framing.sourceHeight || 0;
   if (srcW <= 0 || srcH <= 0) {
-    return { dataUrl: imageDataUrl, width: safeW, height: safeH };
+    throw new Error('참조 이미지 크기를 확인할 수 없습니다. 다른 이미지를 선택해 주세요.');
   }
 
   let outW = safeW;
@@ -135,11 +139,84 @@ export async function renderFramedInitImage(
     ctx.drawImage(img, 0, 0, outW, outH);
   }
 
-  return {
-    dataUrl: canvas.toDataURL('image/png'),
-    width: outW,
-    height: outH,
-  };
+  try {
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      width: outW,
+      height: outH,
+    };
+  } catch {
+    if (imageDataUrl.startsWith('data:image/')) {
+      return { dataUrl: imageDataUrl, width: outW, height: outH };
+    }
+    throw new Error('참조 이미지를 변환하지 못했습니다. 기기 파일로 다시 선택해 주세요.');
+  }
+}
+
+const MAX_INIT_IMAGE_EDGE = 2048;
+const IMAGE_FILE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
+
+export async function readAndNormalizeImageFile(
+  file: File
+): Promise<{ dataUrl: string; width: number; height: number }> {
+  const mime = (file.type || '').toLowerCase();
+  if (mime && !mime.startsWith('image/') && !IMAGE_FILE_EXT_RE.test(file.name || '')) {
+    throw new Error('이미지 파일만 선택할 수 있습니다.');
+  }
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) {
+        reject(new Error('선택한 이미지 파일을 읽지 못했습니다.'));
+        return;
+      }
+      resolve(result);
+    };
+    reader.onerror = () =>
+      reject(new Error('이미지 파일을 읽는 중 오류가 발생했습니다. 파일 접근 권한을 확인해 주세요.'));
+    reader.onabort = () => reject(new Error('이미지 파일 읽기가 중단되었습니다.'));
+    reader.readAsDataURL(file);
+  });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () =>
+      reject(new Error('지원하지 않는 이미지 형식이거나 파일이 손상되었습니다. PNG, JPG 또는 WebP 이미지를 선택해 주세요.'));
+    el.src = rawDataUrl;
+  });
+
+  const natW = img.naturalWidth || 0;
+  const natH = img.naturalHeight || 0;
+  if (natW <= 0 || natH <= 0) {
+    throw new Error('이미지 크기를 확인할 수 없습니다. 다른 이미지를 선택해 주세요.');
+  }
+
+  if (natW <= MAX_INIT_IMAGE_EDGE && natH <= MAX_INIT_IMAGE_EDGE && rawDataUrl.startsWith('data:image/')) {
+    return { dataUrl: rawDataUrl, width: natW, height: natH };
+  }
+
+  const scale = Math.min(1, MAX_INIT_IMAGE_EDGE / Math.max(natW, natH));
+  const outW = Math.max(1, Math.round(natW * scale));
+  const outH = Math.max(1, Math.round(natH * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return { dataUrl: rawDataUrl, width: natW, height: natH };
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, outW, outH);
+  try {
+    const usePng = mime === 'image/png' || mime === 'image/webp';
+    const dataUrl = usePng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.92);
+    return { dataUrl, width: outW, height: outH };
+  } catch {
+    return { dataUrl: rawDataUrl, width: natW, height: natH };
+  }
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -319,6 +396,7 @@ interface VideoFramingControlProps {
   onClearImage: () => void;
   onChangeFraming: (next: VideoFramingState) => void;
   onApplyMatchedDimensions: (dims: { width: number; height: number }) => void;
+  onError?: (message: string) => void;
 }
 
 export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
@@ -331,30 +409,64 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
   onClearImage,
   onChangeFraming,
   onApplyMatchedDimensions,
+  onError,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  const handleSelectedFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    try {
+      const normalized = await readAndNormalizeImageFile(file);
+      onSelectImageDataUrl(normalized.dataUrl, {
+        width: normalized.width,
+        height: normalized.height,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : '참조 이미지를 불러오지 못했습니다. 다른 이미지를 선택해 주세요.';
+      onError?.(msg);
+    }
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+    const input = e.currentTarget;
+    const file = input.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) return;
-      const img = new Image();
-      img.onload = () => {
-        onSelectImageDataUrl(dataUrl, {
-          width: img.naturalWidth || 0,
-          height: img.naturalHeight || 0,
-        });
-      };
-      img.onerror = () => {
-        onSelectImageDataUrl(dataUrl, { width: 0, height: 0 });
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
+    void handleSelectedFile(file).finally(() => {
+      try {
+        input.value = '';
+      } catch {
+        // Ignore
+      }
+    });
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDragOver(false);
+    const file = e.dataTransfer?.files?.[0];
+    if (file) {
+      void handleSelectedFile(file);
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          void handleSelectedFile(file);
+          return;
+        }
+      }
+    }
   };
 
   const handleSelectFitMode = (fitMode: RonaVideoFramingMode) => {
@@ -381,7 +493,21 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
   ];
 
   return (
-    <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] p-3 space-y-3 min-w-0">
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!dragOver) setDragOver(true);
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={handleDrop}
+      onPaste={handlePaste}
+      data-testid="video-framing-control"
+      className={`rounded-xl border bg-[#FFFFFF] dark:bg-[#0F1117] p-3 space-y-3 min-w-0 transition-colors ${
+        dragOver
+          ? 'border-[#29B6F6] dark:border-[#F472B6] ring-2 ring-[#29B6F6]/25 dark:ring-[#F472B6]/25'
+          : 'border-slate-200/80 dark:border-white/10'
+      }`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         <div className="min-w-0">
           <p className="text-xs font-bold truncate">참조 이미지 프레이밍</p>
@@ -422,8 +548,9 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
           ref={fileInputRef}
           type="file"
           accept="image/*"
+          data-testid="video-init-file-input"
           onChange={handleFileChange}
-          className="hidden"
+          className="sr-only"
         />
       </div>
 
