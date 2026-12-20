@@ -67,7 +67,9 @@ import {
   VIDEO_SPEC_WARNING_STORAGE_KEY,
   loadLocalVideoSpecWarningPref,
   resolveInitialVideoSpecWarningPref,
+  resolvePreferredVideoModelPreset,
   resolveVideoModelBadges,
+  resolveVideoModelHubQuery,
   saveLocalVideoSpecWarningPref,
 } from './data/videoModels';
 import { useLongPressReorder } from './hooks/useLongPressReorder';
@@ -771,6 +773,11 @@ export const App: React.FC = () => {
         saveLocalVideoSpecWarningPref(initialSpecWarning);
         if (videoCaps?.backends && Array.isArray(videoCaps.backends)) {
           setVideoCapabilities(videoCaps.backends);
+          const localCap = videoCaps.backends.find((b) => b.mode === 'local');
+          const localDetected = localCap?.detectedModels || [];
+          setVideoModelPreset((prev) =>
+            resolvePreferredVideoModelPreset('local', localDetected, prev)
+          );
         }
         if (Array.isArray(videoCaps?.recommendedModels) && videoCaps.recommendedModels.length > 0) {
           setVideoRecommendedModels(videoCaps.recommendedModels);
@@ -1616,14 +1623,18 @@ export const App: React.FC = () => {
     });
   }, []);
 
-  const handleSelectVideoExecMode = useCallback((nextMode: RonaVideoExecutionMode) => {
-    setVideoExecMode(nextMode);
-    const options = VIDEO_MODEL_CATALOG[nextMode] || [];
-    setVideoModelPreset((prev) =>
-      options.some((opt) => opt.id === prev) ? prev : options[0]?.id || ''
-    );
-    setVideoStatusNotice(null);
-  }, []);
+  const handleSelectVideoExecMode = useCallback(
+    (nextMode: RonaVideoExecutionMode) => {
+      setVideoExecMode(nextMode);
+      const nextCap = videoCapabilities.find((b) => b.mode === nextMode);
+      const nextDetected = nextCap?.detectedModels || [];
+      setVideoModelPreset((prev) =>
+        resolvePreferredVideoModelPreset(nextMode, nextDetected, prev)
+      );
+      setVideoStatusNotice(null);
+    },
+    [videoCapabilities]
+  );
 
   const handlePickVideoReferenceImage = useCallback(async () => {
     const picked = await window.rona?.gallery
@@ -2183,7 +2194,13 @@ export const App: React.FC = () => {
                 >
                   {studioMode === 'video'
                     ? `영상 모드 · ${activeVideoCapability.label} (${
-                        activeVideoCapability.status === 'preparing' ? '준비 중' : '미연결'
+                        activeVideoCapability.status === 'ready'
+                          ? '준비됨'
+                          : activeVideoCapability.status === 'model_missing'
+                            ? '미설치'
+                            : activeVideoCapability.status === 'preparing'
+                              ? '준비 중'
+                              : '미연결'
                       })`
                     : studio?.imageBackend === 'server'
                     ? serverSubtitle
@@ -2223,7 +2240,17 @@ export const App: React.FC = () => {
                         void window.rona?.videos
                           ?.getCapabilities?.()
                           .then((res) => {
-                            if (res?.backends) setVideoCapabilities(res.backends);
+                            if (res?.backends) {
+                              setVideoCapabilities(res.backends);
+                              const cap = res.backends.find((b) => b.mode === videoExecMode);
+                              setVideoModelPreset((prev) =>
+                                resolvePreferredVideoModelPreset(
+                                  videoExecMode,
+                                  cap?.detectedModels || [],
+                                  prev
+                                )
+                              );
+                            }
                             if (
                               Array.isArray(res?.recommendedModels) &&
                               res.recommendedModels.length > 0
@@ -3027,14 +3054,40 @@ export const App: React.FC = () => {
                       </div>
 
                       {selectedVideoModelOption && (
-                        <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 px-3 py-2 space-y-1 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words min-w-0">
-                          <p className="font-semibold text-slate-800 dark:text-slate-100 break-words">
-                            {selectedVideoModelOption.label} 안내
-                          </p>
-                          <p className="break-words">{selectedVideoModelOption.requirementGuide}</p>
-                          <p className="text-[10.5px] text-slate-500 dark:text-slate-400 break-words">
-                            {activeVideoCapability.message}
-                          </p>
+                        <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 px-3 py-2.5 space-y-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words min-w-0">
+                          <div className="space-y-1 min-w-0">
+                            <p className="font-semibold text-slate-800 dark:text-slate-100 break-words">
+                              {selectedVideoModelOption.label} 안내
+                            </p>
+                            <p className="break-words">{selectedVideoModelOption.requirementGuide}</p>
+                            <p className="text-[10.5px] text-slate-500 dark:text-slate-400 break-words">
+                              {activeVideoCapability.message}
+                            </p>
+                          </div>
+                          {videoExecMode !== 'external_api' &&
+                            !detectedVideoModels.includes(selectedVideoModelOption.id) && (
+                              <button
+                                type="button"
+                                data-testid="selected-video-model-find-btn"
+                                onClick={() =>
+                                  void window.rona?.models.openModelHub({
+                                    tab: 'huggingface',
+                                    mode: 'video',
+                                    hfFilter: 'video',
+                                    query: resolveVideoModelHubQuery(
+                                      selectedVideoModelOption,
+                                      videoRecommendedModels
+                                    ),
+                                  })
+                                }
+                                className="h-9 w-full px-3 rounded-xl border border-[#29B6F6]/45 bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 text-[#0284C7] dark:border-[#F472B6]/45 dark:bg-[#F472B6]/14 dark:hover:bg-[#F472B6]/24 dark:text-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors"
+                              >
+                                <Search className="w-3.5 h-3.5 shrink-0" />
+                                <span className="truncate">
+                                  {selectedVideoModelOption.label} 모델허브에서 찾기
+                                </span>
+                              </button>
+                            )}
                         </div>
                       )}
 

@@ -20,7 +20,7 @@ export interface VideoModelOption {
   isHighSpecWarning: boolean;
   specWarningTitle?: string;
   specWarningDetail?: string;
-  alwaysPreparing?: boolean;
+  defaultHubQuery?: string;
 }
 
 export interface VideoModelStatusBadge {
@@ -33,19 +33,20 @@ export const VIDEO_MODEL_CATALOG: Record<RonaVideoExecutionMode, ReadonlyArray<V
     {
       id: 'neodragon',
       label: 'Neodragon',
-      shortSubLabel: '모바일 NPU 특화',
+      shortSubLabel: 'LiteRT · 320×512',
       requirementGuide:
-        '모바일 NPU에 맞춘 경량 영상 모델입니다. 현재 가중치와 어댑터를 준비 중입니다.',
+        '공개 LiteRT(.tflite) 변환본으로 폰 로컬 CPU에서 320×512 영상을 직접 생성합니다. 이미지→영상(I2V)은 12개 필수 파일(약 4.3GB), 텍스트→영상(T2V)은 SSD1B 4개 파일이 추가로 필요합니다.',
       isHighSpecWarning: false,
-      alwaysPreparing: true,
+      defaultHubQuery: 'litert-community/Neo_Dragon',
     },
     {
       id: 'wan22_5b',
       label: 'Wan 2.2 5B',
       shortSubLabel: 'TI2V · 로컬 권장',
       requirementGuide:
-        '모바일 로컬 권장 시작점입니다. stable-diffusion.cpp용 GGUF 모델과 연동할 수 있습니다.',
+        '모바일 로컬 권장 시작점입니다. GGUF 모델과 VAE·UMT5 인코더를 함께 배치하면 바로 생성할 수 있습니다.',
       isHighSpecWarning: false,
+      defaultHubQuery: 'Wan2.2-TI2V-5B-GGUF',
     },
     {
       id: 'wan22_14b',
@@ -57,6 +58,7 @@ export const VIDEO_MODEL_CATALOG: Record<RonaVideoExecutionMode, ReadonlyArray<V
       specWarningTitle: 'Wan 2.2 14B 대용량·고사양 주의',
       specWarningDetail:
         '14B MoE 모델은 메모리와 저장 공간을 크게 차지해 모바일 단독 실행 시 중단될 수 있습니다. PC 서버나 스트리밍 사용을 권장합니다.',
+      defaultHubQuery: 'Wan2.2-I2V-A14B-GGUF',
     },
     {
       id: 'minimax_h3',
@@ -68,6 +70,7 @@ export const VIDEO_MODEL_CATALOG: Record<RonaVideoExecutionMode, ReadonlyArray<V
       specWarningTitle: 'MiniMax-H3 초대용량·모바일 실험적 주의',
       specWarningDetail:
         'Qwen3-VL-32B 텍스트 인코더와 Visual·Audio VAE가 함께 필요해 기기 단독 실행은 메모리 한계를 넘을 수 있습니다. PC 서버 또는 외부 API 병행을 권장합니다.',
+      defaultHubQuery: 'MiniMax-H3',
     },
   ],
   server: [
@@ -78,6 +81,7 @@ export const VIDEO_MODEL_CATALOG: Record<RonaVideoExecutionMode, ReadonlyArray<V
       requirementGuide:
         'PC 서버에서 비교적 가볍게 시작할 수 있는 5B TI2V 모델입니다.',
       isHighSpecWarning: false,
+      defaultHubQuery: 'Wan2.2-TI2V-5B-GGUF',
     },
     {
       id: 'wan22_14b',
@@ -89,6 +93,7 @@ export const VIDEO_MODEL_CATALOG: Record<RonaVideoExecutionMode, ReadonlyArray<V
       specWarningTitle: 'Wan 2.2 14B 고사양 VRAM 주의',
       specWarningDetail:
         '14B MoE 가중치와 인코더를 함께 적재하므로 PC 서버의 VRAM과 저장 공간 여유를 확인해 주세요.',
+      defaultHubQuery: 'Wan2.2-I2V-A14B-GGUF',
     },
     {
       id: 'minimax_h3',
@@ -100,6 +105,7 @@ export const VIDEO_MODEL_CATALOG: Record<RonaVideoExecutionMode, ReadonlyArray<V
       specWarningTitle: 'MiniMax-H3 초대용량 리소스 주의',
       specWarningDetail:
         'Qwen3-VL-32B 텍스트 인코더와 Visual·Audio VAE가 포함돼 대용량 저장 공간과 고사양 GPU가 필요합니다.',
+      defaultHubQuery: 'MiniMax-H3',
     },
   ],
   external_api: [
@@ -119,6 +125,40 @@ export const VIDEO_MODEL_CATALOG: Record<RonaVideoExecutionMode, ReadonlyArray<V
  * 최신 호스트에서는 window.rona.videos.getCapabilities().recommendedModels를 단일 소스로 사용합니다.
  */
 export const DEFAULT_RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommendedModel> = [
+  {
+    id: 'neodragon-litert-tflite',
+    repoId: 'litert-community/Neo_Dragon',
+    modelKey: 'neodragon',
+    title: 'Neodragon (LiteRT 모바일)',
+    searchQuery: 'litert-community/Neo_Dragon',
+    taskBadge: 'T2V+I2V',
+    pipelineTags: ['text-to-video', 'image-to-video'],
+    envBadge: '폰 로컬 즉시 실행',
+    envTier: 'mobile_local',
+    isGguf: false,
+    approxSizeLabel: '약 4.3GB(I2V) · T2V +8.5GB · .tflite',
+    summary:
+      '안드로이드 폰 로컬에서 320×512 영상을 바로 생성할 수 있는 공개 LiteRT(.tflite) 변환 세트입니다.',
+    specCaution:
+      'LiteRT CPU 안전 실행으로 동작하며, 이미지→영상(I2V)은 12개 필수 파일(약 4.3GB), 텍스트→영상(T2V)은 SSD1B 4개 파일이 추가로 필요합니다.',
+  },
+  {
+    id: 'neodragon-official-bf16',
+    repoId: 'Qualcomm-AI-Research/Neodragon',
+    modelKey: 'neodragon',
+    title: 'Neodragon 공식 원본',
+    searchQuery: 'Qualcomm-AI-Research/Neodragon',
+    taskBadge: 'T2V+I2V',
+    pipelineTags: ['text-to-video', 'image-to-video'],
+    envBadge: '공식 원본 · BF16',
+    envTier: 'pc_high_spec',
+    isGguf: false,
+    approxSizeLabel: '4.95B · BF16 원본 가중치',
+    summary:
+      'Qualcomm AI Research가 공개한 Neodragon 공식 원본 모델(BF16)로, PC 추론이나 NPU/LiteRT 변환 기준입니다.',
+    specCaution:
+      '모바일 폰에서 바로 실행하려면 위의 litert-community/Neo_Dragon (.tflite) 세트를 내려받아 주세요.',
+  },
   {
     id: 'wan22-ti2v-5b-gguf',
     repoId: 'QuantStack/Wan2.2-TI2V-5B-GGUF',
@@ -193,9 +233,6 @@ export function resolveVideoModelBadges(
   if (mode === 'external_api') {
     return [{ text: '미연결', tone: 'slate' }];
   }
-  if (option.alwaysPreparing) {
-    return [{ text: '준비 중', tone: 'amber' }];
-  }
   const installed = detectedModels.includes(option.id);
   const badges: VideoModelStatusBadge[] = [
     installed
@@ -206,6 +243,35 @@ export function resolveVideoModelBadges(
     badges.push({ text: '고사양 주의', tone: 'rose' });
   }
   return badges;
+}
+
+export function resolvePreferredVideoModelPreset(
+  mode: RonaVideoExecutionMode,
+  detectedModels: ReadonlyArray<string>,
+  currentPreset?: string
+): string {
+  const options = VIDEO_MODEL_CATALOG[mode] || [];
+  if (options.length === 0) return '';
+  if (currentPreset && options.some((opt) => opt.id === currentPreset && detectedModels.includes(opt.id))) {
+    return currentPreset;
+  }
+  const firstInstalled = options.find((opt) => detectedModels.includes(opt.id));
+  if (firstInstalled) {
+    return firstInstalled.id;
+  }
+  if (currentPreset && options.some((opt) => opt.id === currentPreset)) {
+    return currentPreset;
+  }
+  return options[0].id;
+}
+
+export function resolveVideoModelHubQuery(
+  option: VideoModelOption,
+  recommendedModels: ReadonlyArray<RonaVideoRecommendedModel>
+): string {
+  const rec = recommendedModels.find((m) => m.modelKey === option.id);
+  if (rec?.searchQuery) return rec.searchQuery;
+  return option.defaultHubQuery || option.label;
 }
 
 export function loadLocalVideoSpecWarningPref(): boolean | null {

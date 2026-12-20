@@ -74,6 +74,11 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
                     GGUF
                   </span>
                 )}
+                {!item.isGguf && item.approxSizeLabel.toLowerCase().includes('.tflite') && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-slate-500/12 text-slate-700 dark:text-slate-300 text-[10px] font-semibold whitespace-nowrap">
+                    .tflite
+                  </span>
+                )}
               </div>
 
               <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
