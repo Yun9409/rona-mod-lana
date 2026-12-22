@@ -478,7 +478,7 @@ export interface RonaLoraMetadataEntry {
   displayName?: string;
   notes?: string;
   sourceUrl?: string;
-  updatedAt?: number;
+  updatedAt?: string;
 }
 
 export interface RonaSdModelSummary {
@@ -516,6 +516,8 @@ export interface RonaSdStudioSnapshot {
   scheduler: string;
   seed: number;
   clipSkip?: number;
+  flowShift?: number;
+  distilledGuidance?: number;
   vaeTileSize?: number;
   negativePrompt: string;
   denoisingStrength: number;
@@ -552,6 +554,32 @@ export interface RonaSdStudioSnapshot {
   serverModels?: RonaServerModelsCatalog;
   serverStatus?: RonaServerStatusSnapshot;
   ontologyAdviceEnabled?: boolean;
+  activeGeneration?: RonaBridgeImageGenerationSnapshot | null;
+}
+
+export interface RonaBridgeImageGenerationSnapshot {
+  jobId: string;
+  packId: string;
+  requestId: string;
+  active: boolean;
+  cancelling: boolean;
+  label: string;
+  prompt: string;
+  backend: string;
+  modelName: string;
+  startedAt: number;
+  finishedAt: number | null;
+  progress: Record<string, unknown> | null;
+  result: {
+    dataUrl: string;
+    seed: number;
+    model: string;
+    backend: string;
+    elapsedMs: number;
+    galleryItemId?: string;
+    timingSummary?: string;
+  } | null;
+  error: string | null;
 }
 
 export interface RonaEmbeddingStatus {
@@ -578,6 +606,13 @@ export type RonaSubtitleTranslationEngine =
   | 'remote_api'
   | 'aicore';
 
+export interface RonaMediaStandaloneSubtitleEntry {
+  relPath: string;
+  fileName: string;
+  ext: string;
+  sizeBytes: number;
+}
+
 export interface RonaMediaTrackEntry {
   index: number;
   relPath: string;
@@ -590,6 +625,9 @@ export interface RonaMediaTrackEntry {
   height: number;
   hasKoSrt: boolean;
   koSrtPath?: string;
+  hasExternalSubtitle?: boolean;
+  matchedSubtitlePath?: string;
+  subtitles?: string[];
   embeddedSubCount?: number;
   resumePositionMs?: number;
 }
@@ -604,6 +642,11 @@ export interface RonaMediaVaultItem {
   trackCount: number;
   videoCount: number;
   audioCount: number;
+  subtitleCount?: number;
+  matchedSubtitleCount?: number;
+  standaloneSubtitleCount?: number;
+  hasExternalSubtitle?: boolean;
+  standaloneSubtitles?: RonaMediaStandaloneSubtitleEntry[];
   totalSizeBytes: number;
   durationSec: number;
   width: number;
@@ -620,6 +663,10 @@ export interface RonaMediaVaultItem {
 export interface RonaMediaImportZipResult {
   item: RonaMediaVaultItem;
   extractedCount: number;
+  mediaCount?: number;
+  subtitleCount?: number;
+  matchedSubtitleCount?: number;
+  standaloneSubtitleCount?: number;
   recoveredCharset: string;
   recommendDeleteSourceZip: boolean;
   recommendMessage: string;
@@ -860,7 +907,8 @@ export type RonaNavigationTarget =
   | 'presets'
   | 'agents'
   | 'group'
-  | 'webui';
+  | 'webui'
+  | 'media';
 
 export type RonaLocaleCharset = 'MS932' | 'GBK' | 'Big5' | 'EUC-KR' | 'UTF-8';
 
@@ -947,6 +995,7 @@ export interface RonaSdk {
   images: {
     generate: (req: RonaImageGenerateRequest) => Promise<RonaImageGenerateResponse>;
     cancel: () => Promise<void>;
+    getGenerationState?: () => Promise<RonaBridgeImageGenerationSnapshot | null>;
     listBackends: () => Promise<RonaImageBackendInfo[]>;
     getStudioState: () => Promise<RonaSdStudioSnapshot>;
     updateStudioState: (patch: Record<string, unknown>) => Promise<RonaSdStudioSnapshot>;
