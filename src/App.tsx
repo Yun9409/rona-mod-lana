@@ -18,6 +18,7 @@ import {
   Info,
   Layers,
   Loader2,
+  Minus,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -778,7 +779,14 @@ export const App: React.FC = () => {
   const [generating, setGenerating] = useState(false);
   const [genStartedAt, setGenStartedAt] = useState<number | null>(null);
   const [progress, setProgress] = useState<RonaImageProgress | null>(null);
+  const [batchCount, setBatchCount] = useState<number>(1);
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number;
+    total: number;
+    completed: number;
+  } | null>(null);
   const [latestResult, setLatestResult] = useState<{
+    id?: string;
     dataUrl: string;
     seed: number;
     model: string;
@@ -786,6 +794,17 @@ export const App: React.FC = () => {
     elapsedMs: number;
     timingSummary?: string;
   } | null>(null);
+  const [recentResults, setRecentResults] = useState<
+    Array<{
+      id: string;
+      dataUrl: string;
+      seed: number;
+      model: string;
+      backend: string;
+      elapsedMs: number;
+      timingSummary?: string;
+    }>
+  >([]);
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
 
   const studioRef = useRef<RonaSdStudioSnapshot | null>(null);
@@ -796,6 +815,7 @@ export const App: React.FC = () => {
   const stepsCommitRef = useRef<(() => number) | null>(null);
   const cfgCommitRef = useRef<(() => number) | null>(null);
   const seedCommitRef = useRef<(() => number) | null>(null);
+  const batchCountCommitRef = useRef<(() => number) | null>(null);
   const promptSaveTimerRef = useRef<number | null>(null);
   const perModelSettingsRef = useRef<Record<string, LanaPerModelSettingSet>>({});
 
@@ -1520,14 +1540,24 @@ export const App: React.FC = () => {
   const handleGenerate = async () => {
     if (!window.rona || !prompt.trim()) return;
     const workState = buildCurrentWorkState();
+    const rawBatchCount = batchCountCommitRef.current ? batchCountCommitRef.current() : batchCount;
+    const effectiveBatchCount = Math.max(1, Math.min(20, Math.round(Number(rawBatchCount) || 1)));
+    if (effectiveBatchCount !== batchCount) {
+      setBatchCount(effectiveBatchCount);
+    }
     void commitParamPatch(workState);
     const startTs = Date.now();
+    let activeBatchIdx = 1;
     setNotice(null);
     setGenStartedAt(startTs);
     setGenerating(true);
+    setBatchProgress(
+      effectiveBatchCount > 1 ? { current: 1, total: effectiveBatchCount, completed: 0 } : null
+    );
     setProgress({
       phase: studio?.imageBackend === 'server' ? '이미지 모델 로드 중...' : 'SD 엔진 준비 중...',
       percent: studio?.imageBackend === 'server' ? 5 : 3,
+      ...(effectiveBatchCount > 1 ? { batchIndex: 1, batchTotal: effectiveBatchCount } : {}),
     });
 
     const reqBackend =
@@ -1539,12 +1569,33 @@ export const App: React.FC = () => {
 
     void window.rona.storage.set('lana_draft_v1', { prompt, negativePrompt }).catch(() => undefined);
 
+    const pushCompletedResult = (item: {
+      id?: string;
+      dataUrl: string;
+      seed: number;
+      model: string;
+      backend: string;
+      elapsedMs: number;
+      timingSummary?: string;
+    }) => {
+      if (!item.dataUrl) return;
+      const entryId = item.id || `lana-res-${Date.now()}-${item.seed}`;
+      const normalized = { ...item, id: entryId };
+      setLatestResult(normalized);
+      setRecentResults((prev) => {
+        const deduped = prev.filter(
+          (x) => x.id !== entryId && (item.id ? x.id !== item.id : x.dataUrl !== item.dataUrl)
+        );
+        return [normalized, ...deduped].slice(0, 20);
+      });
+    };
+
     try {
       const res = await window.rona.images.generate({
         prompt: workState.prompt,
         negativePrompt: workState.negativePrompt,
-        promptPrefixId: workState.promptPrefixId || undefined,
-        promptPrefixText: workState.promptPrefixText || undefined,
+        promptPrefixId: workState.promptPrefixId,
+        promptPrefixText: workState.promptPrefixText,
         backend: reqBackend,
         modelId: selectedModel?.id,
         ...(reqBackend === 'server'
@@ -1575,16 +1626,51 @@ export const App: React.FC = () => {
         loras: payloadLoras,
         initImageDataUrl: initImage || undefined,
         denoisingStrength: initImage ? denoise : undefined,
+        batchCount: effectiveBatchCount,
         saveToGallery: true,
         onProgress: (p) => {
+          const nextBatchIdx =
+            typeof p.batchIndex === 'number' && p.batchIndex >= 1 ? p.batchIndex : activeBatchIdx;
+          const nextBatchTotal =
+            typeof p.batchTotal === 'number' && p.batchTotal > 1
+              ? p.batchTotal
+              : effectiveBatchCount;
+          const batchAdvanced = nextBatchIdx !== activeBatchIdx;
+          if (batchAdvanced) {
+            activeBatchIdx = nextBatchIdx;
+            setGenStartedAt(Date.now());
+          }
+          if (nextBatchTotal > 1) {
+            setBatchProgress((prev) => ({
+              current: nextBatchIdx,
+              total: nextBatchTotal,
+              completed: p.completedImage
+                ? Math.max(prev?.completed ?? 0, p.completedImage.batchIndex)
+                : prev?.completed ?? 0,
+            }));
+          }
+          if (p.completedImage?.dataUrl) {
+            pushCompletedResult({
+              id: p.completedImage.galleryItemId,
+              dataUrl: p.completedImage.dataUrl,
+              seed: p.completedImage.seed,
+              model: p.completedImage.model,
+              backend: p.completedImage.backend,
+              elapsedMs: p.completedImage.elapsedMs,
+              timingSummary: p.completedImage.timingSummary,
+            });
+          }
           setProgress((prev) => ({
             ...p,
-            previewDataUrl: p.previewDataUrl ?? prev?.previewDataUrl,
+            previewDataUrl: batchAdvanced
+              ? p.previewDataUrl
+              : p.previewDataUrl ?? prev?.previewDataUrl,
           }));
         },
       });
       const finalElapsed = res.elapsedMs || Date.now() - startTs;
-      setLatestResult({
+      pushCompletedResult({
+        id: res.galleryItemId,
         dataUrl: res.dataUrl,
         seed: res.seed,
         model: res.model,
@@ -1592,6 +1678,19 @@ export const App: React.FC = () => {
         elapsedMs: finalElapsed,
         timingSummary: res.timingSummary,
       });
+      const resolvedTotal = res.batchTotal ?? effectiveBatchCount;
+      const resolvedDone = res.batchCompleted ?? 1;
+      if (res.cancelled && resolvedDone > 0) {
+        setNotice({
+          kind: 'info',
+          text: `${resolvedDone} / ${resolvedTotal}장 갤러리 저장 후 남은 생성을 중단했습니다.`,
+        });
+      } else if (resolvedTotal > 1) {
+        setNotice({
+          kind: 'info',
+          text: `${resolvedDone}장 연속 생성이 완료되었습니다.`,
+        });
+      }
       const st = await window.rona.models.getStatus();
       setEngineStatus(st);
     } catch (err) {
@@ -1603,14 +1702,13 @@ export const App: React.FC = () => {
       setGenerating(false);
       setGenStartedAt(null);
       setProgress(null);
+      setBatchProgress(null);
     }
   };
 
   const handleCancelGenerate = async () => {
+    setProgress((prev) => (prev ? { ...prev, phase: '생성 중단 중...' } : prev));
     await window.rona?.images.cancel();
-    setGenerating(false);
-    setGenStartedAt(null);
-    setProgress(null);
   };
 
   const handleAddLoraToStack = (
@@ -3518,7 +3616,14 @@ export const App: React.FC = () => {
                       return (
                         <div className="absolute inset-x-3 bottom-3 rounded-xl bg-[#0F1117]/95 border border-white/15 p-3 text-[#F1F5F9] space-y-1.5">
                           <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-                            <span className="truncate">{liveProg.phaseLabel}</span>
+                            <span className="truncate flex items-center gap-1.5">
+                              {batchProgress && batchProgress.total > 1 && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/25 text-[#38BDF8] dark:bg-[#F472B6]/25 dark:text-[#F472B6] font-bold shrink-0">
+                                  {batchProgress.current} / {batchProgress.total}장 생성 중
+                                </span>
+                              )}
+                              <span className="truncate">{liveProg.phaseLabel}</span>
+                            </span>
                             <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
                               <span>{`${liveProg.percent}% · ${liveProg.stageBadge}`}</span>
                               <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/20 text-[#38BDF8] dark:bg-[#F472B6]/20 dark:text-[#F472B6] font-bold">
@@ -3579,8 +3684,13 @@ export const App: React.FC = () => {
                       return (
                         <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
                           <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
-                            <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
-                              {liveProg.phaseLabel}
+                            <span className="truncate flex items-center gap-1.5 font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                              {batchProgress && batchProgress.total > 1 && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 dark:bg-[#F472B6]/15 font-bold shrink-0">
+                                  {batchProgress.current} / {batchProgress.total}장 생성 중
+                                </span>
+                              )}
+                              <span className="truncate">{liveProg.phaseLabel}</span>
                             </span>
                             <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
                               <span>{`${liveProg.percent}% · ${liveProg.stageBadge}`}</span>
@@ -3602,6 +3712,51 @@ export const App: React.FC = () => {
                         </div>
                       );
                     })()}
+                  </div>
+                )}
+
+                {/* Recent Generated Strip */}
+                {activeStudioMode === 'image' && recentResults.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="font-semibold text-slate-500 dark:text-slate-400">
+                        최근 생성 {recentResults.length}장
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void window.rona?.gallery.open()}
+                        className="font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
+                      >
+                        갤러리 전체 보기
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                      {recentResults.map((item, idx) => {
+                        const isSelected = latestResult?.dataUrl === item.dataUrl;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => setLatestResult(item)}
+                            className={`relative w-14 h-16 rounded-lg overflow-hidden shrink-0 border transition-all bg-[#FFFFFF] dark:bg-[#0F1117] ${
+                              isSelected
+                                ? 'border-[#29B6F6] dark:border-[#F472B6] ring-2 ring-[#29B6F6]/30 dark:ring-[#F472B6]/30'
+                                : 'border-slate-200/80 dark:border-white/10 opacity-85 hover:opacity-100'
+                            }`}
+                            title={`시드 ${item.seed}`}
+                          >
+                            <img
+                              src={item.dataUrl}
+                              alt={`생성 이미지 ${recentResults.length - idx}`}
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-[9px] font-mono text-white tabular-nums">
+                              #{recentResults.length - idx}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 )}
 
@@ -3692,24 +3847,81 @@ export const App: React.FC = () => {
                 >
                   <Square className="w-4 h-4 fill-current shrink-0" />
                   <span className="tabular-nums">
-                    생성 중단 (
+                    {batchProgress && batchProgress.total > 1
+                      ? `생성 중단 · ${batchProgress.current} / ${batchProgress.total}장 · `
+                      : '생성 중단 · '}
                     <LiveElapsedText
                       active={generating}
                       startedAt={genStartedAt}
                       reportedElapsedMs={progress?.elapsedMs}
                     />
-                    )
                   </span>
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleGenerate()}
-                  className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#38BDF8] dark:from-[#F472B6] dark:to-[#E879F9] hover:opacity-95 text-white dark:text-[#1F0714] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-opacity"
-                >
-                  <Sparkles className="w-4 h-4 shrink-0" />
-                  <span>Lana 이미지 생성하기</span>
-                </button>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/80 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#131722] px-3 py-2">
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 block">
+                        연속 생성 장수
+                      </span>
+                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block truncate">
+                        {batchCount > 1
+                          ? seed >= 0
+                            ? `고정 시드 ${seed}부터 순차 증가`
+                            : '매 장마다 새 랜덤 시드 적용'
+                          : '1장씩 순차 생성 · 최대 20장'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        aria-label="생성 장수 줄이기"
+                        disabled={batchCount <= 1}
+                        onClick={() => setBatchCount((prev) => Math.max(1, prev - 1))}
+                        className="h-8 w-8 rounded-xl border border-slate-200 dark:border-white/12 bg-[#F8FAFC] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] disabled:opacity-40 flex items-center justify-center transition-colors"
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <NumericInput
+                        min={1}
+                        max={20}
+                        fallbackOnEmpty={1}
+                        commitOnBlurOnly
+                        commitRef={batchCountCommitRef}
+                        ariaLabel="연속 생성 장수"
+                        value={batchCount}
+                        onChange={(next) =>
+                          setBatchCount(Math.max(1, Math.min(20, Math.round(next))))
+                        }
+                        className={`w-14 h-8 px-2 text-center text-xs font-mono font-bold ${inputSurfaceCls}`}
+                      />
+                      <button
+                        type="button"
+                        aria-label="생성 장수 늘리기"
+                        disabled={batchCount >= 20}
+                        onClick={() => setBatchCount((prev) => Math.min(20, prev + 1))}
+                        className="h-8 w-8 rounded-xl border border-slate-200 dark:border-white/12 bg-[#F8FAFC] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] disabled:opacity-40 flex items-center justify-center transition-colors"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 pl-0.5">
+                        장
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleGenerate()}
+                    className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#38BDF8] dark:from-[#F472B6] dark:to-[#E879F9] hover:opacity-95 text-white dark:text-[#1F0714] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-opacity"
+                  >
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>
+                      {batchCount > 1
+                        ? `Lana 이미지 ${batchCount}장 연속 생성하기`
+                        : 'Lana 이미지 생성하기'}
+                    </span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -4555,12 +4767,12 @@ export const App: React.FC = () => {
                   />
                 </div>
 
-                {promptPrefixText && (
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
-                        활성 프리셋 접두사
-                      </label>
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                      프롬프트 접두사
+                    </label>
+                    {promptPrefixText.length > 0 && (
                       <button
                         type="button"
                         onClick={() => {
@@ -4570,26 +4782,28 @@ export const App: React.FC = () => {
                         }}
                         className="text-[10.5px] text-slate-400 hover:text-[#FB7185] font-semibold"
                       >
-                        해제
+                        비우기
                       </button>
-                    </div>
-                    <input
-                      type="text"
-                      value={promptPrefixText}
-                      onChange={(e) => {
-                        setPromptPrefixId('custom');
-                        setPromptPrefixText(e.target.value);
-                      }}
-                      onBlur={() =>
-                        void commitParamPatch({
-                          promptPrefixId: promptPrefixId || 'custom',
-                          promptPrefixText,
-                        })
-                      }
-                      className={`w-full h-8 px-2.5 text-[11px] font-mono ${inputSurfaceCls}`}
-                    />
+                    )}
                   </div>
-                )}
+                  <input
+                    type="text"
+                    value={promptPrefixText}
+                    placeholder="예: masterpiece, best quality — 비워 두면 접두사 없이 생성"
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      setPromptPrefixText(nextVal);
+                      setPromptPrefixId(nextVal.trim() ? 'custom' : '');
+                    }}
+                    onBlur={() =>
+                      void commitParamPatch({
+                        promptPrefixId: promptPrefixText.trim() ? promptPrefixId || 'custom' : '',
+                        promptPrefixText,
+                      })
+                    }
+                    className={`w-full h-8 px-2.5 text-[11px] font-mono ${inputSurfaceCls}`}
+                  />
+                </div>
               </section>
 
               {/* Resolution, Sampler, Steps, CFG, Seed */}
@@ -4864,16 +5078,11 @@ export const App: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => {
-                            const nextPrompt = prompt.includes(p.prefix)
-                              ? prompt
-                              : `${p.prefix}, ${prompt}`;
                             const nextNeg = p.negative || negativePrompt;
-                            setPrompt(nextPrompt);
                             setPromptPrefixId(p.id);
                             setPromptPrefixText(p.prefix);
                             if (p.negative) setNegativePrompt(p.negative);
                             void commitParamPatch({
-                              prompt: nextPrompt,
                               promptPrefixId: p.id,
                               promptPrefixText: p.prefix,
                               negativePrompt: nextNeg,

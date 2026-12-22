@@ -136,6 +136,19 @@ export interface RonaImageProgress {
   accelerator?: string;
   fallbackReason?: string;
   timingSummary?: string;
+  batchIndex?: number;
+  batchTotal?: number;
+  completedImage?: {
+    dataUrl: string;
+    seed: number;
+    model: string;
+    backend: string;
+    elapsedMs: number;
+    galleryItemId?: string;
+    timingSummary?: string;
+    batchIndex: number;
+    batchTotal: number;
+  };
 }
 
 export interface RonaSdLogsSnapshot {
@@ -208,6 +221,7 @@ export interface RonaImageGenerateRequest {
   loras?: RonaLoraInput[];
   initImageDataUrl?: string;
   denoisingStrength?: number;
+  batchCount?: number;
   saveToGallery?: boolean;
   signal?: AbortSignal;
   onProgress?: (progress: RonaImageProgress) => void;
@@ -221,6 +235,9 @@ export interface RonaImageGenerateResponse {
   galleryItemId?: string;
   timingSummary?: string;
   elapsedMs?: number;
+  batchCompleted?: number;
+  batchTotal?: number;
+  cancelled?: boolean;
 }
 
 export type RonaVideoExecutionMode = 'local' | 'server' | 'external_api';
