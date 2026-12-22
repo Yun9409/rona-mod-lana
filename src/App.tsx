@@ -189,6 +189,49 @@ const TRI_STATES = [
 ] as const;
 
 const LORA_EXT_META_STORAGE_KEY = 'lana_lora_meta_ext_v1';
+const PER_MODEL_SETTINGS_STORAGE_KEY = 'lana_per_model_settings_v1';
+
+interface LanaPerModelSettingSet {
+  promptPrefixId: string;
+  promptPrefixText: string;
+  activeLoras: RonaLoraInput[];
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  sampler: string;
+  scheduler: string;
+  negativePrompt: string;
+  updatedAt: string;
+}
+
+function resolveActiveModelSettingsKey(snap?: RonaSdStudioSnapshot | null): string {
+  if (!snap) return '';
+  if (snap.imageBackend === 'server') {
+    const sid = (snap.serverSelectedModelId || '').trim();
+    return sid ? `server:${sid}` : '';
+  }
+  const lid = (snap.selectedModelId || '').trim();
+  return lid ? `local:${lid}` : '';
+}
+
+function buildPerModelSettingSetFromSnap(snap: RonaSdStudioSnapshot): LanaPerModelSettingSet {
+  return {
+    promptPrefixId: typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '',
+    promptPrefixText: typeof snap.promptPrefixText === 'string' ? snap.promptPrefixText : '',
+    activeLoras: Array.isArray(snap.activeLoras)
+      ? snap.activeLoras.map((l) => ({ ...l }))
+      : [],
+    width: typeof snap.width === 'number' && Number.isFinite(snap.width) ? snap.width : 832,
+    height: typeof snap.height === 'number' && Number.isFinite(snap.height) ? snap.height : 1216,
+    steps: typeof snap.steps === 'number' && Number.isFinite(snap.steps) ? snap.steps : 24,
+    cfgScale: typeof snap.cfgScale === 'number' && Number.isFinite(snap.cfgScale) ? snap.cfgScale : 6.0,
+    sampler: typeof snap.sampler === 'string' && snap.sampler ? snap.sampler : 'default',
+    scheduler: typeof snap.scheduler === 'string' && snap.scheduler ? snap.scheduler : 'default',
+    negativePrompt: typeof snap.negativePrompt === 'string' ? snap.negativePrompt : '',
+    updatedAt: new Date().toISOString(),
+  };
+}
 
 function summarizeBackendBadge(raw?: string): string {
   const clean = (raw || '').trim();
@@ -754,6 +797,29 @@ export const App: React.FC = () => {
   const cfgCommitRef = useRef<(() => number) | null>(null);
   const seedCommitRef = useRef<(() => number) | null>(null);
   const promptSaveTimerRef = useRef<number | null>(null);
+  const perModelSettingsRef = useRef<Record<string, LanaPerModelSettingSet>>({});
+
+  const savePerModelSettingSet = useCallback(
+    (modelKey: string, setVal: LanaPerModelSettingSet) => {
+      const cleanKey = (modelKey || '').trim();
+      if (!cleanKey) return;
+      const nextMap: Record<string, LanaPerModelSettingSet> = {
+        ...perModelSettingsRef.current,
+        [cleanKey]: {
+          ...setVal,
+          activeLoras: Array.isArray(setVal.activeLoras)
+            ? setVal.activeLoras.map((l) => ({ ...l }))
+            : [],
+          updatedAt: new Date().toISOString(),
+        },
+      };
+      perModelSettingsRef.current = nextMap;
+      void window.rona?.storage
+        .set(PER_MODEL_SETTINGS_STORAGE_KEY, nextMap)
+        .catch(() => undefined);
+    },
+    []
+  );
 
   const hydrateStudioInputs = useCallback((snap: RonaSdStudioSnapshot) => {
     if (promptSaveTimerRef.current !== null) {
@@ -814,6 +880,7 @@ export const App: React.FC = () => {
           savedPresets,
           savedDraft,
           savedLoraExt,
+          savedPerModelMap,
           savedOntologyPref,
           savedVideoSpecWarningPref,
           videoCaps,
@@ -825,6 +892,9 @@ export const App: React.FC = () => {
           window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
           window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
           window.rona.storage.get<Record<string, RonaLoraMetadataEntry>>(LORA_EXT_META_STORAGE_KEY),
+          window.rona.storage
+            .get<Record<string, LanaPerModelSettingSet>>(PER_MODEL_SETTINGS_STORAGE_KEY)
+            .catch(() => null),
           window.rona.storage.get<boolean>(ONTOLOGY_ADVICE_STORAGE_KEY).catch(() => null),
           VIDEO_MODE_ENABLED
             ? window.rona.storage.get<boolean>(VIDEO_SPEC_WARNING_STORAGE_KEY).catch(() => null)
@@ -873,12 +943,38 @@ export const App: React.FC = () => {
         if (savedLoraExt && typeof savedLoraExt === 'object' && !Array.isArray(savedLoraExt)) {
           setLoraExtMetaMap(savedLoraExt);
         }
+        if (savedPerModelMap && typeof savedPerModelMap === 'object' && !Array.isArray(savedPerModelMap)) {
+          perModelSettingsRef.current = savedPerModelMap;
+        }
         if (Array.isArray(savedPresets) && savedPresets.length > 0) {
           const customOnly = savedPresets.filter((p) => !p.builtin);
           setPresets([...DEFAULT_PRESETS, ...customOnly]);
         }
         if (hydrateInputs && snap) {
-          hydrateStudioInputs(snap);
+          const activeKey = resolveActiveModelSettingsKey(snap);
+          const storedForActive = activeKey ? perModelSettingsRef.current[activeKey] : undefined;
+          if (storedForActive) {
+            const mergedSnap: RonaSdStudioSnapshot = {
+              ...snap,
+              promptPrefixId: storedForActive.promptPrefixId,
+              promptPrefixText: storedForActive.promptPrefixText,
+              activeLoras: storedForActive.activeLoras.map((l) => ({ ...l })),
+              width: storedForActive.width,
+              height: storedForActive.height,
+              steps: storedForActive.steps,
+              cfgScale: storedForActive.cfgScale,
+              sampler: storedForActive.sampler,
+              scheduler: storedForActive.scheduler,
+              negativePrompt: storedForActive.negativePrompt,
+            };
+            setStudio(mergedSnap);
+            hydrateStudioInputs(mergedSnap);
+          } else {
+            hydrateStudioInputs(snap);
+            if (activeKey) {
+              savePerModelSettingSet(activeKey, buildPerModelSettingSetFromSnap(snap));
+            }
+          }
           if (!snap.prompt && savedDraft?.prompt) {
             setPrompt(savedDraft.prompt);
           }
@@ -945,19 +1041,26 @@ export const App: React.FC = () => {
     };
   }, [prompt]);
 
-  const commitParamPatch = useCallback(async (patch: Record<string, unknown>) => {
-    if (!window.rona) return;
-    try {
-      const next = await window.rona.images.updateStudioState(patch);
-      const mergedNext: RonaSdStudioSnapshot =
-        typeof patch.hexagonDevices === 'string' && !next.hexagonDevices && !next.selectedModelId
-          ? { ...next, hexagonDevices: patch.hexagonDevices }
-          : next;
-      setStudio(mergedNext);
-    } catch {
-      // Non-fatal sync
-    }
-  }, []);
+  const commitParamPatch = useCallback(
+    async (patch: Record<string, unknown>) => {
+      if (!window.rona) return;
+      try {
+        const next = await window.rona.images.updateStudioState(patch);
+        const mergedNext: RonaSdStudioSnapshot =
+          typeof patch.hexagonDevices === 'string' && !next.hexagonDevices && !next.selectedModelId
+            ? { ...next, hexagonDevices: patch.hexagonDevices }
+            : next;
+        setStudio(mergedNext);
+        const activeKey = resolveActiveModelSettingsKey(mergedNext);
+        if (activeKey && !('serverSelectedModelId' in patch)) {
+          savePerModelSettingSet(activeKey, buildPerModelSettingSetFromSnap(mergedNext));
+        }
+      } catch {
+        // Non-fatal sync
+      }
+    },
+    [savePerModelSettingSet]
+  );
 
   const refreshServerCatalog = useCallback(async (rescan = false) => {
     if (!window.rona) return;
@@ -1262,9 +1365,60 @@ export const App: React.FC = () => {
       if (!window.rona) return;
       try {
         const workState = buildCurrentWorkState();
+        const prevKey = resolveActiveModelSettingsKey(studioRef.current);
+        if (prevKey) {
+          savePerModelSettingSet(prevKey, {
+            promptPrefixId: workState.promptPrefixId,
+            promptPrefixText: workState.promptPrefixText,
+            activeLoras: workState.activeLoras,
+            width: workState.width,
+            height: workState.height,
+            steps: workState.steps,
+            cfgScale: workState.cfgScale,
+            sampler: workState.sampler,
+            scheduler: workState.scheduler,
+            negativePrompt: workState.negativePrompt,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        setLoraWeightDrafts({});
         const snap = await window.rona.models.selectSdModel(modelId, workState);
-        setStudio(snap);
-        hydrateStudioInputs(snap);
+        const targetKey = `local:${modelId}`;
+        const savedTarget = perModelSettingsRef.current[targetKey];
+        if (savedTarget) {
+          const syncedSnap = await window.rona.images
+            .updateStudioState({
+              promptPrefixId: savedTarget.promptPrefixId,
+              promptPrefixText: savedTarget.promptPrefixText,
+              activeLoras: savedTarget.activeLoras,
+              width: savedTarget.width,
+              height: savedTarget.height,
+              steps: savedTarget.steps,
+              cfgScale: savedTarget.cfgScale,
+              sampler: savedTarget.sampler,
+              scheduler: savedTarget.scheduler,
+              negativePrompt: savedTarget.negativePrompt,
+            })
+            .catch(() => ({
+              ...snap,
+              promptPrefixId: savedTarget.promptPrefixId,
+              promptPrefixText: savedTarget.promptPrefixText,
+              activeLoras: savedTarget.activeLoras,
+              width: savedTarget.width,
+              height: savedTarget.height,
+              steps: savedTarget.steps,
+              cfgScale: savedTarget.cfgScale,
+              sampler: savedTarget.sampler,
+              scheduler: savedTarget.scheduler,
+              negativePrompt: savedTarget.negativePrompt,
+            }));
+          setStudio(syncedSnap);
+          hydrateStudioInputs(syncedSnap);
+        } else {
+          setStudio(snap);
+          hydrateStudioInputs(snap);
+          savePerModelSettingSet(targetKey, buildPerModelSettingSetFromSnap(snap));
+        }
         setModelPickerOpen(false);
       } catch (err) {
         setNotice({
@@ -1273,7 +1427,64 @@ export const App: React.FC = () => {
         });
       }
     },
-    [buildCurrentWorkState, hydrateStudioInputs]
+    [buildCurrentWorkState, hydrateStudioInputs, savePerModelSettingSet]
+  );
+
+  const handleSelectServerSdModel = useCallback(
+    async (nextServerModelId: string) => {
+      if (!window.rona) return;
+      const cleanNext = (nextServerModelId || '').trim();
+      const prevServerId = (studioRef.current?.serverSelectedModelId || '').trim();
+      const workState = buildCurrentWorkState();
+      if (prevServerId && prevServerId !== cleanNext) {
+        savePerModelSettingSet(`server:${prevServerId}`, {
+          promptPrefixId: workState.promptPrefixId,
+          promptPrefixText: workState.promptPrefixText,
+          activeLoras: workState.activeLoras,
+          width: workState.width,
+          height: workState.height,
+          steps: workState.steps,
+          cfgScale: workState.cfgScale,
+          sampler: workState.sampler,
+          scheduler: workState.scheduler,
+          negativePrompt: workState.negativePrompt,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      setLoraWeightDrafts({});
+      const savedTarget = cleanNext ? perModelSettingsRef.current[`server:${cleanNext}`] : undefined;
+      try {
+        const patch: Record<string, unknown> = {
+          serverSelectedModelId: cleanNext,
+          ...(savedTarget
+            ? {
+                promptPrefixId: savedTarget.promptPrefixId,
+                promptPrefixText: savedTarget.promptPrefixText,
+                activeLoras: savedTarget.activeLoras,
+                width: savedTarget.width,
+                height: savedTarget.height,
+                steps: savedTarget.steps,
+                cfgScale: savedTarget.cfgScale,
+                sampler: savedTarget.sampler,
+                scheduler: savedTarget.scheduler,
+                negativePrompt: savedTarget.negativePrompt,
+              }
+            : {}),
+        };
+        const nextSnap = await window.rona.images.updateStudioState(patch);
+        setStudio(nextSnap);
+        hydrateStudioInputs(nextSnap);
+        if (cleanNext && !savedTarget) {
+          savePerModelSettingSet(`server:${cleanNext}`, buildPerModelSettingSetFromSnap(nextSnap));
+        }
+      } catch (err) {
+        setNotice({
+          kind: 'error',
+          text: err instanceof Error ? err.message : '서버 모델 전환에 실패했습니다.',
+        });
+      }
+    },
+    [buildCurrentWorkState, hydrateStudioInputs, savePerModelSettingSet]
   );
 
   const handleOpenModelConfig = useCallback(
@@ -2541,7 +2752,7 @@ export const App: React.FC = () => {
           </div>
           <select
             value={studio?.serverSelectedModelId || ''}
-            onChange={(e) => void commitParamPatch({ serverSelectedModelId: e.target.value })}
+            onChange={(e) => void handleSelectServerSdModel(e.target.value)}
             className={selectCls}
           >
             <option value="">모델을 선택하세요</option>
