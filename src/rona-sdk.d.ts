@@ -536,6 +536,11 @@ export interface RonaSdStudioSnapshot {
   flowShift?: number;
   distilledGuidance?: number;
   vaeTileSize?: number;
+  autoUpscale?: boolean;
+  autoUpscaleScale?: 2 | 4;
+  hiresUpscalerModel?: string;
+  hiresTileSize?: number;
+  remoteUpscalers?: string[];
   negativePrompt: string;
   denoisingStrength: number;
   activeLoras: RonaLoraInput[];
@@ -1157,7 +1162,7 @@ export interface RonaSdk {
       loraMetadata: Record<string, RonaLoraMetadataEntry>;
     }>;
     pickSdFile: (opts?: {
-      category?: 'checkpoints' | 'loras' | 'vae' | 'encoders';
+      category?: 'checkpoints' | 'loras' | 'vae' | 'encoders' | 'upscalers';
       multiple?: boolean;
     }) => Promise<{
       picked: Array<{
@@ -1194,8 +1199,18 @@ export interface RonaSdk {
       tab?: string;
       mode?: string;
       hfFilter?: string;
+      civitaiType?: string;
+      manageCategory?: string;
       query?: string;
     }) => Promise<void>;
+    downloadUpscaler?: (opts: {
+      id: 'realesrgan-x4plus' | 'realesrgan-x4plus-anime-6b';
+    }) => Promise<{
+      ok: boolean;
+      alreadyInstalled?: boolean;
+      fileName?: string;
+      message: string;
+    }>;
     /** PC 서버(`server`) 모델 목록. `rescan` 이 true 면 폴더를 다시 읽습니다. */
     listServerModels?: (opts?: { rescan?: boolean }) => Promise<RonaServerModelsCatalog>;
     getServerStatus?: () => Promise<RonaServerStatusSnapshot>;

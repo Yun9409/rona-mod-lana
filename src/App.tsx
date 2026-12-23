@@ -745,6 +745,11 @@ export const App: React.FC = () => {
   const [seed, setSeed] = useState(-1);
   const [clipSkip, setClipSkip] = useState<number>(-1);
   const [vaeTileSize, setVaeTileSize] = useState<number>(0);
+  const [autoUpscale, setAutoUpscale] = useState<boolean>(false);
+  const [autoUpscaleScale, setAutoUpscaleScale] = useState<2 | 4>(2);
+  const [hiresUpscalerModel, setHiresUpscalerModel] = useState<string>('');
+  const [hiresTileSize, setHiresTileSize] = useState<number>(128);
+  const [upscalerActionBusy, setUpscalerActionBusy] = useState<string | null>(null);
   const [appliedFlowShift, setAppliedFlowShift] = useState<number | undefined>(undefined);
   const [appliedDistilledGuidance, setAppliedDistilledGuidance] = useState<number | undefined>(undefined);
   const [initImage, setInitImage] = useState<string>('');
@@ -939,6 +944,14 @@ export const App: React.FC = () => {
         ? snap.vaeTileSize
         : 0
     );
+    setAutoUpscale(Boolean(snap.autoUpscale));
+    setAutoUpscaleScale(snap.autoUpscaleScale === 4 ? 4 : 2);
+    setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
+    setHiresTileSize(
+      typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
+        ? Math.round(snap.hiresTileSize)
+        : 128
+    );
     if (typeof snap.prompt === 'string') setPrompt(snap.prompt);
     setPromptPrefixId(typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '');
     setPromptPrefixText(typeof snap.promptPrefixText === 'string' ? snap.promptPrefixText : '');
@@ -1002,6 +1015,16 @@ export const App: React.FC = () => {
         ]);
         document.documentElement.classList.toggle('dark', info.theme === 'dark');
         setStudio(snap);
+        if (snap) {
+          setAutoUpscale(Boolean(snap.autoUpscale));
+          setAutoUpscaleScale(snap.autoUpscaleScale === 4 ? 4 : 2);
+          setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
+          setHiresTileSize(
+            typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
+              ? Math.round(snap.hiresTileSize)
+              : 128
+          );
+        }
         if (snap?.serverModels) setServerModels(snap.serverModels);
         if (snap?.serverStatus) setServerStatus(snap.serverStatus);
         if (typeof snap?.ontologyAdviceEnabled === 'boolean') {
@@ -1513,6 +1536,16 @@ export const App: React.FC = () => {
           hydrateStudioInputs(syncedSnap);
         } else {
           setStudio(snap);
+        if (snap) {
+          setAutoUpscale(Boolean(snap.autoUpscale));
+          setAutoUpscaleScale(snap.autoUpscaleScale === 4 ? 4 : 2);
+          setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
+          setHiresTileSize(
+            typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
+              ? Math.round(snap.hiresTileSize)
+              : 128
+          );
+        }
           hydrateStudioInputs(snap);
           savePerModelSettingSet(targetKey, buildPerModelSettingSetFromSnap(snap));
         }
@@ -1613,6 +1646,147 @@ export const App: React.FC = () => {
     },
     [buildCurrentWorkState, commitParamPatch, hydrateStudioInputs, selectedModel?.id]
   );
+
+  const handlePickLocalUpscaler = useCallback(async () => {
+    if (!window.rona?.models?.pickSdFile) return;
+    setUpscalerActionBusy('pick');
+    try {
+      const res = await window.rona.models.pickSdFile({
+        category: 'upscalers',
+        multiple: true,
+      });
+      const picked = res?.picked || [];
+      if (picked.length > 0) {
+        const valid = picked.filter((f) => /\.(pth|safetensors|gguf)$/i.test(f.name || f.path));
+        if (valid.length === 0) {
+          setNotice({
+            kind: 'error',
+            text: '업스케일러는 .pth, .safetensors, .gguf 파일만 등록할 수 있습니다.',
+          });
+        } else {
+          setNotice({
+            kind: 'info',
+            text: `업스케일러 ${valid.length}개를 보관함에 등록했습니다.`,
+          });
+          await loadStudioAll(false);
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg && !/취소|cancel/i.test(msg)) {
+        setNotice({ kind: 'error', text: msg });
+      }
+    } finally {
+      setUpscalerActionBusy(null);
+    }
+  }, [loadStudioAll]);
+
+  const handleOpenUpscalerHub = useCallback(() => {
+    void window.rona?.models.openModelHub({
+      tab: 'huggingface',
+      mode: 'upscaler',
+      hfFilter: 'upscaler',
+      civitaiType: 'Upscaler',
+      query: 'RealESRGAN',
+    });
+  }, []);
+
+  const handleInstallRecommendedUpscaler = useCallback(
+    async (specId: 'realesrgan-x4plus' | 'realesrgan-x4plus-anime-6b', fallbackQuery: string) => {
+      if (!window.rona?.models) return;
+      if (typeof window.rona.models.downloadUpscaler !== 'function') {
+        void window.rona.models.openModelHub({
+          tab: 'huggingface',
+          mode: 'upscaler',
+          hfFilter: 'upscaler',
+          civitaiType: 'Upscaler',
+          query: fallbackQuery,
+        });
+        return;
+      }
+      setUpscalerActionBusy(specId);
+      try {
+        const res = await window.rona.models.downloadUpscaler({ id: specId });
+        setNotice({
+          kind: res?.ok ? 'info' : 'error',
+          text: res?.message || '업스케일러 다운로드 요청을 처리했습니다.',
+        });
+        if (res?.alreadyInstalled) {
+          await loadStudioAll(false);
+        }
+      } catch (err) {
+        setNotice({
+          kind: 'error',
+          text: err instanceof Error ? err.message : '업스케일러 다운로드를 시작하지 못했습니다.',
+        });
+      } finally {
+        setUpscalerActionBusy(null);
+      }
+    },
+    [loadStudioAll]
+  );
+
+  const localUpscalers = useMemo(
+    () => (studio?.vaultFiles || []).filter((f) => f.category === 'upscalers'),
+    [studio?.vaultFiles]
+  );
+
+  const remoteUpscalers = useMemo(
+    () => (Array.isArray(studio?.remoteUpscalers) ? studio.remoteUpscalers.filter(Boolean) : []),
+    [studio?.remoteUpscalers]
+  );
+
+  const activeUpscalerSummary = useMemo(() => {
+    const stripExt = (raw: string) => raw.replace(/\.(pth|safetensors|gguf|pt|bin)$/i, '');
+    const selectedRaw = hiresUpscalerModel.trim();
+    if (selectedRaw) {
+      const matchedLocal = localUpscalers.find(
+        (u) =>
+          u.name.toLowerCase() === selectedRaw.toLowerCase() ||
+          u.path.toLowerCase() === selectedRaw.toLowerCase() ||
+          stripExt(u.name).toLowerCase() === stripExt(selectedRaw).toLowerCase()
+      );
+      const label = matchedLocal
+        ? matchedLocal.displayName || stripExt(matchedLocal.name)
+        : stripExt(selectedRaw);
+      return `선택 · ${label}`;
+    }
+    const isRemoteBackend =
+      studio?.imageBackend === 'forge' ||
+      studio?.imageBackend === 'server' ||
+      studio?.imageBackend === 'custom_api';
+    if (isRemoteBackend && remoteUpscalers.length > 0) {
+      return `자동 · ${stripExt(remoteUpscalers[0])}`;
+    }
+    if (localUpscalers.length > 0) {
+      const first = localUpscalers[0];
+      return `자동 · ${first.displayName || stripExt(first.name)}`;
+    }
+    if (remoteUpscalers.length > 0) {
+      return `자동 · ${stripExt(remoteUpscalers[0])}`;
+    }
+    return '기본 내장 · 설정에서 ESRGAN 추가 가능';
+  }, [hiresUpscalerModel, localUpscalers, remoteUpscalers, studio?.imageBackend]);
+
+  const RECOMMENDED_LANA_UPSCALERS: ReadonlyArray<{
+    id: 'realesrgan-x4plus' | 'realesrgan-x4plus-anime-6b';
+    name: string;
+    fileName: string;
+    meta: string;
+  }> = [
+    {
+      id: 'realesrgan-x4plus',
+      name: 'RealESRGAN_x4plus',
+      fileName: 'RealESRGAN_x4plus.pth',
+      meta: '4× · 64MB · 실사·범용',
+    },
+    {
+      id: 'realesrgan-x4plus-anime-6b',
+      name: 'RealESRGAN_x4plus_anime_6B',
+      fileName: 'RealESRGAN_x4plus_anime_6B.pth',
+      meta: '4× · 17MB · 일러스트',
+    },
+  ];
 
   const handleGenerate = async () => {
     if (!window.rona || !prompt.trim()) return;
@@ -5052,6 +5226,81 @@ export const App: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Auto Upscale Toggle + x2 / x4 Scale Selector */}
+                <div
+                  data-testid="generate-auto-upscale-box"
+                  className="rounded-xl border border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] px-3 py-2.5 space-y-1.5 min-w-0"
+                >
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Sparkles className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                      <span className="text-xs font-bold truncate">Auto Upscale</span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {autoUpscale && (
+                        <div
+                          data-testid="generate-upscale-scale-group"
+                          className="inline-flex rounded-xl p-0.5 bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200/80 dark:border-white/10"
+                        >
+                          {([2, 4] as const).map((sc) => {
+                            const active = autoUpscaleScale === sc;
+                            return (
+                              <button
+                                key={sc}
+                                type="button"
+                                data-testid={`generate-upscale-x${sc}`}
+                                aria-pressed={active}
+                                onClick={() => {
+                                  setAutoUpscaleScale(sc);
+                                  void commitParamPatch({ autoUpscaleScale: sc });
+                                }}
+                                className={`h-6 px-2.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                                  active
+                                    ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                                    : 'text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                ×{sc}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        role="switch"
+                        data-testid="generate-auto-upscale-toggle"
+                        aria-checked={autoUpscale}
+                        aria-label="Auto Upscale"
+                        onClick={() => {
+                          const next = !autoUpscale;
+                          setAutoUpscale(next);
+                          void commitParamPatch({ autoUpscale: next });
+                        }}
+                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                          autoUpscale
+                            ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                            : 'bg-slate-300 dark:bg-white/20'
+                        }`}
+                      >
+                        <div
+                          className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                            autoUpscale ? 'translate-x-5' : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+                  {autoUpscale && (
+                    <p
+                      data-testid="generate-auto-upscale-summary"
+                      className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+                    >
+                      {activeUpscalerSummary}
+                    </p>
+                  )}
+                </div>
+
                 {/* img2img Reference Image Picker */}
                 <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <button
@@ -5941,6 +6190,7 @@ export const App: React.FC = () => {
 
         {/* ==================== TAB 3: ENGINE & HARDWARE ==================== */}
         {tab === 'engine' && (
+          <div className="space-y-4">
           <section className={`${cardSurfaceCls} p-5 space-y-4 shadow-sm`}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="min-w-0">
@@ -6242,6 +6492,199 @@ export const App: React.FC = () => {
 
             <LanaSdLogViewer progress={progress} generating={generating} />
           </section>
+
+          {/* Upscaler Section Card */}
+          <section
+            data-testid="engine-upscaler-card"
+            className={`${cardSurfaceCls} p-4 sm:p-5 space-y-3.5 shadow-sm`}
+          >
+            <div className="flex items-start justify-between gap-2 min-w-0">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Sparkles className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                  <h2 className="text-sm font-bold truncate">업스케일러</h2>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">
+                  Auto Upscale에 사용할 ESRGAN 모델, 기본 배율 및 타일 크기를 설정합니다.
+                </p>
+              </div>
+              <span className="px-2 py-0.5 rounded-lg text-[10.5px] font-mono font-semibold shrink-0 whitespace-nowrap bg-[#29B6F6]/12 text-[#0284C7] dark:bg-[#F472B6]/15 dark:text-[#F472B6]">
+                {localUpscalers.length > 0
+                  ? `ESRGAN ${localUpscalers.length}개`
+                  : remoteUpscalers.length > 0
+                    ? `원격 ${remoteUpscalers.length}개`
+                    : '기본 폴백'}
+              </span>
+            </div>
+
+            <div className="space-y-1 text-xs">
+              <label htmlFor="lana-upscaler-select" className="font-semibold block">
+                업스케일러 모델
+              </label>
+              <select
+                id="lana-upscaler-select"
+                data-testid="engine-upscaler-select"
+                value={hiresUpscalerModel}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setHiresUpscalerModel(next);
+                  void commitParamPatch({ hiresUpscalerModel: next });
+                }}
+                className={`w-full h-10 px-3 ${inputSurfaceCls}`}
+              >
+                <option value="">기본값 (자동)</option>
+                {localUpscalers.length > 0 && (
+                  <optgroup label="로컬 보관함 (sd_models/upscalers)">
+                    {localUpscalers.map((u) => {
+                      const cleanLabel =
+                        u.displayName || u.name.replace(/\.(pth|safetensors|gguf)$/i, '');
+                      return (
+                        <option key={u.path} value={u.name}>
+                          {cleanLabel} ({u.name})
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                )}
+                {remoteUpscalers.length > 0 && (
+                  <optgroup label="원격 PC WebUI">
+                    {remoteUpscalers.map((name) => (
+                      <option key={`remote:${name}`} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-200/60 dark:border-white/5">
+                <span className="text-xs font-medium">기본 배율</span>
+                <div
+                  data-testid="engine-upscaler-scale-group"
+                  className="inline-flex rounded-xl p-0.5 bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 shrink-0"
+                >
+                  {([2, 4] as const).map((sc) => {
+                    const active = autoUpscaleScale === sc;
+                    return (
+                      <button
+                        key={sc}
+                        type="button"
+                        data-testid={`engine-upscale-x${sc}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setAutoUpscaleScale(sc);
+                          void commitParamPatch({ autoUpscaleScale: sc });
+                        }}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        ×{sc}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 py-1.5">
+                <div className="min-w-0">
+                  <span className="text-xs font-medium block">업스케일 타일 크기</span>
+                  <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                    메모리가 부족하면 128 권장
+                  </span>
+                </div>
+                <div
+                  data-testid="engine-upscaler-tile-group"
+                  className="inline-flex rounded-xl p-0.5 bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 shrink-0"
+                >
+                  {([128, 192, 256] as const).map((tile) => {
+                    const active = hiresTileSize === tile;
+                    return (
+                      <button
+                        key={tile}
+                        type="button"
+                        data-testid={`engine-upscale-tile-${tile}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setHiresTileSize(tile);
+                          void commitParamPatch({ hiresTileSize: tile });
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {tile === 128 ? '128 기본' : String(tile)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {localUpscalers.length === 0 && (
+              <div className="rounded-xl border border-dashed border-slate-300/80 dark:border-white/15 bg-[#FFFFFF]/70 dark:bg-[#0F1117]/70 p-3 space-y-2.5 min-w-0">
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                  등록된 ESRGAN 모델이 없어 현재는 기본 리샘플링 업스케일이 적용됩니다. 추천 모델을 설치하면 초해상도 업스케일이 활성화됩니다.
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {RECOMMENDED_LANA_UPSCALERS.map((rec) => {
+                    const busy = upscalerActionBusy === rec.id;
+                    return (
+                      <button
+                        key={rec.id}
+                        type="button"
+                        disabled={Boolean(upscalerActionBusy)}
+                        data-testid={`engine-upscaler-rec-${rec.id}`}
+                        onClick={() => void handleInstallRecommendedUpscaler(rec.id, rec.name)}
+                        className="rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#141821] hover:border-[#29B6F6] dark:hover:border-[#F472B6] px-3 py-2 text-left transition-colors disabled:opacity-60 min-w-0"
+                      >
+                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                          <span className="text-[11.5px] font-bold truncate">{rec.name}</span>
+                          {busy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                          )}
+                        </div>
+                        <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block truncate mt-0.5">
+                          {rec.meta}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="grid grid-cols-[1.45fr_1fr] sm:grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="engine-upscaler-hub-btn"
+                onClick={handleOpenUpscalerHub}
+                className="h-9 px-2 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[10.5px] sm:text-[11px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                <span className="truncate">모델 허브에서 Upscaler 받기</span>
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(upscalerActionBusy)}
+                data-testid="engine-upscaler-pick-btn"
+                onClick={() => void handlePickLocalUpscaler()}
+                className="h-9 px-2 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[10.5px] sm:text-[11px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors disabled:opacity-60"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                <span className="truncate">로컬 파일 등록</span>
+              </button>
+            </div>
+          </section>
+          </div>
         )}
       </div>
 
