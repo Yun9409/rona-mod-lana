@@ -112,6 +112,28 @@ import {
   getSchedulerOptionsForBackend,
 } from './utils/samplingOptions';
 import {
+  DEFAULT_LANA_PREFIX_PRESETS,
+  LANA_LAST_PREFIX_KEY,
+  LANA_PER_MODEL_PROMPTS_KEY,
+  LANA_PREFIX_PRESETS_KEY,
+  addPrefixPreset,
+  deletePrefixPreset,
+  loadLastPrefixState,
+  loadLocalPerModelPrompts,
+  loadLocalPrefixPresets,
+  mergePerModelPromptMaps,
+  mergePrefixPresets,
+  resolveModelPromptKey,
+  resolveRestoredModelPromptState,
+  saveLastPrefixState,
+  saveLocalPerModelPrompts,
+  saveLocalPrefixPresets,
+  upsertModelPromptState,
+  type LanaLastPrefixState,
+  type LanaPerModelPromptState,
+  type LanaPrefixPreset,
+} from './utils/promptStateStore';
+import {
   ASPECT_RATIO_PRESETS,
   SD_DIM_STEP,
   applyAspectRatioPreset,
@@ -210,6 +232,7 @@ interface LanaStudioPersistMirror {
 }
 
 interface LanaPerModelSettingSet {
+  prompt?: string;
   promptPrefixId: string;
   promptPrefixText: string;
   activeLoras: RonaLoraInput[];
@@ -225,16 +248,12 @@ interface LanaPerModelSettingSet {
 
 function resolveActiveModelSettingsKey(snap?: RonaSdStudioSnapshot | null): string {
   if (!snap) return '';
-  if (snap.imageBackend === 'server') {
-    const sid = (snap.serverSelectedModelId || '').trim();
-    return sid ? `server:${sid}` : '';
-  }
-  const lid = (snap.selectedModelId || '').trim();
-  return lid ? `local:${lid}` : '';
+  return resolveModelPromptKey(snap);
 }
 
 function buildPerModelSettingSetFromSnap(snap: RonaSdStudioSnapshot): LanaPerModelSettingSet {
   return {
+    prompt: typeof snap.prompt === 'string' ? snap.prompt : '',
     promptPrefixId: typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '',
     promptPrefixText: typeof snap.promptPrefixText === 'string' ? snap.promptPrefixText : '',
     activeLoras: Array.isArray(snap.activeLoras)
@@ -771,6 +790,12 @@ export const App: React.FC = () => {
   );
   const [promptPrefixId, setPromptPrefixId] = useState<string>('');
   const [promptPrefixText, setPromptPrefixText] = useState<string>('');
+  const [prefixPresets, setPrefixPresets] = useState<LanaPrefixPreset[]>(() => {
+    const local = loadLocalPrefixPresets();
+    return local.length > 0 ? local : DEFAULT_LANA_PREFIX_PRESETS.map((p) => ({ ...p }));
+  });
+  const [prefixPresetSaveOpen, setPrefixPresetSaveOpen] = useState(false);
+  const [prefixPresetDraftLabel, setPrefixPresetDraftLabel] = useState('');
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
   const [aspectRatio, setAspectRatio] = useState<AspectRatioPresetId>(() =>
@@ -937,7 +962,92 @@ export const App: React.FC = () => {
   const seedCommitRef = useRef<(() => number) | null>(null);
   const batchCountCommitRef = useRef<(() => number) | null>(null);
   const promptSaveTimerRef = useRef<number | null>(null);
+  const prefixSaveTimerRef = useRef<number | null>(null);
   const perModelSettingsRef = useRef<Record<string, LanaPerModelSettingSet>>({});
+  const perModelPromptsRef = useRef<Record<string, LanaPerModelPromptState>>(
+    loadLocalPerModelPrompts()
+  );
+  const latestPromptValuesRef = useRef({
+    prompt,
+    negativePrompt,
+    promptPrefixId,
+    promptPrefixText,
+  });
+  latestPromptValuesRef.current = {
+    prompt,
+    negativePrompt,
+    promptPrefixId,
+    promptPrefixText,
+  };
+
+  const persistCurrentModelPromptState = useCallback(
+    (
+      override?: Partial<{
+        prompt: string;
+        negativePrompt: string;
+        promptPrefixId: string;
+        promptPrefixText: string;
+      }>,
+      explicitModelKey?: string
+    ) => {
+      const modelKey = (explicitModelKey || resolveActiveModelSettingsKey(studioRef.current)).trim();
+      const merged = {
+        ...latestPromptValuesRef.current,
+        ...(override || {}),
+      };
+      latestPromptValuesRef.current = merged;
+      const now = Date.now();
+      if (modelKey) {
+        const nextPromptsMap = upsertModelPromptState(
+          perModelPromptsRef.current,
+          modelKey,
+          merged,
+          now
+        );
+        perModelPromptsRef.current = nextPromptsMap;
+        saveLocalPerModelPrompts(nextPromptsMap);
+        void window.rona?.storage
+          .set(LANA_PER_MODEL_PROMPTS_KEY, nextPromptsMap)
+          .catch(() => undefined);
+        const existingSet = perModelSettingsRef.current[modelKey];
+        if (existingSet) {
+          const updatedSet: LanaPerModelSettingSet = {
+            ...existingSet,
+            prompt: merged.prompt,
+            negativePrompt: merged.negativePrompt,
+            promptPrefixId: merged.promptPrefixId,
+            promptPrefixText: merged.promptPrefixText,
+            updatedAt: new Date(now).toISOString(),
+          };
+          perModelSettingsRef.current = {
+            ...perModelSettingsRef.current,
+            [modelKey]: updatedSet,
+          };
+          void window.rona?.storage
+            .set(PER_MODEL_SETTINGS_STORAGE_KEY, perModelSettingsRef.current)
+            .catch(() => undefined);
+        }
+      }
+      const lastPrefix: LanaLastPrefixState = {
+        modelKey,
+        promptPrefixId: merged.promptPrefixId,
+        promptPrefixText: merged.promptPrefixText,
+        updatedAt: now,
+      };
+      saveLastPrefixState(lastPrefix);
+      void window.rona?.storage.set(LANA_LAST_PREFIX_KEY, lastPrefix).catch(() => undefined);
+    },
+    []
+  );
+
+  const persistPrefixPresets = useCallback((nextPresets: LanaPrefixPreset[]) => {
+    setPrefixPresets(nextPresets);
+    saveLocalPrefixPresets(nextPresets);
+    void window.rona?.storage.set(LANA_PREFIX_PRESETS_KEY, nextPresets).catch(() => undefined);
+    void window.rona?.images
+      .updateStudioState({ promptPrefixPresets: nextPresets })
+      .catch(() => undefined);
+  }, []);
 
   const savePerModelSettingSet = useCallback(
     (modelKey: string, setVal: LanaPerModelSettingSet) => {
@@ -957,6 +1067,26 @@ export const App: React.FC = () => {
       void window.rona?.storage
         .set(PER_MODEL_SETTINGS_STORAGE_KEY, nextMap)
         .catch(() => undefined);
+      if (
+        typeof setVal.prompt === 'string' ||
+        typeof setVal.negativePrompt === 'string' ||
+        typeof setVal.promptPrefixText === 'string'
+      ) {
+        const nextPromptsMap = upsertModelPromptState(perModelPromptsRef.current, cleanKey, {
+          prompt:
+            typeof setVal.prompt === 'string'
+              ? setVal.prompt
+              : perModelPromptsRef.current[cleanKey]?.prompt ?? latestPromptValuesRef.current.prompt,
+          negativePrompt: setVal.negativePrompt ?? '',
+          promptPrefixId: setVal.promptPrefixId ?? '',
+          promptPrefixText: setVal.promptPrefixText ?? '',
+        });
+        perModelPromptsRef.current = nextPromptsMap;
+        saveLocalPerModelPrompts(nextPromptsMap);
+        void window.rona?.storage
+          .set(LANA_PER_MODEL_PROMPTS_KEY, nextPromptsMap)
+          .catch(() => undefined);
+      }
     },
     []
   );
@@ -965,6 +1095,10 @@ export const App: React.FC = () => {
     if (promptSaveTimerRef.current !== null) {
       window.clearTimeout(promptSaveTimerRef.current);
       promptSaveTimerRef.current = null;
+    }
+    if (prefixSaveTimerRef.current !== null) {
+      window.clearTimeout(prefixSaveTimerRef.current);
+      prefixSaveTimerRef.current = null;
     }
     const nextW = snap.width || 832;
     const nextH = snap.height || 1216;
@@ -1006,13 +1140,32 @@ export const App: React.FC = () => {
     promptSaveTimerRef.current = window.setTimeout(() => {
       promptSaveTimerRef.current = null;
       void window.rona?.images.updateStudioState({ prompt: nextPrompt }).catch(() => undefined);
-    }, 300);
+    }, 250);
+  }, []);
+
+  const schedulePrefixHostSave = useCallback((nextPrefixId: string, nextPrefixText: string) => {
+    if (prefixSaveTimerRef.current !== null) {
+      window.clearTimeout(prefixSaveTimerRef.current);
+    }
+    prefixSaveTimerRef.current = window.setTimeout(() => {
+      prefixSaveTimerRef.current = null;
+      void window.rona?.images
+        .updateStudioState({
+          promptPrefixId: nextPrefixId,
+          promptPrefixText: nextPrefixText,
+        })
+        .catch(() => undefined);
+    }, 250);
   }, []);
 
   const clearPendingPromptSave = useCallback(() => {
     if (promptSaveTimerRef.current !== null) {
       window.clearTimeout(promptSaveTimerRef.current);
       promptSaveTimerRef.current = null;
+    }
+    if (prefixSaveTimerRef.current !== null) {
+      window.clearTimeout(prefixSaveTimerRef.current);
+      prefixSaveTimerRef.current = null;
     }
   }, []);
 
@@ -1082,6 +1235,9 @@ export const App: React.FC = () => {
           savedLoraExt,
           savedPerModelMap,
           savedStudioPersist,
+          savedPrefixPresets,
+          savedPerModelPrompts,
+          savedLastPrefix,
           savedOntologyPref,
           savedVideoSpecWarningPref,
           videoCaps,
@@ -1098,6 +1254,15 @@ export const App: React.FC = () => {
             .catch(() => null),
           window.rona.storage
             .get<LanaStudioPersistMirror>(STUDIO_PERSIST_STORAGE_KEY)
+            .catch(() => null),
+          window.rona.storage
+            .get<LanaPrefixPreset[]>(LANA_PREFIX_PRESETS_KEY)
+            .catch(() => null),
+          window.rona.storage
+            .get<Record<string, LanaPerModelPromptState>>(LANA_PER_MODEL_PROMPTS_KEY)
+            .catch(() => null),
+          window.rona.storage
+            .get<LanaLastPrefixState>(LANA_LAST_PREFIX_KEY)
             .catch(() => null),
           window.rona.storage.get<boolean>(ONTOLOGY_ADVICE_STORAGE_KEY).catch(() => null),
           VIDEO_MODE_ENABLED
@@ -1217,6 +1382,25 @@ export const App: React.FC = () => {
         if (savedPerModelMap && typeof savedPerModelMap === 'object' && !Array.isArray(savedPerModelMap)) {
           perModelSettingsRef.current = savedPerModelMap;
         }
+        // 기존 호스트 설정(imgPromptPrefixPresets)과 Lana 저장소 프리픽스 프리셋을 손실 없이 병합 복원합니다.
+        const mergedPrefixPresets = mergePrefixPresets(
+          snap?.promptPrefixPresets,
+          savedPrefixPresets || loadLocalPrefixPresets()
+        );
+        setPrefixPresets(mergedPrefixPresets);
+        saveLocalPrefixPresets(mergedPrefixPresets);
+
+        // 모델별 프롬프트/접두사 맵 복원 (localStorage + rona.storage + 기존 perModelSettings 병합)
+        let mergedPromptsMap = mergePerModelPromptMaps(
+          loadLocalPerModelPrompts(),
+          savedPerModelPrompts
+        );
+        if (savedPerModelMap && typeof savedPerModelMap === 'object' && !Array.isArray(savedPerModelMap)) {
+          mergedPromptsMap = mergePerModelPromptMaps(mergedPromptsMap, savedPerModelMap);
+        }
+        perModelPromptsRef.current = mergedPromptsMap;
+        saveLocalPerModelPrompts(mergedPromptsMap);
+
         if (Array.isArray(savedPresets) && savedPresets.length > 0) {
           const customOnly = savedPresets.filter((p) => !p.builtin);
           setPresets([...DEFAULT_PRESETS, ...customOnly]);
@@ -1224,30 +1408,57 @@ export const App: React.FC = () => {
         if (hydrateInputs && snap) {
           const activeKey = resolveActiveModelSettingsKey(snap);
           const storedForActive = activeKey ? perModelSettingsRef.current[activeKey] : undefined;
-          if (storedForActive) {
-            const mergedSnap: RonaSdStudioSnapshot = {
-              ...snap,
-              promptPrefixId: storedForActive.promptPrefixId,
-              promptPrefixText: storedForActive.promptPrefixText,
-              activeLoras: storedForActive.activeLoras.map((l) => ({ ...l })),
-              width: storedForActive.width,
-              height: storedForActive.height,
-              steps: storedForActive.steps,
-              cfgScale: storedForActive.cfgScale,
-              sampler: storedForActive.sampler,
-              scheduler: storedForActive.scheduler,
-              negativePrompt: storedForActive.negativePrompt,
-            };
-            setStudio(mergedSnap);
-            hydrateStudioInputs(mergedSnap);
-          } else {
-            hydrateStudioInputs(snap);
-            if (activeKey) {
-              savePerModelSettingSet(activeKey, buildPerModelSettingSetFromSnap(snap));
-            }
+          const restoredPrompts = resolveRestoredModelPromptState({
+            modelKey: activeKey,
+            perModelMap: perModelPromptsRef.current,
+            snapshot: snap,
+            lastPrefixFallback: savedLastPrefix || loadLastPrefixState(),
+            legacyDraft: savedDraft,
+          });
+          const mergedSnap: RonaSdStudioSnapshot = {
+            ...snap,
+            ...(storedForActive
+              ? {
+                  activeLoras: storedForActive.activeLoras.map((l) => ({ ...l })),
+                  width: storedForActive.width,
+                  height: storedForActive.height,
+                  steps: storedForActive.steps,
+                  cfgScale: storedForActive.cfgScale,
+                  sampler: storedForActive.sampler,
+                  scheduler: storedForActive.scheduler,
+                }
+              : {}),
+            prompt: restoredPrompts.prompt,
+            negativePrompt: restoredPrompts.negativePrompt,
+            promptPrefixId: restoredPrompts.promptPrefixId,
+            promptPrefixText: restoredPrompts.promptPrefixText,
+          };
+          setStudio(mergedSnap);
+          hydrateStudioInputs(mergedSnap);
+          latestPromptValuesRef.current = {
+            prompt: restoredPrompts.prompt,
+            negativePrompt: restoredPrompts.negativePrompt,
+            promptPrefixId: restoredPrompts.promptPrefixId,
+            promptPrefixText: restoredPrompts.promptPrefixText,
+          };
+          // 복원된 프롬프트·접두사가 호스트 스냅샷과 다르면 호스트 설정에도 즉시 동기화해 재진입 시 초기화 방지
+          if (
+            restoredPrompts.prompt !== (snap.prompt || '') ||
+            restoredPrompts.negativePrompt !== (snap.negativePrompt || '') ||
+            restoredPrompts.promptPrefixId !== (snap.promptPrefixId || '') ||
+            restoredPrompts.promptPrefixText !== (snap.promptPrefixText || '')
+          ) {
+            void window.rona.images
+              .updateStudioState({
+                prompt: restoredPrompts.prompt,
+                negativePrompt: restoredPrompts.negativePrompt,
+                promptPrefixId: restoredPrompts.promptPrefixId,
+                promptPrefixText: restoredPrompts.promptPrefixText,
+              })
+              .catch(() => undefined);
           }
-          if (!snap.prompt && savedDraft?.prompt) {
-            setPrompt(savedDraft.prompt);
+          if (activeKey && !restoredPrompts.fromSavedModel) {
+            savePerModelSettingSet(activeKey, buildPerModelSettingSetFromSnap(mergedSnap));
           }
         }
       } catch (err) {
@@ -1278,12 +1489,30 @@ export const App: React.FC = () => {
     };
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
+    const flushPromptOnHide = () => {
+      clearPendingPromptSave();
+      const cur = latestPromptValuesRef.current;
+      persistCurrentModelPromptState(cur);
+      void window.rona?.images
+        .updateStudioState({
+          prompt: cur.prompt,
+          negativePrompt: cur.negativePrompt,
+          promptPrefixId: cur.promptPrefixId,
+          promptPrefixText: cur.promptPrefixText,
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener('pagehide', flushPromptOnHide);
+    window.addEventListener('beforeunload', flushPromptOnHide);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('pagehide', flushPromptOnHide);
+      window.removeEventListener('beforeunload', flushPromptOnHide);
+      flushPromptOnHide();
     };
-  }, [generating, loadStudioAll]);
+  }, [clearPendingPromptSave, generating, loadStudioAll, persistCurrentModelPromptState]);
 
   useEffect(() => {
     if (modelPickerOpen || loraPickerOpen) void loadStudioAll(false);
@@ -1327,10 +1556,53 @@ export const App: React.FC = () => {
         if (mergedNext.serverModels) setServerModels(mergedNext.serverModels);
         if (mergedNext.serverStatus) setServerStatus(mergedNext.serverStatus);
         if ('imageBackend' in patch) {
+          // 모드 전환(로컬 <-> 서버) 직전 현재 모델의 프롬프트·접두사를 저장하고 대상 모델의 프롬프트·접두사를 복원합니다.
+          const prevKey = resolveActiveModelSettingsKey(studioRef.current);
+          if (prevKey) {
+            persistCurrentModelPromptState(latestPromptValuesRef.current, prevKey);
+          }
+          const targetKey = resolveActiveModelSettingsKey(mergedNext);
+          const restoredTarget = resolveRestoredModelPromptState({
+            modelKey: targetKey,
+            perModelMap: perModelPromptsRef.current,
+            snapshot: mergedNext,
+          });
+          const hydratedTarget: RonaSdStudioSnapshot = {
+            ...mergedNext,
+            prompt: restoredTarget.prompt,
+            negativePrompt: restoredTarget.negativePrompt,
+            promptPrefixId: restoredTarget.promptPrefixId,
+            promptPrefixText: restoredTarget.promptPrefixText,
+          };
+          setStudio(hydratedTarget);
           setHiresUpscalerModel(
-            typeof mergedNext.hiresUpscalerModel === 'string' ? mergedNext.hiresUpscalerModel : ''
+            typeof hydratedTarget.hiresUpscalerModel === 'string'
+              ? hydratedTarget.hiresUpscalerModel
+              : ''
           );
-          hydrateStudioInputs(mergedNext);
+          hydrateStudioInputs(hydratedTarget);
+          latestPromptValuesRef.current = {
+            prompt: restoredTarget.prompt,
+            negativePrompt: restoredTarget.negativePrompt,
+            promptPrefixId: restoredTarget.promptPrefixId,
+            promptPrefixText: restoredTarget.promptPrefixText,
+          };
+          if (
+            restoredTarget.fromSavedModel &&
+            (restoredTarget.prompt !== (mergedNext.prompt || '') ||
+              restoredTarget.negativePrompt !== (mergedNext.negativePrompt || '') ||
+              restoredTarget.promptPrefixId !== (mergedNext.promptPrefixId || '') ||
+              restoredTarget.promptPrefixText !== (mergedNext.promptPrefixText || ''))
+          ) {
+            void window.rona.images
+              .updateStudioState({
+                prompt: restoredTarget.prompt,
+                negativePrompt: restoredTarget.negativePrompt,
+                promptPrefixId: restoredTarget.promptPrefixId,
+                promptPrefixText: restoredTarget.promptPrefixText,
+              })
+              .catch(() => undefined);
+          }
         }
         const activeKey = resolveActiveModelSettingsKey(mergedNext);
         if (activeKey && !('serverSelectedModelId' in patch) && !('imageBackend' in patch)) {
@@ -1342,7 +1614,7 @@ export const App: React.FC = () => {
         mutatingStudioRef.current = Math.max(0, mutatingStudioRef.current - 1);
       }
     },
-    [hydrateStudioInputs, savePerModelSettingSet, saveStudioPersistMirror]
+    [hydrateStudioInputs, persistCurrentModelPromptState, savePerModelSettingSet, saveStudioPersistMirror]
   );
 
   const refreshServerCatalog = useCallback(async (rescan = false) => {
@@ -1521,6 +1793,8 @@ export const App: React.FC = () => {
     parts[parts.length - 1] = ` ${tag}`;
     const next = `${parts.join(',').replace(/^\s+/, '')}, `;
     setPrompt(next);
+    persistCurrentModelPromptState({ prompt: next });
+    schedulePromptSave(next);
     setTagSuggestions([]);
   };
 
@@ -1534,7 +1808,10 @@ export const App: React.FC = () => {
         messages: [{ role: 'user', content: prompt }],
       });
       if (res.text.trim()) {
-        setPrompt(res.text.trim());
+        const refined = res.text.trim();
+        setPrompt(refined);
+        persistCurrentModelPromptState({ prompt: refined });
+        void commitParamPatch({ prompt: refined });
       }
     } catch (err) {
       setNotice({
@@ -1689,7 +1966,17 @@ export const App: React.FC = () => {
         const workState = buildCurrentWorkState();
         const prevKey = resolveActiveModelSettingsKey(studioRef.current);
         if (prevKey) {
+          persistCurrentModelPromptState(
+            {
+              prompt: workState.prompt,
+              negativePrompt: workState.negativePrompt,
+              promptPrefixId: workState.promptPrefixId,
+              promptPrefixText: workState.promptPrefixText,
+            },
+            prevKey
+          );
           savePerModelSettingSet(prevKey, {
+            prompt: workState.prompt,
             promptPrefixId: workState.promptPrefixId,
             promptPrefixText: workState.promptPrefixText,
             activeLoras: workState.activeLoras,
@@ -1707,47 +1994,69 @@ export const App: React.FC = () => {
         const snap = await window.rona.models.selectSdModel(modelId, workState);
         const targetKey = `local:${modelId}`;
         const savedTarget = perModelSettingsRef.current[targetKey];
-        if (savedTarget) {
+        const savedTargetPrompt = perModelPromptsRef.current[targetKey];
+        if (savedTarget || savedTargetPrompt) {
+          const nextPromptVal = savedTargetPrompt?.prompt ?? savedTarget?.prompt ?? snap.prompt ?? '';
+          const nextNegVal =
+            savedTargetPrompt?.negativePrompt ?? savedTarget?.negativePrompt ?? snap.negativePrompt ?? '';
+          const nextPrefixIdVal =
+            savedTargetPrompt?.promptPrefixId ?? savedTarget?.promptPrefixId ?? snap.promptPrefixId ?? '';
+          const nextPrefixTextVal =
+            savedTargetPrompt?.promptPrefixText ??
+            savedTarget?.promptPrefixText ??
+            snap.promptPrefixText ??
+            '';
+          const syncPayload: Record<string, unknown> = {
+            prompt: nextPromptVal,
+            negativePrompt: nextNegVal,
+            promptPrefixId: nextPrefixIdVal,
+            promptPrefixText: nextPrefixTextVal,
+            ...(savedTarget
+              ? {
+                  activeLoras: savedTarget.activeLoras,
+                  width: savedTarget.width,
+                  height: savedTarget.height,
+                  steps: savedTarget.steps,
+                  cfgScale: savedTarget.cfgScale,
+                  sampler: savedTarget.sampler,
+                  scheduler: savedTarget.scheduler,
+                }
+              : {}),
+          };
           const syncedSnap = await window.rona.images
-            .updateStudioState({
-              promptPrefixId: savedTarget.promptPrefixId,
-              promptPrefixText: savedTarget.promptPrefixText,
-              activeLoras: savedTarget.activeLoras,
-              width: savedTarget.width,
-              height: savedTarget.height,
-              steps: savedTarget.steps,
-              cfgScale: savedTarget.cfgScale,
-              sampler: savedTarget.sampler,
-              scheduler: savedTarget.scheduler,
-              negativePrompt: savedTarget.negativePrompt,
-            })
+            .updateStudioState(syncPayload)
             .catch(() => ({
               ...snap,
-              promptPrefixId: savedTarget.promptPrefixId,
-              promptPrefixText: savedTarget.promptPrefixText,
-              activeLoras: savedTarget.activeLoras,
-              width: savedTarget.width,
-              height: savedTarget.height,
-              steps: savedTarget.steps,
-              cfgScale: savedTarget.cfgScale,
-              sampler: savedTarget.sampler,
-              scheduler: savedTarget.scheduler,
-              negativePrompt: savedTarget.negativePrompt,
+              ...(savedTarget
+                ? {
+                    activeLoras: savedTarget.activeLoras,
+                    width: savedTarget.width,
+                    height: savedTarget.height,
+                    steps: savedTarget.steps,
+                    cfgScale: savedTarget.cfgScale,
+                    sampler: savedTarget.sampler,
+                    scheduler: savedTarget.scheduler,
+                  }
+                : {}),
+              prompt: nextPromptVal,
+              negativePrompt: nextNegVal,
+              promptPrefixId: nextPrefixIdVal,
+              promptPrefixText: nextPrefixTextVal,
             }));
           setStudio(syncedSnap);
           hydrateStudioInputs(syncedSnap);
         } else {
           setStudio(snap);
-        if (snap) {
-          setAutoUpscale(Boolean(snap.autoUpscale));
-          setAutoUpscaleScale(snap.autoUpscaleScale === 4 ? 4 : 2);
-          setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
-          setHiresTileSize(
-            typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
-              ? Math.round(snap.hiresTileSize)
-              : 128
-          );
-        }
+          if (snap) {
+            setAutoUpscale(Boolean(snap.autoUpscale));
+            setAutoUpscaleScale(snap.autoUpscaleScale === 4 ? 4 : 2);
+            setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
+            setHiresTileSize(
+              typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
+                ? Math.round(snap.hiresTileSize)
+                : 128
+            );
+          }
           hydrateStudioInputs(snap);
           savePerModelSettingSet(targetKey, buildPerModelSettingSetFromSnap(snap));
         }
@@ -1759,7 +2068,7 @@ export const App: React.FC = () => {
         });
       }
     },
-    [buildCurrentWorkState, hydrateStudioInputs, savePerModelSettingSet]
+    [buildCurrentWorkState, hydrateStudioInputs, persistCurrentModelPromptState, savePerModelSettingSet]
   );
 
   const handleSelectServerSdModel = useCallback(
@@ -1769,7 +2078,18 @@ export const App: React.FC = () => {
       const prevServerId = (studioRef.current?.serverSelectedModelId || '').trim();
       const workState = buildCurrentWorkState();
       if (prevServerId && prevServerId !== cleanNext) {
-        savePerModelSettingSet(`server:${prevServerId}`, {
+        const prevKey = `server:${prevServerId}`;
+        persistCurrentModelPromptState(
+          {
+            prompt: workState.prompt,
+            negativePrompt: workState.negativePrompt,
+            promptPrefixId: workState.promptPrefixId,
+            promptPrefixText: workState.promptPrefixText,
+          },
+          prevKey
+        );
+        savePerModelSettingSet(prevKey, {
+          prompt: workState.prompt,
           promptPrefixId: workState.promptPrefixId,
           promptPrefixText: workState.promptPrefixText,
           activeLoras: workState.activeLoras,
@@ -1784,14 +2104,14 @@ export const App: React.FC = () => {
         });
       }
       setLoraWeightDrafts({});
-      const savedTarget = cleanNext ? perModelSettingsRef.current[`server:${cleanNext}`] : undefined;
+      const targetKey = cleanNext ? `server:${cleanNext}` : '';
+      const savedTarget = targetKey ? perModelSettingsRef.current[targetKey] : undefined;
+      const savedTargetPrompt = targetKey ? perModelPromptsRef.current[targetKey] : undefined;
       try {
         const patch: Record<string, unknown> = {
           serverSelectedModelId: cleanNext,
           ...(savedTarget
             ? {
-                promptPrefixId: savedTarget.promptPrefixId,
-                promptPrefixText: savedTarget.promptPrefixText,
                 activeLoras: savedTarget.activeLoras,
                 width: savedTarget.width,
                 height: savedTarget.height,
@@ -1799,7 +2119,14 @@ export const App: React.FC = () => {
                 cfgScale: savedTarget.cfgScale,
                 sampler: savedTarget.sampler,
                 scheduler: savedTarget.scheduler,
-                negativePrompt: savedTarget.negativePrompt,
+              }
+            : {}),
+          ...(savedTargetPrompt || savedTarget
+            ? {
+                prompt: savedTargetPrompt?.prompt ?? savedTarget?.prompt ?? '',
+                negativePrompt: savedTargetPrompt?.negativePrompt ?? savedTarget?.negativePrompt ?? '',
+                promptPrefixId: savedTargetPrompt?.promptPrefixId ?? savedTarget?.promptPrefixId ?? '',
+                promptPrefixText: savedTargetPrompt?.promptPrefixText ?? savedTarget?.promptPrefixText ?? '',
               }
             : {}),
         };
@@ -1807,8 +2134,8 @@ export const App: React.FC = () => {
         setStudio(nextSnap);
         saveStudioPersistMirror(nextSnap);
         hydrateStudioInputs(nextSnap);
-        if (cleanNext && !savedTarget) {
-          savePerModelSettingSet(`server:${cleanNext}`, buildPerModelSettingSetFromSnap(nextSnap));
+        if (targetKey && !savedTarget && !savedTargetPrompt) {
+          savePerModelSettingSet(targetKey, buildPerModelSettingSetFromSnap(nextSnap));
         }
       } catch (err) {
         setNotice({
@@ -1817,7 +2144,13 @@ export const App: React.FC = () => {
         });
       }
     },
-    [buildCurrentWorkState, hydrateStudioInputs, savePerModelSettingSet]
+    [
+      buildCurrentWorkState,
+      hydrateStudioInputs,
+      persistCurrentModelPromptState,
+      savePerModelSettingSet,
+      saveStudioPersistMirror,
+    ]
   );
 
   const handleOpenModelConfig = useCallback(
@@ -5516,10 +5849,12 @@ export const App: React.FC = () => {
                   onChange={(e) => {
                     const nextVal = e.target.value;
                     setPrompt(nextVal);
+                    persistCurrentModelPromptState({ prompt: nextVal });
                     schedulePromptSave(nextVal);
                   }}
                   onBlur={() => {
                     clearPendingPromptSave();
+                    persistCurrentModelPromptState({ prompt });
                     void commitParamPatch({ prompt });
                   }}
                   placeholder="태그 또는 한국어 묘사를 입력하세요 (예: 은발, 푸른 눈, cinematic lighting)..."
@@ -5554,47 +5889,216 @@ export const App: React.FC = () => {
                     rows={2}
                     value={negativePrompt}
                     onChange={(e) => {
-                      setNegativePrompt(e.target.value);
-                      void commitParamPatch({ negativePrompt: e.target.value });
+                      const nextVal = e.target.value;
+                      setNegativePrompt(nextVal);
+                      persistCurrentModelPromptState({ negativePrompt: nextVal });
+                      void commitParamPatch({ negativePrompt: nextVal });
                     }}
                     className={`w-full p-2.5 text-xs ${inputSurfaceCls}`}
                   />
                 </div>
 
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-medium text-[var(--kora-text-secondary)] block">
+                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">
                       프롬프트 접두사
                     </label>
-                    {promptPrefixText.length > 0 && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="prefix-preset-add-toggle"
+                        onClick={() => {
+                          setPrefixPresetDraftLabel('');
+                          setPrefixPresetSaveOpen((prev) => !prev);
+                        }}
+                        className="h-6 px-2 rounded-lg bg-[#29B6F6]/14 hover:bg-[#29B6F6]/22 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:text-[#F472B6] dark:border-[#F472B6]/30 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
+                      >
+                        <Plus className="w-3 h-3 shrink-0" />
+                        <span>프리셋 저장</span>
+                      </button>
+                      {promptPrefixText.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearPendingPromptSave();
+                            setPromptPrefixId('');
+                            setPromptPrefixText('');
+                            persistCurrentModelPromptState({
+                              promptPrefixId: '',
+                              promptPrefixText: '',
+                            });
+                            void commitParamPatch({ promptPrefixId: '', promptPrefixText: '' });
+                          }}
+                          className="text-[11px] text-[var(--kora-text-muted)] hover:text-[#FB7185] font-medium"
+                        >
+                          비우기
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 프리픽스 프리셋 선택·삭제 바 (프롬프트 접두사 입력칸 바로 위) */}
+                  <div className="flex flex-wrap gap-1.5" data-testid="prefix-preset-bar">
+                    {prefixPresets.map((preset) => {
+                      const isActive =
+                        promptPrefixId === preset.id ||
+                        (promptPrefixText.trim() === preset.prefix.trim() &&
+                          (preset.prefix.trim() !== '' || promptPrefixId === preset.id));
+                      return (
+                        <div
+                          key={preset.id}
+                          className={`inline-flex items-center rounded-lg border text-[11px] transition-colors max-w-full ${
+                            isActive
+                              ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0284C7] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6] font-semibold'
+                              : 'border-slate-200/90 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearPendingPromptSave();
+                              setPromptPrefixId(preset.id);
+                              setPromptPrefixText(preset.prefix);
+                              persistCurrentModelPromptState({
+                                promptPrefixId: preset.id,
+                                promptPrefixText: preset.prefix,
+                              });
+                              void commitParamPatch({
+                                promptPrefixId: preset.id,
+                                promptPrefixText: preset.prefix,
+                              });
+                            }}
+                            className="h-7 px-2.5 text-left truncate max-w-[160px]"
+                            title={preset.prefix || '접두사 없음'}
+                          >
+                            {preset.label}
+                          </button>
+                          {prefixPresets.length > 1 && (
+                            <button
+                              type="button"
+                              title="프리셋 삭제"
+                              aria-label={`${preset.label} 프리셋 삭제`}
+                              onClick={() => {
+                                const nextList = deletePrefixPreset(prefixPresets, preset.id);
+                                persistPrefixPresets(nextList);
+                                if (promptPrefixId === preset.id) {
+                                  const nextId = promptPrefixText.trim() ? 'custom' : '';
+                                  setPromptPrefixId(nextId);
+                                  persistCurrentModelPromptState({ promptPrefixId: nextId });
+                                }
+                              }}
+                              className="h-7 w-6 shrink-0 flex items-center justify-center text-slate-400 hover:text-[#FB7185] transition-colors"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {prefixPresetSaveOpen && (
+                    <div className="flex items-center gap-1.5 p-2 rounded-xl border border-[#29B6F6]/35 dark:border-[#F472B6]/35 bg-[#29B6F6]/6 dark:bg-[#F472B6]/8">
+                      <input
+                        type="text"
+                        value={prefixPresetDraftLabel}
+                        onChange={(e) => setPrefixPresetDraftLabel(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const res = addPrefixPreset(
+                              prefixPresets,
+                              prefixPresetDraftLabel,
+                              promptPrefixText
+                            );
+                            if (res) {
+                              persistPrefixPresets(res.nextPresets);
+                              setPromptPrefixId(res.created.id);
+                              setPromptPrefixText(res.created.prefix);
+                              persistCurrentModelPromptState({
+                                promptPrefixId: res.created.id,
+                                promptPrefixText: res.created.prefix,
+                              });
+                              void commitParamPatch({
+                                promptPrefixId: res.created.id,
+                                promptPrefixText: res.created.prefix,
+                              });
+                              setPrefixPresetDraftLabel('');
+                              setPrefixPresetSaveOpen(false);
+                            }
+                          }
+                        }}
+                        placeholder="새 프리셋 이름 (예: 실사 인물, 수채화)"
+                        className={`flex-1 min-w-0 h-8 px-2.5 text-xs ${inputSurfaceCls}`}
+                      />
                       <button
                         type="button"
                         onClick={() => {
-                          setPromptPrefixId('');
-                          setPromptPrefixText('');
-                          void commitParamPatch({ promptPrefixId: '', promptPrefixText: '' });
+                          const res = addPrefixPreset(
+                            prefixPresets,
+                            prefixPresetDraftLabel,
+                            promptPrefixText
+                          );
+                          if (!res) return;
+                          persistPrefixPresets(res.nextPresets);
+                          setPromptPrefixId(res.created.id);
+                          setPromptPrefixText(res.created.prefix);
+                          persistCurrentModelPromptState({
+                            promptPrefixId: res.created.id,
+                            promptPrefixText: res.created.prefix,
+                          });
+                          void commitParamPatch({
+                            promptPrefixId: res.created.id,
+                            promptPrefixText: res.created.prefix,
+                          });
+                          setPrefixPresetDraftLabel('');
+                          setPrefixPresetSaveOpen(false);
                         }}
-                        className="text-[11px] text-[var(--kora-text-muted)] hover:text-[#FB7185] font-medium"
+                        className="h-8 px-3 rounded-lg bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-semibold shrink-0"
                       >
-                        비우기
+                        저장
                       </button>
-                    )}
-                  </div>
+                      <button
+                        type="button"
+                        onClick={() => setPrefixPresetSaveOpen(false)}
+                        className="h-8 w-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center shrink-0"
+                        aria-label="취소"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+
                   <input
                     type="text"
                     value={promptPrefixText}
                     placeholder="예: masterpiece, best quality — 비워 두면 접두사 없이 생성"
                     onChange={(e) => {
                       const nextVal = e.target.value;
+                      const matched = prefixPresets.find(
+                        (p) => p.prefix.trim() === nextVal.trim() && (nextVal.trim() !== '' || p.id === 'none')
+                      );
+                      const nextId = matched ? matched.id : nextVal.trim() ? 'custom' : '';
                       setPromptPrefixText(nextVal);
-                      setPromptPrefixId(nextVal.trim() ? 'custom' : '');
+                      setPromptPrefixId(nextId);
+                      persistCurrentModelPromptState({
+                        promptPrefixId: nextId,
+                        promptPrefixText: nextVal,
+                      });
+                      schedulePrefixHostSave(nextId, nextVal);
                     }}
-                    onBlur={() =>
-                      void commitParamPatch({
-                        promptPrefixId: promptPrefixText.trim() ? promptPrefixId || 'custom' : '',
+                    onBlur={() => {
+                      clearPendingPromptSave();
+                      const nextId = promptPrefixText.trim() ? promptPrefixId || 'custom' : '';
+                      persistCurrentModelPromptState({
+                        promptPrefixId: nextId,
                         promptPrefixText,
-                      })
-                    }
+                      });
+                      void commitParamPatch({
+                        promptPrefixId: nextId,
+                        promptPrefixText,
+                      });
+                    }}
                     className={`w-full h-9 px-3 text-xs font-mono ${inputSurfaceCls}`}
                   />
                 </div>
@@ -5952,6 +6456,11 @@ export const App: React.FC = () => {
                             setPromptPrefixId(p.id);
                             setPromptPrefixText(p.prefix);
                             if (p.negative) setNegativePrompt(p.negative);
+                            persistCurrentModelPromptState({
+                              promptPrefixId: p.id,
+                              promptPrefixText: p.prefix,
+                              negativePrompt: nextNeg,
+                            });
                             void commitParamPatch({
                               promptPrefixId: p.id,
                               promptPrefixText: p.prefix,
