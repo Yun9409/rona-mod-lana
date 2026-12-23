@@ -1,49 +1,97 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
+@font-face {
+  font-family: "KoraSystemFont";
+  src: url("/_kora_system_font");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@theme {
+  --font-sans: "KoraCustomFont", "KoraSystemFont", "One UI Sans APP VF", "SamsungOne", "Pretendard", "Noto Sans KR", sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI";
+  --font-mono: "KoraCustomFont", "KoraSystemFont", "One UI Sans APP VF", "SamsungOne", "Pretendard", "Noto Sans KR", sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI";
+}
+
 :root {
-  /* Arona Light Theme Tokens */
+  /* Arona Light Theme — Synchronized with RONA-AI Host */
   color-scheme: light;
   accent-color: #29B6F6;
-  --lana-bg: #FFFFFF;
-  --lana-surface: #F4F9FD;
-  --lana-surface-elevated: #FFFFFF;
-  --lana-modal-bg: #FFFFFF;
-  --lana-text: #1E293B;
-  --lana-border: rgba(30, 41, 59, 0.10);
+  --kora-text: #1E293B;
+  --kora-text-secondary: #475569;
+  --kora-text-muted: #64748B;
+  --kora-bg: #FFFFFF;
+  --kora-surface-1: #F4F9FD;
+  --kora-surface-2: #E6F2FA;
+  --kora-surface-3: #D5E8F6;
+  --kora-header: rgba(255, 255, 255, 0.92);
+  --kora-surface: #F4F9FD;
+  --kora-surface-modal: #FFFFFF;
+  --kora-border: rgba(30, 41, 59, 0.08);
+  --kora-border-strong: rgba(30, 41, 59, 0.14);
+  --kora-border-hover: rgba(41, 182, 246, 0.42);
+  --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
+  --kora-matte-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 
   --kora-accent: #29B6F6;
   --kora-accent-hover: #38BDF8;
   --kora-accent-border: #0EA5E9;
   --kora-accent-secondary: #38BDF8;
   --kora-accent-ink: #FFFFFF;
-  --kora-accent-text: #0EA5E9;
+  --kora-accent-text: #0284C7;
   --kora-accent-soft: rgba(41, 182, 246, 0.14);
-  --kora-border-hover: rgba(41, 182, 246, 0.50);
+  --kora-tonal-bg: #E0F4FE;
+  --kora-tonal-text: #0369A1;
   --kora-danger: #FB7185;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --lana-bg: var(--kora-bg);
+  --lana-surface: var(--kora-surface-1);
+  --lana-surface-elevated: var(--kora-surface-modal);
+  --lana-modal-bg: var(--kora-surface-modal);
+  --lana-text: var(--kora-text);
+  --lana-border: var(--kora-border);
   --lana-track-bg: rgba(41, 182, 246, 0.22);
 }
 
 .dark {
-  /* Plana Dark Theme Tokens */
+  /* Plana Dark Theme — Synchronized with RONA-AI Host */
   color-scheme: dark;
   accent-color: #F472B6;
-  --lana-bg: #0F1117;
-  --lana-surface: #181B24;
-  --lana-surface-elevated: #202431;
-  --lana-modal-bg: #0F1218;
-  --lana-text: #F1F5F9;
-  --lana-border: rgba(241, 245, 249, 0.10);
+  --kora-text: #F1F5F9;
+  --kora-text-secondary: #A1A9B8;
+  --kora-text-muted: #7C8596;
+  --kora-bg: #0F1117;
+  --kora-surface-1: #181B24;
+  --kora-surface-2: #202431;
+  --kora-surface-3: #292E3E;
+  --kora-header: rgba(15, 17, 23, 0.92);
+  --kora-surface: #181B24;
+  --kora-surface-modal: #181B24;
+  --kora-border: rgba(241, 245, 249, 0.08);
+  --kora-border-strong: rgba(241, 245, 249, 0.14);
+  --kora-border-hover: rgba(244, 114, 182, 0.38);
+  --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --kora-matte-shadow: none;
 
   --kora-accent: #F472B6;
-  --kora-accent-hover: #E879F9;
+  --kora-accent-hover: #FB7185;
   --kora-accent-border: #F472B6;
-  --kora-accent-secondary: #E879F9;
+  --kora-accent-secondary: #FB7185;
   --kora-accent-ink: #1F0714;
   --kora-accent-text: #F472B6;
-  --kora-accent-soft: rgba(244, 114, 182, 0.16);
-  --kora-border-hover: rgba(244, 114, 182, 0.48);
+  --kora-accent-soft: rgba(244, 114, 182, 0.15);
+  --kora-tonal-bg: #361829;
+  --kora-tonal-text: #FBCFE8;
   --kora-danger: #FB7185;
+
+  --lana-bg: var(--kora-bg);
+  --lana-surface: var(--kora-surface-1);
+  --lana-surface-elevated: var(--kora-surface-2);
+  --lana-modal-bg: var(--kora-surface-modal);
+  --lana-text: var(--kora-text);
+  --lana-border: var(--kora-border);
   --lana-track-bg: rgba(244, 114, 182, 0.24);
 }
 
@@ -52,9 +100,74 @@ body,
 #root {
   height: 100%;
   margin: 0;
-  background-color: var(--lana-bg);
-  color: var(--lana-text);
-  font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans KR", system-ui, sans-serif;
+  background-color: var(--kora-bg);
+  color: var(--kora-text);
+  font-family: var(--font-sans);
+  letter-spacing: 0;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input,
+textarea,
+select {
+  font-family: inherit;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.kora-surface {
+  background-color: var(--kora-surface-1);
+  border: 1px solid var(--kora-border);
+  box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
+  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+}
+
+.kora-glass-tile {
+  background-color: var(--kora-surface-2);
+  border: 1px solid var(--kora-border);
+  box-shadow: var(--kora-hairline-highlight);
+}
+
+.kora-segmented-track {
+  background-color: var(--kora-surface-2);
+  border: 1px solid var(--kora-border);
+}
+
+.kora-segmented-thumb {
+  background-color: var(--kora-surface-modal);
+  border: 1px solid var(--kora-border-strong);
+  box-shadow: var(--kora-hairline-highlight), 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.dark .kora-segmented-thumb {
+  background-color: var(--kora-surface-3);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.kora-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  background-color: var(--kora-surface-3);
+  border: 1px solid var(--kora-border-strong);
+  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+}
+
+.kora-toggle[data-checked="true"] {
+  background-color: var(--kora-accent);
+  border-color: var(--kora-accent);
+}
+
+select option,
+select optgroup {
+  background-color: var(--kora-surface-modal);
+  color: var(--kora-text);
 }
 
 input[type="range"].lana-range-slider {
@@ -82,7 +195,7 @@ input[type="range"].lana-range-slider::-webkit-slider-runnable-track {
   background: linear-gradient(
     to right,
     var(--kora-accent) 0%,
-    var(--kora-accent-hover) var(--lana-slider-progress, 50%),
+    var(--kora-accent) var(--lana-slider-progress, 50%),
     var(--lana-track-bg) var(--lana-slider-progress, 50%),
     var(--lana-track-bg) 100%
   );
@@ -96,8 +209,13 @@ input[type="range"].lana-range-slider::-webkit-slider-thumb {
   margin-top: -5px;
   border-radius: 9999px;
   background: var(--kora-accent);
-  border: 2px solid var(--lana-bg);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
+  border: 2px solid var(--kora-bg);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.24);
+  transition: transform 140ms var(--ease-out);
+}
+
+input[type="range"].lana-range-slider::-webkit-slider-thumb:active {
+  transform: scale(0.94);
 }
 
 input[type="range"].lana-range-slider::-moz-range-track {
@@ -110,7 +228,7 @@ input[type="range"].lana-range-slider::-moz-range-track {
 input[type="range"].lana-range-slider::-moz-range-progress {
   height: 6px;
   border-radius: 9999px;
-  background: linear-gradient(to right, var(--kora-accent), var(--kora-accent-hover));
+  background: var(--kora-accent);
 }
 
 input[type="range"].lana-range-slider::-moz-range-thumb {
@@ -118,6 +236,6 @@ input[type="range"].lana-range-slider::-moz-range-thumb {
   height: 16px;
   border-radius: 9999px;
   background: var(--kora-accent);
-  border: 2px solid var(--lana-bg);
-  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.28);
+  border: 2px solid var(--kora-bg);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.24);
 }

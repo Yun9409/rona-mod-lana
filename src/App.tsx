@@ -2961,34 +2961,31 @@ export const App: React.FC = () => {
   const formatSeconds = (ms: number) => `총 ${(ms / 1000).toFixed(1)}초`;
 
   const inputSurfaceCls =
-    'rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-[#1E293B] dark:text-[#F1F5F9] focus:outline-none focus:border-[#0EA5E9] dark:focus:border-[#F472B6]';
+    'rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-bg)] text-[var(--kora-text)] focus:outline-none focus:border-[var(--kora-accent)] transition-colors';
 
-  const cardSurfaceCls =
-    'rounded-2xl border border-slate-200/80 dark:border-white/10 bg-[#F4F9FD] dark:bg-[#181B24]';
+  const cardSurfaceCls = 'kora-surface rounded-[22px]';
 
   return (
-    <div className="min-h-full bg-[#FFFFFF] dark:bg-[#0F1117] text-[#1E293B] dark:text-[#F1F5F9] overflow-y-auto">
+    <div className="min-h-full bg-[var(--kora-bg)] text-[var(--kora-text)] overflow-y-auto">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 space-y-4">
         {/* Lana Ribbon Header (Title icon strictly preserved) */}
         <header
-          className={`${cardSurfaceCls} px-4 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 ${
-            generating ? '' : 'shadow-sm'
-          }`}
+          className={`${cardSurfaceCls} min-h-14 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5`}
         >
           <div className="flex items-center justify-between gap-2.5 min-w-0 w-full sm:w-auto sm:flex-1">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <LanaRibbonMark />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 min-w-0">
-                  <h1 className="text-base sm:text-lg font-bold tracking-tight truncate">
-                    Lana <span className="text-[#29B6F6] dark:text-[#F472B6]">Studio</span>
+                  <h1 className="text-base sm:text-lg font-semibold tracking-tight truncate">
+                    Lana <span className="text-[var(--kora-accent)]">Studio</span>
                   </h1>
-                  <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30 shrink-0">
+                  <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-medium tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
                     v{moduleManifest.version}
                   </span>
                 </div>
                 <p
-                  className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+                  className="text-[11px] text-[var(--kora-text-muted)] truncate tabular-nums"
                   title={engineStatus?.sdActiveBackend || undefined}
                 >
                   {activeStudioMode === 'video'
@@ -3010,7 +3007,7 @@ export const App: React.FC = () => {
               <div
                 role="tablist"
                 aria-label="이미지 및 영상 모드 전환"
-                className="grid grid-cols-2 p-0.5 rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/12 shrink-0"
+                className="kora-segmented-track grid grid-cols-2 p-1 rounded-xl shrink-0"
               >
                 {(
                   [
@@ -3057,10 +3054,10 @@ export const App: React.FC = () => {
                             });
                         }
                       }}
-                      className={`h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors ${
+                      className={`h-7 px-3 rounded-[8px] text-xs whitespace-nowrap transition-colors ${
                         active
-                          ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714] shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-[#F1F5F9]'
+                          ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
+                          : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] font-medium'
                       }`}
                     >
                       {item.label}
@@ -3211,7 +3208,7 @@ export const App: React.FC = () => {
         </header>
 
         {/* 3-Tab Studio Switcher */}
-        <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200/80 dark:border-white/10">
+        <div className="kora-segmented-track grid grid-cols-3 gap-1 p-1 rounded-xl">
           {(
             [
               { id: 'generate', label: '생성 스튜디오', icon: Sparkles },
@@ -3219,7 +3216,7 @@ export const App: React.FC = () => {
                 id: 'presets_lora',
                 label:
                   activeLoras.length > 0
-                    ? `프리셋 · LoRA (${enabledLoraCount}/${activeLoras.length})`
+                    ? `프리셋 · LoRA ${enabledLoraCount}/${activeLoras.length}`
                     : '프리셋 · LoRA',
                 icon: Layers,
               },
@@ -3230,13 +3227,13 @@ export const App: React.FC = () => {
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`h-10 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 min-w-0 transition-colors border ${
+              className={`h-9 px-2 rounded-[8px] text-xs flex items-center justify-center gap-1.5 min-w-0 tabular-nums transition-colors ${
                 tab === id
-                  ? 'bg-[#FFFFFF] dark:bg-[#202431] border-[#29B6F6]/55 dark:border-[#F472B6]/55 text-[#0EA5E9] dark:text-[#F472B6] shadow-sm'
-                  : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-[#1E293B] dark:hover:text-[#F1F5F9]'
+                  ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
+                  : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] font-medium'
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" />
+              <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
               <span className="truncate">{label}</span>
             </button>
           ))}
@@ -3488,7 +3485,7 @@ export const App: React.FC = () => {
                               ? '탭하여 참조 이미지 선택'
                               : '탭하여 통합 갤러리로 이동'
                         }
-                        className="aspect-square w-full max-w-[232px] sm:max-w-[256px] mx-auto rounded-3xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 hover:border-[#0EA5E9] dark:hover:border-[#F472B6] p-4 flex flex-col items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#29B6F6] dark:focus-visible:ring-[#F472B6] cursor-pointer disabled:opacity-90"
+                        className="aspect-square w-full max-w-[232px] sm:max-w-[256px] mx-auto rounded-[22px] bg-[var(--kora-bg)] border border-[var(--kora-border-strong)] hover:border-[var(--kora-accent)] p-4 flex flex-col items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] cursor-pointer disabled:opacity-90"
                       >
                         <img
                           src={aronaRibbonIcon}
@@ -3655,7 +3652,7 @@ export const App: React.FC = () => {
                       }}
                       aria-label="통합 갤러리 열기"
                       title={generating ? undefined : '탭하여 통합 갤러리로 이동'}
-                      className={`aspect-square w-full max-w-[232px] sm:max-w-[256px] mx-auto rounded-3xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-4 flex flex-col items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#29B6F6] dark:focus-visible:ring-[#F472B6] ${
+                      className={`aspect-square w-full max-w-[232px] sm:max-w-[256px] mx-auto rounded-[22px] bg-[var(--kora-bg)] border border-[var(--kora-border-strong)] p-4 flex flex-col items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] ${
                         generating
                           ? 'cursor-default opacity-90'
                           : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6] cursor-pointer'
@@ -3738,7 +3735,7 @@ export const App: React.FC = () => {
                             key={item.id}
                             type="button"
                             onClick={() => setLatestResult(item)}
-                            className={`relative w-14 h-16 rounded-lg overflow-hidden shrink-0 border transition-all bg-[#FFFFFF] dark:bg-[#0F1117] ${
+                            className={`relative w-14 h-16 rounded-lg overflow-hidden shrink-0 border transition-[border-color,opacity] bg-[var(--kora-bg)] ${
                               isSelected
                                 ? 'border-[#29B6F6] dark:border-[#F472B6] ring-2 ring-[#29B6F6]/30 dark:ring-[#F472B6]/30'
                                 : 'border-slate-200/80 dark:border-white/10 opacity-85 hover:opacity-100'
@@ -3833,9 +3830,9 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void handleGenerateVideo()}
-                    className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#38BDF8] dark:from-[#F472B6] dark:to-[#E879F9] hover:opacity-95 text-white dark:text-[#1F0714] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-opacity"
+                    className="w-full h-11 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-sm font-semibold flex items-center justify-center gap-2 transition-colors active:scale-[0.985]"
                   >
-                    <Film className="w-4 h-4 shrink-0" />
+                    <Film className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                     <span>Lana 영상 생성하기</span>
                   </button>
                 )
@@ -3843,7 +3840,7 @@ export const App: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleCancelGenerate()}
-                  className="w-full h-12 rounded-2xl bg-[#FB7185] hover:bg-[#F43F5E] text-white text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-colors"
+                  className="w-full h-11 rounded-xl bg-[#FB7185] hover:bg-[#F43F5E] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors active:scale-[0.985]"
                 >
                   <Square className="w-4 h-4 fill-current shrink-0" />
                   <span className="tabular-nums">
@@ -3859,12 +3856,12 @@ export const App: React.FC = () => {
                 </button>
               ) : (
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2 rounded-2xl border border-slate-200/80 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#131722] px-3 py-2">
+                  <div className="kora-surface rounded-[16px] px-3.5 py-2.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 block">
+                      <span className="text-xs font-semibold text-[var(--kora-text)] block">
                         연속 생성 장수
                       </span>
-                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block truncate">
+                      <span className="text-[11px] text-[var(--kora-text-muted)] block truncate tabular-nums">
                         {batchCount > 1
                           ? seed >= 0
                             ? `고정 시드 ${seed}부터 순차 증가`
@@ -3878,9 +3875,9 @@ export const App: React.FC = () => {
                         aria-label="생성 장수 줄이기"
                         disabled={batchCount <= 1}
                         onClick={() => setBatchCount((prev) => Math.max(1, prev - 1))}
-                        className="h-8 w-8 rounded-xl border border-slate-200 dark:border-white/12 bg-[#F8FAFC] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] disabled:opacity-40 flex items-center justify-center transition-colors"
+                        className="h-8 w-8 rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-bg)] hover:border-[var(--kora-accent)] disabled:opacity-40 flex items-center justify-center transition-colors"
                       >
-                        <Minus className="w-3.5 h-3.5" />
+                        <Minus className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
                       <NumericInput
                         min={1}
@@ -3893,18 +3890,18 @@ export const App: React.FC = () => {
                         onChange={(next) =>
                           setBatchCount(Math.max(1, Math.min(20, Math.round(next))))
                         }
-                        className={`w-14 h-8 px-2 text-center text-xs font-mono font-bold ${inputSurfaceCls}`}
+                        className={`w-14 h-8 px-2 text-center text-xs font-mono font-semibold tabular-nums ${inputSurfaceCls}`}
                       />
                       <button
                         type="button"
                         aria-label="생성 장수 늘리기"
                         disabled={batchCount >= 20}
                         onClick={() => setBatchCount((prev) => Math.min(20, prev + 1))}
-                        className="h-8 w-8 rounded-xl border border-slate-200 dark:border-white/12 bg-[#F8FAFC] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] disabled:opacity-40 flex items-center justify-center transition-colors"
+                        className="h-8 w-8 rounded-xl border border-[var(--kora-border-strong)] bg-[var(--kora-bg)] hover:border-[var(--kora-accent)] disabled:opacity-40 flex items-center justify-center transition-colors"
                       >
-                        <Plus className="w-3.5 h-3.5" />
+                        <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
-                      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 pl-0.5">
+                      <span className="text-xs font-medium text-[var(--kora-text-muted)] pl-0.5">
                         장
                       </span>
                     </div>
@@ -3912,10 +3909,10 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void handleGenerate()}
-                    className="w-full h-12 rounded-2xl bg-gradient-to-r from-[#29B6F6] to-[#38BDF8] dark:from-[#F472B6] dark:to-[#E879F9] hover:opacity-95 text-white dark:text-[#1F0714] text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-opacity"
+                    className="w-full h-11 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-sm font-semibold flex items-center justify-center gap-2 transition-colors active:scale-[0.985]"
                   >
-                    <Sparkles className="w-4 h-4 shrink-0" />
-                    <span>
+                    <Sparkles className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                    <span className="tabular-nums">
                       {batchCount > 1
                         ? `Lana 이미지 ${batchCount}장 연속 생성하기`
                         : 'Lana 이미지 생성하기'}
@@ -4767,9 +4764,9 @@ export const App: React.FC = () => {
                   />
                 </div>
 
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 block">
+                    <label className="text-xs font-medium text-[var(--kora-text-secondary)] block">
                       프롬프트 접두사
                     </label>
                     {promptPrefixText.length > 0 && (
@@ -4780,7 +4777,7 @@ export const App: React.FC = () => {
                           setPromptPrefixText('');
                           void commitParamPatch({ promptPrefixId: '', promptPrefixText: '' });
                         }}
-                        className="text-[10.5px] text-slate-400 hover:text-[#FB7185] font-semibold"
+                        className="text-[11px] text-[var(--kora-text-muted)] hover:text-[#FB7185] font-medium"
                       >
                         비우기
                       </button>
@@ -4801,7 +4798,7 @@ export const App: React.FC = () => {
                         promptPrefixText,
                       })
                     }
-                    className={`w-full h-8 px-2.5 text-[11px] font-mono ${inputSurfaceCls}`}
+                    className={`w-full h-9 px-3 text-xs font-mono ${inputSurfaceCls}`}
                   />
                 </div>
               </section>
@@ -6410,7 +6407,7 @@ export const App: React.FC = () => {
           onClick={() => setImageSearchOpen(false)}
         >
           <div
-            className="w-full sm:max-w-lg max-h-[85dvh] rounded-t-3xl sm:rounded-3xl bg-[#FFFFFF] dark:bg-[#181B24] border border-slate-200 dark:border-white/12 shadow-2xl flex flex-col overflow-hidden"
+            className="w-full sm:max-w-lg max-h-[85dvh] rounded-t-[24px] sm:rounded-[24px] bg-[var(--kora-surface-modal)] border border-[var(--kora-border-strong)] shadow-2xl flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-2">
