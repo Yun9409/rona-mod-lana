@@ -3284,13 +3284,17 @@ export const App: React.FC = () => {
         : '서버 연결 대기 중';
 
   const renderBackendSourceToggle = (testIdPrefix: string, compact = false) => {
+    const trackCls = compact
+      ? 'kora-segmented-track inline-flex items-center gap-1 p-1 rounded-xl shrink-0 whitespace-nowrap'
+      : 'kora-segmented-track inline-flex items-center gap-1 p-1 rounded-xl shrink-0 whitespace-nowrap';
+    const btnSizeCls = compact ? 'h-8 px-2.5' : 'h-9 px-3';
     if (isDesktopHost) {
       return (
         <div
           role="tablist"
           aria-label="실행 기기 전환 (PC CUDA / 모바일 폰)"
           data-testid={`${testIdPrefix}-backend-toggle`}
-          className="kora-segmented-track grid grid-cols-2 gap-1 p-1 rounded-xl shrink-0"
+          className={trackCls}
         >
           <button
             type="button"
@@ -3299,14 +3303,14 @@ export const App: React.FC = () => {
             disabled={generating}
             data-testid={`${testIdPrefix}-toggle-pc-cuda`}
             onClick={() => void handleSwitchDesktopTarget('local_cuda')}
-            className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
+            className={`${btnSizeCls} rounded-[8px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60 ${
               isDesktopCudaActive
                 ? 'kora-segmented-thumb text-[var(--kora-text)]'
                 : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
             }`}
           >
             <Server className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">PC (CUDA)</span>
+            <span>PC (CUDA)</span>
           </button>
           <button
             type="button"
@@ -3315,14 +3319,14 @@ export const App: React.FC = () => {
             disabled={generating}
             data-testid={`${testIdPrefix}-toggle-mobile-node`}
             onClick={() => void handleSwitchDesktopTarget('mobile_node')}
-            className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
+            className={`${btnSizeCls} rounded-[8px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60 ${
               isDesktopMobileActive
                 ? 'kora-segmented-thumb text-[var(--kora-text)]'
                 : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
             }`}
           >
             <Cpu className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate">모바일 (폰)</span>
+            <span>모바일 (폰)</span>
           </button>
         </div>
       );
@@ -3332,7 +3336,7 @@ export const App: React.FC = () => {
         role="tablist"
         aria-label="모델 및 실행 대상 전환 (이 폰 로컬 / PC 서버)"
         data-testid={`${testIdPrefix}-backend-toggle`}
-        className="kora-segmented-track grid grid-cols-2 gap-1 p-1 rounded-xl shrink-0"
+        className={trackCls}
       >
         <button
           type="button"
@@ -3341,14 +3345,14 @@ export const App: React.FC = () => {
           disabled={generating}
           data-testid={`${testIdPrefix}-toggle-local`}
           onClick={() => void handleSwitchBackendSource('sd')}
-          className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
+          className={`${btnSizeCls} rounded-[8px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60 ${
             !isServerMode
               ? 'kora-segmented-thumb text-[var(--kora-text)]'
               : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
           }`}
         >
           <Cpu className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">이 폰 (로컬)</span>
+          <span>이 폰 (로컬)</span>
         </button>
         <button
           type="button"
@@ -3357,14 +3361,14 @@ export const App: React.FC = () => {
           disabled={generating}
           data-testid={`${testIdPrefix}-toggle-server`}
           onClick={() => void handleSwitchBackendSource('server')}
-          className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
+          className={`${btnSizeCls} rounded-[8px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60 ${
             isServerMode
               ? 'kora-segmented-thumb text-[var(--kora-text)]'
               : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
           }`}
         >
           <Server className="w-3.5 h-3.5 shrink-0" />
-          <span className="truncate">PC 서버</span>
+          <span>PC 서버</span>
         </button>
       </div>
     );
@@ -4022,9 +4026,9 @@ export const App: React.FC = () => {
                 data-testid="generate-model-bar"
                 className={`${cardSurfaceCls} p-3 space-y-2.5 shadow-sm`}
               >
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
-                  <div className="flex items-center justify-between gap-2 sm:w-auto">
-                    <div className="flex-1 sm:flex-none sm:w-[152px]">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
+                  <div className="flex items-center justify-between gap-2 shrink-0 w-full sm:w-auto">
+                    <div className="shrink-0">
                       {renderBackendSourceToggle('generate', true)}
                     </div>
                     <button
@@ -4044,7 +4048,7 @@ export const App: React.FC = () => {
                         disabled={generating || !isServerConnected}
                         value={studio?.serverSelectedModelId || ''}
                         onChange={(e) => void handleSelectServerSdModel(e.target.value)}
-                        className={`w-full min-w-0 h-10 px-2.5 text-xs font-semibold truncate disabled:opacity-60 ${inputSurfaceCls}`}
+                        className={`flex-1 min-w-0 h-10 px-2.5 text-xs font-semibold truncate disabled:opacity-60 ${inputSurfaceCls}`}
                       >
                         <option value="">
                           {isServerConnected
@@ -4068,7 +4072,7 @@ export const App: React.FC = () => {
                         onChange={(e) => {
                           if (e.target.value) void handleSelectSdModel(e.target.value);
                         }}
-                        className={`w-full min-w-0 h-10 px-2.5 text-xs font-semibold truncate disabled:opacity-60 ${inputSurfaceCls}`}
+                        className={`flex-1 min-w-0 h-10 px-2.5 text-xs font-semibold truncate disabled:opacity-60 ${inputSurfaceCls}`}
                       >
                         <option value="">
                           {(studio?.models || []).length > 0 ? '로컬 모델 선택' : '등록된 로컬 모델 없음'}
@@ -6788,8 +6792,8 @@ export const App: React.FC = () => {
             </div>
 
             {/* 2-Segment Device Source Toggle */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-0.5">
-              <div className="w-full sm:w-64">{renderBackendSourceToggle('engine')}</div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="shrink-0">{renderBackendSourceToggle('engine')}</div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                 {isDesktopCudaActive
                   ? isServerConnected
