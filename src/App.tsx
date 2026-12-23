@@ -5898,46 +5898,17 @@ export const App: React.FC = () => {
                   />
                 </div>
 
-                <div className="space-y-2">
+                <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-2.5 space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">
+                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block">
                       프롬프트 접두사
                     </label>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <button
-                        type="button"
-                        data-testid="prefix-preset-add-toggle"
-                        onClick={() => {
-                          setPrefixPresetDraftLabel('');
-                          setPrefixPresetSaveOpen((prev) => !prev);
-                        }}
-                        className="h-6 px-2 rounded-lg bg-[#29B6F6]/14 hover:bg-[#29B6F6]/22 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:text-[#F472B6] dark:border-[#F472B6]/30 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors"
-                      >
-                        <Plus className="w-3 h-3 shrink-0" />
-                        <span>프리셋 저장</span>
-                      </button>
-                      {promptPrefixText.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            clearPendingPromptSave();
-                            setPromptPrefixId('');
-                            setPromptPrefixText('');
-                            persistCurrentModelPromptState({
-                              promptPrefixId: '',
-                              promptPrefixText: '',
-                            });
-                            void commitParamPatch({ promptPrefixId: '', promptPrefixText: '' });
-                          }}
-                          className="text-[11px] text-[var(--kora-text-muted)] hover:text-[#FB7185] font-medium"
-                        >
-                          비우기
-                        </button>
-                      )}
-                    </div>
+                    <span className="text-[10.5px] text-slate-400 dark:text-slate-500">
+                      선택한 칩이 프롬프트 앞에 자동 결합됩니다
+                    </span>
                   </div>
 
-                  {/* 프리픽스 프리셋 선택·삭제 바 (프롬프트 접두사 입력칸 바로 위) */}
+                  {/* 프리픽스 칩 선택·삭제 바 */}
                   <div className="flex flex-wrap gap-1.5" data-testid="prefix-preset-bar">
                     {prefixPresets.map((preset) => {
                       const isActive =
@@ -5976,8 +5947,8 @@ export const App: React.FC = () => {
                           {prefixPresets.length > 1 && (
                             <button
                               type="button"
-                              title="프리셋 삭제"
-                              aria-label={`${preset.label} 프리셋 삭제`}
+                              title="접두사 프리셋 삭제"
+                              aria-label={`${preset.label} 접두사 프리셋 삭제`}
                               onClick={() => {
                                 const nextList = deletePrefixPreset(prefixPresets, preset.id);
                                 persistPrefixPresets(nextList);
@@ -5997,8 +5968,79 @@ export const App: React.FC = () => {
                     })}
                   </div>
 
+                  {/* 접두사 입력칸 + 바로 옆 접두사 저장·비우기 버튼 */}
+                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={promptPrefixText}
+                      placeholder="예: masterpiece, best quality — 비워 두면 접두사 없이 생성"
+                      onChange={(e) => {
+                        const nextVal = e.target.value;
+                        const matched = prefixPresets.find(
+                          (p) => p.prefix.trim() === nextVal.trim() && (nextVal.trim() !== '' || p.id === 'none')
+                        );
+                        const nextId = matched ? matched.id : nextVal.trim() ? 'custom' : '';
+                        setPromptPrefixText(nextVal);
+                        setPromptPrefixId(nextId);
+                        persistCurrentModelPromptState({
+                          promptPrefixId: nextId,
+                          promptPrefixText: nextVal,
+                        });
+                        schedulePrefixHostSave(nextId, nextVal);
+                      }}
+                      onBlur={() => {
+                        clearPendingPromptSave();
+                        const nextId = promptPrefixText.trim() ? promptPrefixId || 'custom' : '';
+                        persistCurrentModelPromptState({
+                          promptPrefixId: nextId,
+                          promptPrefixText,
+                        });
+                        void commitParamPatch({
+                          promptPrefixId: nextId,
+                          promptPrefixText,
+                        });
+                      }}
+                      className={`flex-1 min-w-[180px] h-8 px-2.5 text-xs font-mono ${inputSurfaceCls}`}
+                    />
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="prefix-preset-add-toggle"
+                        onClick={() => {
+                          setPrefixPresetDraftLabel('');
+                          setPrefixPresetSaveOpen((prev) => !prev);
+                        }}
+                        className="h-8 px-2.5 rounded-lg bg-[#29B6F6]/14 hover:bg-[#29B6F6]/22 text-[#0284C7] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:text-[#F472B6] dark:border-[#F472B6]/30 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                      >
+                        <Plus className="w-3 h-3 shrink-0" />
+                        <span>접두사 저장</span>
+                      </button>
+                      {promptPrefixText.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearPendingPromptSave();
+                            setPromptPrefixId('');
+                            setPromptPrefixText('');
+                            persistCurrentModelPromptState({
+                              promptPrefixId: '',
+                              promptPrefixText: '',
+                            });
+                            void commitParamPatch({ promptPrefixId: '', promptPrefixText: '' });
+                          }}
+                          className="h-8 px-2.5 rounded-lg border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-white/[0.04] text-[11px] text-[var(--kora-text-muted)] hover:text-[#FB7185] hover:border-[#FB7185]/40 font-medium transition-colors whitespace-nowrap"
+                        >
+                          비우기
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
                   {prefixPresetSaveOpen && (
-                    <div className="flex items-center gap-1.5 p-2 rounded-xl border border-[#29B6F6]/35 dark:border-[#F472B6]/35 bg-[#29B6F6]/6 dark:bg-[#F472B6]/8">
+                    <div
+                      data-testid="prefix-preset-save-form"
+                      className="flex items-center gap-1.5 pt-2 border-t border-slate-200/70 dark:border-white/10"
+                    >
                       <input
                         type="text"
                         value={prefixPresetDraftLabel}
@@ -6028,7 +6070,7 @@ export const App: React.FC = () => {
                             }
                           }
                         }}
-                        placeholder="새 프리셋 이름 (예: 실사 인물, 수채화)"
+                        placeholder="새 접두사 이름 (예: 실사 인물, 수채화)"
                         className={`flex-1 min-w-0 h-8 px-2.5 text-xs ${inputSurfaceCls}`}
                       />
                       <button
@@ -6068,39 +6110,6 @@ export const App: React.FC = () => {
                       </button>
                     </div>
                   )}
-
-                  <input
-                    type="text"
-                    value={promptPrefixText}
-                    placeholder="예: masterpiece, best quality — 비워 두면 접두사 없이 생성"
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      const matched = prefixPresets.find(
-                        (p) => p.prefix.trim() === nextVal.trim() && (nextVal.trim() !== '' || p.id === 'none')
-                      );
-                      const nextId = matched ? matched.id : nextVal.trim() ? 'custom' : '';
-                      setPromptPrefixText(nextVal);
-                      setPromptPrefixId(nextId);
-                      persistCurrentModelPromptState({
-                        promptPrefixId: nextId,
-                        promptPrefixText: nextVal,
-                      });
-                      schedulePrefixHostSave(nextId, nextVal);
-                    }}
-                    onBlur={() => {
-                      clearPendingPromptSave();
-                      const nextId = promptPrefixText.trim() ? promptPrefixId || 'custom' : '';
-                      persistCurrentModelPromptState({
-                        promptPrefixId: nextId,
-                        promptPrefixText,
-                      });
-                      void commitParamPatch({
-                        promptPrefixId: nextId,
-                        promptPrefixText,
-                      });
-                    }}
-                    className={`w-full h-9 px-3 text-xs font-mono ${inputSurfaceCls}`}
-                  />
                 </div>
               </section>
 
