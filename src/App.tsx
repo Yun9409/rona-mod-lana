@@ -191,6 +191,23 @@ const TRI_STATES = [
 
 const LORA_EXT_META_STORAGE_KEY = 'lana_lora_meta_ext_v1';
 const PER_MODEL_SETTINGS_STORAGE_KEY = 'lana_per_model_settings_v1';
+const STUDIO_PERSIST_STORAGE_KEY = 'lana_studio_persist_v1';
+
+interface LanaStudioPersistMirror {
+  imageBackend?: 'sd' | 'server';
+  selectedModelId?: string;
+  serverSelectedModelId?: string;
+  serverSelectedVaeId?: string;
+  serverSelectedClipLId?: string;
+  serverSelectedClipGId?: string;
+  serverSelectedT5xxlId?: string;
+  serverSelectedLlmEncoderId?: string;
+  localUpscalerModel?: string;
+  serverUpscalerModel?: string;
+  autoUpscale?: boolean;
+  autoUpscaleScale?: 2 | 4;
+  updatedAt?: string;
+}
 
 interface LanaPerModelSettingSet {
   promptPrefixId: string;
@@ -978,19 +995,72 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const mutatingStudioRef = useRef(0);
+  const studioPersistRef = useRef<LanaStudioPersistMirror>({});
+
+  const saveStudioPersistMirror = useCallback((nextSnap: RonaSdStudioSnapshot) => {
+    const isServer = nextSnap.imageBackend === 'server';
+    const prev = studioPersistRef.current;
+    const next: LanaStudioPersistMirror = {
+      ...prev,
+      imageBackend: isServer ? 'server' : 'sd',
+      selectedModelId: nextSnap.selectedModelId || prev.selectedModelId || '',
+      serverSelectedModelId:
+        typeof nextSnap.serverSelectedModelId === 'string'
+          ? nextSnap.serverSelectedModelId
+          : prev.serverSelectedModelId || '',
+      serverSelectedVaeId:
+        typeof nextSnap.serverSelectedVaeId === 'string'
+          ? nextSnap.serverSelectedVaeId
+          : prev.serverSelectedVaeId || '',
+      serverSelectedClipLId:
+        typeof nextSnap.serverSelectedClipLId === 'string'
+          ? nextSnap.serverSelectedClipLId
+          : prev.serverSelectedClipLId || '',
+      serverSelectedClipGId:
+        typeof nextSnap.serverSelectedClipGId === 'string'
+          ? nextSnap.serverSelectedClipGId
+          : prev.serverSelectedClipGId || '',
+      serverSelectedT5xxlId:
+        typeof nextSnap.serverSelectedT5xxlId === 'string'
+          ? nextSnap.serverSelectedT5xxlId
+          : prev.serverSelectedT5xxlId || '',
+      serverSelectedLlmEncoderId:
+        typeof nextSnap.serverSelectedLlmEncoderId === 'string'
+          ? nextSnap.serverSelectedLlmEncoderId
+          : prev.serverSelectedLlmEncoderId || '',
+      ...(isServer
+        ? {
+            serverUpscalerModel:
+              typeof nextSnap.hiresUpscalerModel === 'string' ? nextSnap.hiresUpscalerModel : '',
+          }
+        : {
+            localUpscalerModel:
+              typeof nextSnap.hiresUpscalerModel === 'string' ? nextSnap.hiresUpscalerModel : '',
+          }),
+      autoUpscale: Boolean(nextSnap.autoUpscale),
+      autoUpscaleScale: nextSnap.autoUpscaleScale === 4 ? 4 : 2,
+      updatedAt: new Date().toISOString(),
+    };
+    studioPersistRef.current = next;
+    void window.rona?.storage.set(STUDIO_PERSIST_STORAGE_KEY, next).catch(() => undefined);
+  }, []);
+
   const loadStudioAll = useCallback(
     async (hydrateInputs = false) => {
       if (!window.rona) return;
+      if (!hydrateInputs && mutatingStudioRef.current > 0) return;
       try {
         const [
           info,
-          snap,
+          rawSnap,
           st,
           bks,
           savedPresets,
           savedDraft,
           savedLoraExt,
           savedPerModelMap,
+          savedStudioPersist,
           savedOntologyPref,
           savedVideoSpecWarningPref,
           videoCaps,
@@ -1005,6 +1075,9 @@ export const App: React.FC = () => {
           window.rona.storage
             .get<Record<string, LanaPerModelSettingSet>>(PER_MODEL_SETTINGS_STORAGE_KEY)
             .catch(() => null),
+          window.rona.storage
+            .get<LanaStudioPersistMirror>(STUDIO_PERSIST_STORAGE_KEY)
+            .catch(() => null),
           window.rona.storage.get<boolean>(ONTOLOGY_ADVICE_STORAGE_KEY).catch(() => null),
           VIDEO_MODE_ENABLED
             ? window.rona.storage.get<boolean>(VIDEO_SPEC_WARNING_STORAGE_KEY).catch(() => null)
@@ -1014,6 +1087,53 @@ export const App: React.FC = () => {
             : Promise.resolve(null),
         ]);
         document.documentElement.classList.toggle('dark', info.theme === 'dark');
+        if (savedStudioPersist && typeof savedStudioPersist === 'object') {
+          studioPersistRef.current = savedStudioPersist;
+        }
+        let snap = rawSnap;
+        // Reconcile if host lost saved server/upscaler choices on cold start while Lana storage preserved them
+        if (hydrateInputs && snap && savedStudioPersist && typeof savedStudioPersist === 'object') {
+          const restorePatch: Record<string, unknown> = {};
+          const hostLooksResetToDefault =
+            snap.imageBackend === 'sd' &&
+            !snap.serverSelectedModelId &&
+            !snap.serverSelectedVaeId &&
+            savedStudioPersist.imageBackend === 'server';
+          if (hostLooksResetToDefault) {
+            restorePatch.imageBackend = 'server';
+          }
+          if (!snap.serverSelectedModelId && savedStudioPersist.serverSelectedModelId) {
+            restorePatch.serverSelectedModelId = savedStudioPersist.serverSelectedModelId;
+          }
+          if (!snap.serverSelectedVaeId && savedStudioPersist.serverSelectedVaeId) {
+            restorePatch.serverSelectedVaeId = savedStudioPersist.serverSelectedVaeId;
+          }
+          if (!snap.serverSelectedClipLId && savedStudioPersist.serverSelectedClipLId) {
+            restorePatch.serverSelectedClipLId = savedStudioPersist.serverSelectedClipLId;
+          }
+          if (!snap.serverSelectedClipGId && savedStudioPersist.serverSelectedClipGId) {
+            restorePatch.serverSelectedClipGId = savedStudioPersist.serverSelectedClipGId;
+          }
+          if (!snap.serverSelectedT5xxlId && savedStudioPersist.serverSelectedT5xxlId) {
+            restorePatch.serverSelectedT5xxlId = savedStudioPersist.serverSelectedT5xxlId;
+          }
+          if (!snap.serverSelectedLlmEncoderId && savedStudioPersist.serverSelectedLlmEncoderId) {
+            restorePatch.serverSelectedLlmEncoderId = savedStudioPersist.serverSelectedLlmEncoderId;
+          }
+          const effectiveServer = (restorePatch.imageBackend ?? snap.imageBackend) === 'server';
+          const fallbackUpscaler = effectiveServer
+            ? savedStudioPersist.serverUpscalerModel
+            : savedStudioPersist.localUpscalerModel;
+          if (!snap.hiresUpscalerModel && fallbackUpscaler) {
+            restorePatch.hiresUpscalerModel = fallbackUpscaler;
+          }
+          if (Object.keys(restorePatch).length > 0) {
+            snap = await window.rona.images.updateStudioState(restorePatch).catch(() => snap);
+          }
+        }
+        if (snap) {
+          saveStudioPersistMirror(snap);
+        }
         setStudio(snap);
         if (snap) {
           setAutoUpscale(Boolean(snap.autoUpscale));
@@ -1106,7 +1226,7 @@ export const App: React.FC = () => {
         });
       }
     },
-    [hydrateStudioInputs]
+    [hydrateStudioInputs, saveStudioPersistMirror]
   );
 
   useEffect(() => {
@@ -1164,6 +1284,7 @@ export const App: React.FC = () => {
   const commitParamPatch = useCallback(
     async (patch: Record<string, unknown>) => {
       if (!window.rona) return;
+      mutatingStudioRef.current += 1;
       try {
         const next = await window.rona.images.updateStudioState(patch);
         const mergedNext: RonaSdStudioSnapshot =
@@ -1171,17 +1292,26 @@ export const App: React.FC = () => {
             ? { ...next, hexagonDevices: patch.hexagonDevices }
             : next;
         setStudio(mergedNext);
+        saveStudioPersistMirror(mergedNext);
         if (mergedNext.serverModels) setServerModels(mergedNext.serverModels);
         if (mergedNext.serverStatus) setServerStatus(mergedNext.serverStatus);
+        if ('imageBackend' in patch) {
+          setHiresUpscalerModel(
+            typeof mergedNext.hiresUpscalerModel === 'string' ? mergedNext.hiresUpscalerModel : ''
+          );
+          hydrateStudioInputs(mergedNext);
+        }
         const activeKey = resolveActiveModelSettingsKey(mergedNext);
-        if (activeKey && !('serverSelectedModelId' in patch)) {
+        if (activeKey && !('serverSelectedModelId' in patch) && !('imageBackend' in patch)) {
           savePerModelSettingSet(activeKey, buildPerModelSettingSetFromSnap(mergedNext));
         }
       } catch {
         // Non-fatal sync
+      } finally {
+        mutatingStudioRef.current = Math.max(0, mutatingStudioRef.current - 1);
       }
     },
-    [savePerModelSettingSet]
+    [hydrateStudioInputs, savePerModelSettingSet, saveStudioPersistMirror]
   );
 
   const refreshServerCatalog = useCallback(async (rescan = false) => {
@@ -1630,6 +1760,7 @@ export const App: React.FC = () => {
         };
         const nextSnap = await window.rona.images.updateStudioState(patch);
         setStudio(nextSnap);
+        saveStudioPersistMirror(nextSnap);
         hydrateStudioInputs(nextSnap);
         if (cleanNext && !savedTarget) {
           savePerModelSettingSet(`server:${cleanNext}`, buildPerModelSettingSetFromSnap(nextSnap));
@@ -3125,7 +3256,7 @@ export const App: React.FC = () => {
         <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
         <div className="min-w-0 flex-1 space-y-0.5">
           <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 break-words leading-snug">
-            서버가 연결되지 않았습니다 · 설정 &gt; 서버 · 기기 연동에서 연결하세요
+            서버가 연결되지 않았습니다 · 홈 &gt; 서버 · 기기 연동에서 연결하세요
           </p>
           {serverStatus?.error && (
             <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 break-words">
