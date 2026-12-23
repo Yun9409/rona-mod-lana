@@ -59,6 +59,7 @@ export interface RonaHostInfo {
   sdkVersion: string;
   bridgeVersion: string;
   platform: 'android' | 'web';
+  isDesktop?: boolean;
   theme: RonaThemeMode;
   themeMode: 'system' | 'light' | 'dark';
   language: string;
@@ -131,6 +132,9 @@ export interface RonaImageProgress {
   exitCode?: number;
   stage?: string;
   stageElapsedMs?: number;
+  stageTeMs?: number;
+  stageDitMs?: number;
+  stageVaeMs?: number;
   lastLogAgeMs?: number;
   httpStatus?: number;
   accelerator?: string;
@@ -565,6 +569,8 @@ export interface RonaSdStudioSnapshot {
   hexagonDevices?: string;
   detectedHtpDevices?: string[];
   hasHexagon?: boolean;
+  isDesktop?: boolean;
+  desktopImageTarget?: 'local_cuda' | 'mobile_node';
   /** `server` 백엔드 전용 필드 */
   serverBaseUrl?: string;
   serverSelectedModelId?: string;
@@ -1184,6 +1190,9 @@ export interface RonaSdk {
     openSdModelConfig?: (opts?: {
       modelId?: string;
       isNew?: boolean;
+      isServerModel?: boolean;
+      serverModelName?: string;
+      serverModelCategory?: string;
     }) => Promise<RonaSdStudioSnapshot | null>;
     saveLoraMeta: (
       key: string,

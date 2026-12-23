@@ -551,16 +551,36 @@ const LanaSdLogViewer: React.FC<{
       void window.rona?.ui.toast('SD 로그를 복사했습니다.').catch(() => undefined);
     };
 
+    const [liveTickMs, setLiveTickMs] = useState(0);
+    useEffect(() => {
+      if (!generating) {
+        setLiveTickMs(0);
+        return;
+      }
+      const start = Date.now();
+      const id = window.setInterval(() => setLiveTickMs(Date.now() - start), 500);
+      return () => window.clearInterval(id);
+    }, [generating]);
+
     const imgProg = progress as RonaImageProgress | null;
     const vidProg = progress as RonaVideoProgress | null;
     const alive = snap?.alive ?? imgProg?.alive ?? (generating ? true : undefined);
     const exitCode = snap?.exitCode ?? imgProg?.exitCode;
     const ageMs = snap?.lastLogAgeMs ?? imgProg?.lastLogAgeMs;
     const stageName = (generating && progress?.stage) ? progress.stage : (snap?.stage || progress?.stage || '');
-    const stageMs = snap?.stageElapsedMs ?? imgProg?.stageElapsedMs ?? 0;
-    const effTeMs = snap?.stageTeMs || vidProg?.stageTeMs || 0;
-    const effDitMs = snap?.stageDitMs || vidProg?.stageDitMs || 0;
-    const effVaeMs = snap?.stageVaeMs || vidProg?.stageVaeMs || 0;
+    const effTeMs = (generating ? imgProg?.stageTeMs : undefined) || snap?.stageTeMs || imgProg?.stageTeMs || vidProg?.stageTeMs || 0;
+    const effDitMs = (generating ? imgProg?.stageDitMs : undefined) || snap?.stageDitMs || imgProg?.stageDitMs || vidProg?.stageDitMs || 0;
+    const effVaeMs = (generating ? imgProg?.stageVaeMs : undefined) || snap?.stageVaeMs || imgProg?.stageVaeMs || vidProg?.stageVaeMs || 0;
+    const rawStageMs =
+      (generating && typeof imgProg?.stageElapsedMs === 'number' && imgProg.stageElapsedMs > 0
+        ? imgProg.stageElapsedMs
+        : undefined) ??
+      (generating && effDitMs > 0 ? effDitMs : undefined) ??
+      (typeof snap?.stageElapsedMs === 'number' && snap.stageElapsedMs > 0
+        ? snap.stageElapsedMs
+        : undefined) ??
+      (generating ? imgProg?.elapsedMs || liveTickMs : 0);
+    const stageMs = rawStageMs || 0;
     const stageLabel =
       stageName === 'conditioning'
         ? 'TE'
@@ -674,6 +694,7 @@ export const App: React.FC = () => {
   const [studioMode, setStudioMode] = useState<StudioMode>('image');
   const activeStudioMode: StudioMode = VIDEO_MODE_ENABLED ? studioMode : 'image';
   const [studio, setStudio] = useState<RonaSdStudioSnapshot | null>(null);
+  const [isDesktopHost, setIsDesktopHost] = useState<boolean>(false);
   const [engineStatus, setEngineStatus] = useState<RonaEngineStatusSnapshot | null>(null);
   const [backends, setBackends] = useState<RonaImageBackendInfo[]>([]);
   const [serverModels, setServerModels] = useState<RonaServerModelsCatalog | null>(null);
@@ -1087,10 +1108,20 @@ export const App: React.FC = () => {
             : Promise.resolve(null),
         ]);
         document.documentElement.classList.toggle('dark', info.theme === 'dark');
+        const detectedDesktop = Boolean(
+          info.isDesktop || rawSnap?.isDesktop || info.platform !== 'android'
+        );
+        setIsDesktopHost(detectedDesktop);
         if (savedStudioPersist && typeof savedStudioPersist === 'object') {
           studioPersistRef.current = savedStudioPersist;
         }
         let snap = rawSnap;
+        // PC 데스크톱에서는 빈 안드로이드 로컬 보관함('sd') 대신 기본 PC(CUDA) 모드로 자동 전환합니다.
+        if (detectedDesktop && snap && snap.imageBackend === 'sd') {
+          snap = await window.rona.images
+            .updateStudioState({ imageBackend: 'server', desktopImageTarget: 'local_cuda' })
+            .catch(() => ({ ...snap!, imageBackend: 'server', desktopImageTarget: 'local_cuda' as const }));
+        }
         // Reconcile if host lost saved server/upscaler choices on cold start while Lana storage preserved them
         if (hydrateInputs && snap && savedStudioPersist && typeof savedStudioPersist === 'object') {
           const restorePatch: Record<string, unknown> = {};
@@ -1361,6 +1392,20 @@ export const App: React.FC = () => {
       if (target === 'server') {
         void refreshServerCatalog(false);
       }
+    },
+    [commitParamPatch, generating, refreshServerCatalog]
+  );
+
+  const handleSwitchDesktopTarget = useCallback(
+    async (target: 'local_cuda' | 'mobile_node') => {
+      if (generating) return;
+      setStudio((prev) =>
+        prev ? { ...prev, imageBackend: 'server', desktopImageTarget: target } : prev
+      );
+      await commitParamPatch({ imageBackend: 'server', desktopImageTarget: target });
+      const nextBackends = await window.rona?.images.listBackends().catch(() => null);
+      if (Array.isArray(nextBackends)) setBackends(nextBackends);
+      void refreshServerCatalog(false);
     },
     [commitParamPatch, generating, refreshServerCatalog]
   );
@@ -1782,9 +1827,26 @@ export const App: React.FC = () => {
       await commitParamPatch(workState);
       if (typeof window.rona.models.openSdModelConfig === 'function') {
         try {
-          const updatedSnap = await window.rona.models.openSdModelConfig({
-            modelId: targetModelId || selectedModel?.id || studioRef.current?.selectedModelId,
-          });
+          const curSnap = studioRef.current;
+          const isSrv = curSnap?.imageBackend === 'server';
+          const resolvedServerId = (targetModelId || curSnap?.serverSelectedModelId || '').trim();
+          const matchedServerItem = isSrv
+            ? (serverModels?.models || curSnap?.serverModels?.models || []).find(
+                (m) => m.id === resolvedServerId
+              )
+            : undefined;
+          const updatedSnap = await window.rona.models.openSdModelConfig(
+            isSrv
+              ? {
+                  modelId: resolvedServerId || undefined,
+                  isServerModel: true,
+                  serverModelName: matchedServerItem?.displayName || resolvedServerId || undefined,
+                  serverModelCategory: matchedServerItem?.category,
+                }
+              : {
+                  modelId: targetModelId || selectedModel?.id || curSnap?.selectedModelId,
+                }
+          );
           if (updatedSnap) {
             setStudio(updatedSnap);
             hydrateStudioInputs(updatedSnap);
@@ -1802,7 +1864,7 @@ export const App: React.FC = () => {
       setModelPickerOpen(false);
       setTab('engine');
     },
-    [buildCurrentWorkState, commitParamPatch, hydrateStudioInputs, selectedModel?.id]
+    [buildCurrentWorkState, commitParamPatch, hydrateStudioInputs, selectedModel?.id, serverModels?.models]
   );
 
   const handlePickLocalUpscaler = useCallback(async () => {
@@ -3197,55 +3259,116 @@ export const App: React.FC = () => {
     });
   }, [serverOntologyGuidance.recommendedApply, commitParamPatch]);
 
-  const serverSubtitle = serverStatus?.reachable
-    ? `서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
-    : serverStatus
-      ? '서버가 연결되지 않았습니다'
-      : '서버 연결 대기 중';
-
   const isServerMode = studio?.imageBackend === 'server';
+  const desktopImageTarget: 'local_cuda' | 'mobile_node' =
+    studio?.desktopImageTarget === 'mobile_node' ? 'mobile_node' : 'local_cuda';
+  const isDesktopCudaActive = isDesktopHost && isServerMode && desktopImageTarget === 'local_cuda';
+  const isDesktopMobileActive = isDesktopHost && isServerMode && desktopImageTarget === 'mobile_node';
+  const showHexagonControls =
+    (isDesktopHost && isDesktopMobileActive) ||
+    (!isDesktopHost && !isServerMode && studio?.hasHexagon !== false);
+  const showCudaBackendUi = isDesktopCudaActive || (!isDesktopHost && isServerMode);
 
-  const renderBackendSourceToggle = (testIdPrefix: string, compact = false) => (
-    <div
-      role="tablist"
-      aria-label="모델 및 실행 대상 전환 (로컬 / 서버)"
-      data-testid={`${testIdPrefix}-backend-toggle`}
-      className="kora-segmented-track grid grid-cols-2 gap-1 p-1 rounded-xl shrink-0"
-    >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={!isServerMode}
-        disabled={generating}
-        data-testid={`${testIdPrefix}-toggle-local`}
-        onClick={() => void handleSwitchBackendSource('sd')}
-        className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
-          !isServerMode
-            ? 'kora-segmented-thumb text-[var(--kora-text)]'
-            : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
-        }`}
+  const serverSubtitle = serverStatus?.reachable
+    ? isDesktopCudaActive
+      ? `PC (CUDA) · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
+      : isDesktopMobileActive
+        ? `모바일 (폰) · ${serverStatus.gpu?.deviceName || '모바일 노드'} · ${serverStatus.stateLabel || '대기 중'}`
+        : `PC 서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
+    : serverStatus
+      ? isDesktopMobileActive
+        ? '모바일 노드가 연결되지 않았습니다'
+        : 'PC 서버가 연결되지 않았습니다'
+      : isDesktopCudaActive
+        ? 'PC GPU 엔진 준비 중'
+        : '서버 연결 대기 중';
+
+  const renderBackendSourceToggle = (testIdPrefix: string, compact = false) => {
+    if (isDesktopHost) {
+      return (
+        <div
+          role="tablist"
+          aria-label="실행 기기 전환 (PC CUDA / 모바일 폰)"
+          data-testid={`${testIdPrefix}-backend-toggle`}
+          className="kora-segmented-track grid grid-cols-2 gap-1 p-1 rounded-xl shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isDesktopCudaActive}
+            disabled={generating}
+            data-testid={`${testIdPrefix}-toggle-pc-cuda`}
+            onClick={() => void handleSwitchDesktopTarget('local_cuda')}
+            className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
+              isDesktopCudaActive
+                ? 'kora-segmented-thumb text-[var(--kora-text)]'
+                : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+            }`}
+          >
+            <Server className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">PC (CUDA)</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={isDesktopMobileActive}
+            disabled={generating}
+            data-testid={`${testIdPrefix}-toggle-mobile-node`}
+            onClick={() => void handleSwitchDesktopTarget('mobile_node')}
+            className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
+              isDesktopMobileActive
+                ? 'kora-segmented-thumb text-[var(--kora-text)]'
+                : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+            }`}
+          >
+            <Cpu className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">모바일 (폰)</span>
+          </button>
+        </div>
+      );
+    }
+    return (
+      <div
+        role="tablist"
+        aria-label="모델 및 실행 대상 전환 (이 폰 로컬 / PC 서버)"
+        data-testid={`${testIdPrefix}-backend-toggle`}
+        className="kora-segmented-track grid grid-cols-2 gap-1 p-1 rounded-xl shrink-0"
       >
-        <Cpu className="w-3.5 h-3.5 shrink-0" />
-        <span className="truncate">로컬</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={isServerMode}
-        disabled={generating}
-        data-testid={`${testIdPrefix}-toggle-server`}
-        onClick={() => void handleSwitchBackendSource('server')}
-        className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
-          isServerMode
-            ? 'kora-segmented-thumb text-[var(--kora-text)]'
-            : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
-        }`}
-      >
-        <Server className="w-3.5 h-3.5 shrink-0" />
-        <span className="truncate">서버</span>
-      </button>
-    </div>
-  );
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!isServerMode}
+          disabled={generating}
+          data-testid={`${testIdPrefix}-toggle-local`}
+          onClick={() => void handleSwitchBackendSource('sd')}
+          className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
+            !isServerMode
+              ? 'kora-segmented-thumb text-[var(--kora-text)]'
+              : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+          }`}
+        >
+          <Cpu className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">이 폰 (로컬)</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isServerMode}
+          disabled={generating}
+          data-testid={`${testIdPrefix}-toggle-server`}
+          onClick={() => void handleSwitchBackendSource('server')}
+          className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
+            isServerMode
+              ? 'kora-segmented-thumb text-[var(--kora-text)]'
+              : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+          }`}
+        >
+          <Server className="w-3.5 h-3.5 shrink-0" />
+          <span className="truncate">PC 서버</span>
+        </button>
+      </div>
+    );
+  };
 
   const renderServerDisconnectedBanner = (testId = 'server-disconnected-banner') => (
     <div
@@ -3256,7 +3379,9 @@ export const App: React.FC = () => {
         <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
         <div className="min-w-0 flex-1 space-y-0.5">
           <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 break-words leading-snug">
-            서버가 연결되지 않았습니다 · 홈 &gt; 서버 · 기기 연동에서 연결하세요
+            {isDesktopMobileActive
+              ? '모바일 노드가 연결되지 않았습니다 · 홈 > 서버 · 기기 연동에서 모바일 기기를 연결하세요'
+              : 'PC 서버가 연결되지 않았습니다 · 홈 > 서버 · 기기 연동에서 연결하세요'}
           </p>
           {serverStatus?.error && (
             <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 break-words">
@@ -3287,12 +3412,17 @@ export const App: React.FC = () => {
       gpu && gpu.vramTotalMb > 0
         ? `VRAM ${(gpu.vramFreeMb / 1024).toFixed(1)} / ${(gpu.vramTotalMb / 1024).toFixed(1)}GB`
         : '';
+    const sectionTitle = isDesktopCudaActive
+      ? '로컬 PC GPU (CUDA) 모델'
+      : isDesktopMobileActive
+        ? '모바일 (폰) 보관함 모델'
+        : 'PC 서버 (CUDA) 모델';
 
     if (!isServerConnected) {
       return (
         <div data-testid="server-models-section" className={`${cardSurfaceCls} p-3.5 space-y-2.5`}>
           <div className="flex items-center justify-between gap-2 min-w-0">
-            <p className="text-xs font-bold truncate">연결된 서버 모델</p>
+            <p className="text-xs font-bold truncate">{sectionTitle}</p>
             <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
               {loadingServerModels ? '확인 중' : '연결 안 됨'}
             </span>
@@ -3300,7 +3430,7 @@ export const App: React.FC = () => {
           {loadingServerModels ? (
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-2">
               <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#29B6F6] dark:text-[#F472B6]" />
-              <span>연결된 서버의 모델 목록을 불러오는 중...</span>
+              <span>모델 목록을 불러오는 중...</span>
             </div>
           ) : (
             renderServerDisconnectedBanner('server-models-disconnected')
@@ -3337,7 +3467,7 @@ export const App: React.FC = () => {
       <div data-testid="server-models-section" className={`${cardSurfaceCls} p-3.5 space-y-3`}>
         <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-bold truncate">연결된 서버 모델</p>
+            <p className="text-xs font-bold truncate">{sectionTitle}</p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
               {gpu ? [gpu.deviceName, vramText].filter(Boolean).join(' · ') : serverSubtitle}
             </p>
@@ -6657,36 +6787,68 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            {/* 2-Segment Local / Server Source Toggle */}
+            {/* 2-Segment Device Source Toggle */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-0.5">
               <div className="w-full sm:w-64">{renderBackendSourceToggle('engine')}</div>
               <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {isServerMode
+                {isDesktopCudaActive
                   ? isServerConnected
-                    ? `서버 목록 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
-                    : '서버 미연결 · 설정 > 서버 · 기기 연동'
-                  : `로컬 보관함 사용 중 · 모델 ${(studio?.models || []).length}개`}
+                    ? `이 PC GPU (CUDA) 사용 중 · ${serverStatus?.gpu?.deviceName || 'NVIDIA GPU'}`
+                    : 'PC GPU 서버 연결 대기 중'
+                  : isDesktopMobileActive
+                    ? isServerConnected
+                      ? `모바일 (폰) 노드 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
+                      : '모바일 노드 미연결 · 홈 > 서버 · 기기 연동'
+                    : isServerMode
+                      ? isServerConnected
+                        ? `PC 서버 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
+                        : 'PC 서버 미연결 · 홈 > 서버 · 기기 연동'
+                      : `이 폰 보관함 사용 중 · 모델 ${(studio?.models || []).length}개`}
               </span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {backends.map((b) => (
-                <button
-                  key={b.id}
-                  type="button"
-                  onClick={() => void commitParamPatch({ imageBackend: b.id })}
-                  className={`p-3 rounded-xl border text-left transition-colors ${
-                    studio?.imageBackend === b.id
-                      ? 'border-[#29B6F6] bg-[#29B6F6]/12 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
-                      : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117]'
-                  }`}
-                >
-                  <div className="text-xs font-bold">{b.name}</div>
-                  <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                    {b.kind === 'local' ? '온디바이스 네이티브' : '원격 API'}
-                  </div>
-                </button>
-              ))}
+              {backends
+                .filter((b) => !(isDesktopHost && b.id === 'sd'))
+                .map((b) => {
+                  const displayName =
+                    b.id === 'server'
+                      ? isDesktopCudaActive
+                        ? 'PC (CUDA)'
+                        : isDesktopMobileActive
+                          ? '모바일 (폰)'
+                          : 'PC 서버 (CUDA)'
+                      : b.id === 'sd'
+                        ? '이 폰 (로컬 SD)'
+                        : b.name;
+                  const displayDesc =
+                    b.id === 'server'
+                      ? isDesktopCudaActive
+                        ? '로컬 PC GPU'
+                        : isDesktopMobileActive
+                          ? '연결된 모바일 노드'
+                          : '연결된 PC GPU'
+                      : b.kind === 'local'
+                        ? '온디바이스 네이티브'
+                        : '외부 API';
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => void commitParamPatch({ imageBackend: b.id })}
+                      className={`p-3 rounded-xl border text-left transition-colors ${
+                        studio?.imageBackend === b.id
+                          ? 'border-[#29B6F6] bg-[#29B6F6]/12 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
+                          : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117]'
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{displayName}</div>
+                      <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                        {displayDesc}
+                      </div>
+                    </button>
+                  );
+                })}
             </div>
 
             {studio?.imageBackend === 'server' && renderServerModelsSection()}
@@ -6769,17 +6931,35 @@ export const App: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-white/10 text-xs">
               <div className="space-y-1">
                 <label className="font-semibold block">네이티브 가속 백엔드</label>
-                <select
-                  value={studio?.backendAccelerator || 'auto'}
-                  onChange={(e) => void commitParamPatch({ backendAccelerator: e.target.value })}
-                  className={`w-full h-10 px-3 ${inputSurfaceCls}`}
-                >
-                  <option value="auto">자동 선택 (Hexagon NPU / Adreno OpenCL / Vulkan)</option>
-                  <option value="hexagon">Hexagon NPU 우선 (HTP · OpenCL 폴백)</option>
-                  <option value="opencl">OpenCL 우선 (Adreno GPU)</option>
-                  <option value="vulkan">Vulkan 우선</option>
-                  <option value="cpu">CPU 안전 모드</option>
-                </select>
+                {showCudaBackendUi ? (
+                  <select
+                    value={
+                      ['cuda', 'vulkan', 'cpu'].includes((studio?.backendAccelerator || '').toLowerCase())
+                        ? studio?.backendAccelerator
+                        : 'cuda'
+                    }
+                    onChange={(e) => void commitParamPatch({ backendAccelerator: e.target.value })}
+                    className={`w-full h-10 px-3 ${inputSurfaceCls}`}
+                  >
+                    <option value="cuda">
+                      CUDA ({serverStatus?.gpu?.deviceName || 'PC GPU 가속'})
+                    </option>
+                    <option value="vulkan">Vulkan GPU</option>
+                    <option value="cpu">CPU 모드</option>
+                  </select>
+                ) : (
+                  <select
+                    value={studio?.backendAccelerator || 'auto'}
+                    onChange={(e) => void commitParamPatch({ backendAccelerator: e.target.value })}
+                    className={`w-full h-10 px-3 ${inputSurfaceCls}`}
+                  >
+                    <option value="auto">자동 선택 (Hexagon NPU / Adreno OpenCL / Vulkan)</option>
+                    <option value="hexagon">Hexagon NPU 우선 (HTP · OpenCL 폴백)</option>
+                    <option value="opencl">OpenCL 우선 (Adreno GPU)</option>
+                    <option value="vulkan">Vulkan 우선</option>
+                    <option value="cpu">CPU 안전 모드</option>
+                  </select>
+                )}
               </div>
 
               <div className="space-y-1">
@@ -6836,7 +7016,7 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            {studio?.hasHexagon !== false &&
+            {showHexagonControls &&
               ['auto', 'default', 'hexagon', 'npu'].includes((studio?.backendAccelerator || 'auto').toLowerCase()) && (() => {
                 const { available: availableHtp, selected: activeHtp } = normalizeHtpDevices(
                   studio?.detectedHtpDevices,
