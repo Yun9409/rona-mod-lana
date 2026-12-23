@@ -437,6 +437,16 @@ const LanaSdLogViewer: React.FC<{
     }, [generating, open]);
 
     useEffect(() => {
+      if (!open) return;
+      const reg = window.rona?.navigation?.registerBackHandler;
+      if (!reg) return;
+      return reg(() => {
+        setOpen(false);
+        return true;
+      });
+    }, [open]);
+
+    useEffect(() => {
       if (!open || mode !== 'live') return;
       let active = true;
       const poll = () => {
@@ -809,6 +819,73 @@ export const App: React.FC = () => {
 
   const studioRef = useRef<RonaSdStudioSnapshot | null>(null);
   studioRef.current = studio;
+
+  const lanaTabHistoryRef = useRef<StudioTab[]>(['generate']);
+  const switchStudioTab = useCallback((next: StudioTab) => {
+    setTab((prev) => {
+      if (prev !== next) {
+        const stack = lanaTabHistoryRef.current;
+        if (next === 'generate') {
+          lanaTabHistoryRef.current = ['generate'];
+        } else if (stack[stack.length - 1] !== next) {
+          lanaTabHistoryRef.current = [...stack.slice(-6), next];
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const lanaBackStateRef = useRef({
+    imageSearchOpen: false,
+    modelPickerOpen: false,
+    loraPickerOpen: false,
+    editingLoraMeta: false,
+    tab: 'generate' as StudioTab,
+  });
+  lanaBackStateRef.current = {
+    imageSearchOpen,
+    modelPickerOpen,
+    loraPickerOpen,
+    editingLoraMeta: Boolean(editingLoraMetaId),
+    tab,
+  };
+
+  useEffect(() => {
+    const reg = window.rona?.navigation?.registerBackHandler;
+    if (!reg) return;
+    return reg(() => {
+      const s = lanaBackStateRef.current;
+      if (s.imageSearchOpen) {
+        setImageSearchOpen(false);
+        return true;
+      }
+      if (s.modelPickerOpen) {
+        setModelPickerOpen(false);
+        return true;
+      }
+      if (s.editingLoraMeta) {
+        setEditingLoraMetaId(null);
+        return true;
+      }
+      if (s.loraPickerOpen) {
+        setLoraPickerOpen(false);
+        return true;
+      }
+      if (s.tab !== 'generate') {
+        const stack = lanaTabHistoryRef.current;
+        if (stack.length > 1) {
+          const nextStack = stack.slice(0, -1);
+          lanaTabHistoryRef.current = nextStack;
+          setTab(nextStack[nextStack.length - 1] || 'generate');
+        } else {
+          lanaTabHistoryRef.current = ['generate'];
+          setTab('generate');
+        }
+        return true;
+      }
+      return false;
+    });
+  }, []);
 
   const widthCommitRef = useRef<(() => number) | null>(null);
   const heightCommitRef = useRef<(() => number) | null>(null);
@@ -3226,7 +3303,7 @@ export const App: React.FC = () => {
             <button
               key={id}
               type="button"
-              onClick={() => setTab(id)}
+              onClick={() => switchStudioTab(id)}
               className={`h-9 px-2 rounded-[8px] text-xs flex items-center justify-center gap-1.5 min-w-0 tabular-nums transition-colors ${
                 tab === id
                   ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
