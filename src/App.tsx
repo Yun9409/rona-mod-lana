@@ -1171,6 +1171,8 @@ export const App: React.FC = () => {
             ? { ...next, hexagonDevices: patch.hexagonDevices }
             : next;
         setStudio(mergedNext);
+        if (mergedNext.serverModels) setServerModels(mergedNext.serverModels);
+        if (mergedNext.serverStatus) setServerStatus(mergedNext.serverStatus);
         const activeKey = resolveActiveModelSettingsKey(mergedNext);
         if (activeKey && !('serverSelectedModelId' in patch)) {
           savePerModelSettingSet(activeKey, buildPerModelSettingSetFromSnap(mergedNext));
@@ -1190,21 +1192,48 @@ export const App: React.FC = () => {
         window.rona.models.listServerModels?.({ rescan }) ?? Promise.resolve(null),
         window.rona.models.getServerStatus?.() ?? Promise.resolve(null),
       ]);
-      if (cat.status === 'fulfilled' && cat.value) setServerModels(cat.value);
-      if (st.status === 'fulfilled' && st.value) setServerStatus(st.value);
+      if (cat.status === 'fulfilled' && cat.value) {
+        setServerModels(cat.value);
+      } else if (cat.status === 'rejected') {
+        setServerModels(null);
+      }
+      if (st.status === 'fulfilled' && st.value) {
+        setServerStatus(st.value);
+      } else if (st.status === 'rejected') {
+        setServerStatus({
+          ok: false,
+          reachable: false,
+          baseUrl: '',
+          state: 'IDLE',
+          stateLabel: '연결 안 됨',
+          error: st.reason instanceof Error ? st.reason.message : '서버 상태를 확인할 수 없습니다.',
+        });
+      }
       if (rescan && cat.status === 'rejected') {
         setNotice({
           kind: 'error',
           text:
             cat.reason instanceof Error
               ? cat.reason.message
-              : 'PC 서버에서 모델 목록을 불러오지 못했습니다.',
+              : '연결된 서버에서 모델 목록을 불러오지 못했습니다.',
         });
       }
     } finally {
       setLoadingServerModels(false);
     }
   }, []);
+
+  const handleSwitchBackendSource = useCallback(
+    async (target: 'sd' | 'server') => {
+      if (generating) return;
+      setStudio((prev) => (prev ? { ...prev, imageBackend: target } : prev));
+      await commitParamPatch({ imageBackend: target });
+      if (target === 'server') {
+        void refreshServerCatalog(false);
+      }
+    },
+    [commitParamPatch, generating, refreshServerCatalog]
+  );
 
   const serverBackendActive = studio?.imageBackend === 'server';
   useEffect(() => {
@@ -1238,15 +1267,13 @@ export const App: React.FC = () => {
       const serverList = (serverModels?.models || studio?.serverModels?.models || []).filter(
         (m) => m.category === 'loras'
       );
-      if (serverList.length > 0) {
-        return serverList.map((m) => ({
-          path: m.id,
-          name: m.relativePath || m.filename,
-          sizeBytes: m.sizeBytes,
-          category: 'loras',
-          displayName: m.displayName,
-        }));
-      }
+      return serverList.map((m) => ({
+        path: m.id,
+        name: m.relativePath || m.filename,
+        sizeBytes: m.sizeBytes,
+        category: 'loras',
+        displayName: m.displayName,
+      }));
     }
     return (studio?.vaultFiles || []).filter((f) => f.category === 'loras');
   }, [studio, serverModels]);
@@ -2163,13 +2190,30 @@ export const App: React.FC = () => {
     }
   };
 
-  const serverCatalogModels = serverModels?.models || [];
+  const serverCatalogModels = serverModels?.models || studio?.serverModels?.models || [];
   const serverMainModels = serverCatalogModels.filter(
     (m) => m.category === 'checkpoints' || m.category === 'diffusion_models'
   );
   const serverLoraModels = serverCatalogModels.filter((m) => m.category === 'loras');
   const serverVaeModels = serverCatalogModels.filter((m) => m.category === 'vae');
-  const serverEncoderModels = serverCatalogModels.filter((m) => m.category === 'text_encoders');
+  const serverEncoderModels = serverCatalogModels.filter(
+    (m) => m.category === 'text_encoders' || String(m.category) === 'encoders'
+  );
+  const serverUpscalerModels = serverCatalogModels.filter((m) =>
+    String(m.category || '').toLowerCase().includes('upscal')
+  );
+  const serverUpscalerNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const m of serverUpscalerModels) {
+      const n = (m.displayName || m.filename || m.id || '').trim();
+      if (n) names.add(n);
+    }
+    for (const n of remoteUpscalers) {
+      if (n.trim()) names.add(n.trim());
+    }
+    return Array.from(names);
+  }, [serverUpscalerModels, remoteUpscalers]);
+  const isServerConnected = Boolean(serverStatus?.reachable) || serverCatalogModels.length > 0;
   const serverSelectedMain = serverMainModels.find((m) => m.id === studio?.serverSelectedModelId);
   const serverSelectedVae = serverVaeModels.find((m) => m.id === studio?.serverSelectedVaeId);
   const serverSelectedEncoders = [
@@ -3023,19 +3067,117 @@ export const App: React.FC = () => {
   }, [serverOntologyGuidance.recommendedApply, commitParamPatch]);
 
   const serverSubtitle = serverStatus?.reachable
-    ? `PC 서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
+    ? `서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
     : serverStatus
-      ? 'PC 서버에 연결할 수 없습니다'
-      : 'PC 서버 대기 중';
+      ? '서버가 연결되지 않았습니다'
+      : '서버 연결 대기 중';
+
+  const isServerMode = studio?.imageBackend === 'server';
+
+  const renderBackendSourceToggle = (testIdPrefix: string, compact = false) => (
+    <div
+      role="tablist"
+      aria-label="모델 및 실행 대상 전환 (로컬 / 서버)"
+      data-testid={`${testIdPrefix}-backend-toggle`}
+      className="kora-segmented-track grid grid-cols-2 gap-1 p-1 rounded-xl shrink-0"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={!isServerMode}
+        disabled={generating}
+        data-testid={`${testIdPrefix}-toggle-local`}
+        onClick={() => void handleSwitchBackendSource('sd')}
+        className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
+          !isServerMode
+            ? 'kora-segmented-thumb text-[var(--kora-text)]'
+            : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+        }`}
+      >
+        <Cpu className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">로컬</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={isServerMode}
+        disabled={generating}
+        data-testid={`${testIdPrefix}-toggle-server`}
+        onClick={() => void handleSwitchBackendSource('server')}
+        className={`${compact ? 'h-8 px-2.5' : 'h-9 px-3'} rounded-[8px] text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap min-w-0 transition-colors disabled:opacity-60 ${
+          isServerMode
+            ? 'kora-segmented-thumb text-[var(--kora-text)]'
+            : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
+        }`}
+      >
+        <Server className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">서버</span>
+      </button>
+    </div>
+  );
+
+  const renderServerDisconnectedBanner = (testId = 'server-disconnected-banner') => (
+    <div
+      data-testid={testId}
+      className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0"
+    >
+      <div className="flex items-start gap-2 min-w-0 flex-1">
+        <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 break-words leading-snug">
+            서버가 연결되지 않았습니다 · 설정 &gt; 서버 · 기기 연동에서 연결하세요
+          </p>
+          {serverStatus?.error && (
+            <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 break-words">
+              {serverStatus.error}
+            </p>
+          )}
+        </div>
+      </div>
+      <button
+        type="button"
+        disabled={loadingServerModels}
+        data-testid={`${testId}-refresh`}
+        onClick={() => void refreshServerCatalog(false)}
+        className="h-8 px-3 rounded-lg border border-amber-500/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+      >
+        <RefreshCw className={`w-3.5 h-3.5 ${loadingServerModels ? 'animate-spin' : ''}`} />
+        <span>새로고침</span>
+      </button>
+    </div>
+  );
 
   const renderServerModelsSection = () => {
     const selectCls = `w-full min-w-0 h-10 px-2.5 text-xs truncate ${inputSurfaceCls}`;
     const btnCls =
-      'h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 transition-colors disabled:opacity-60';
+      'h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 transition-colors disabled:opacity-60 whitespace-nowrap';
     const gpu = serverStatus?.gpu;
-    const vramText = gpu
-      ? `VRAM ${(gpu.vramFreeMb / 1024).toFixed(1)} / ${(gpu.vramTotalMb / 1024).toFixed(1)}GB`
-      : '';
+    const vramText =
+      gpu && gpu.vramTotalMb > 0
+        ? `VRAM ${(gpu.vramFreeMb / 1024).toFixed(1)} / ${(gpu.vramTotalMb / 1024).toFixed(1)}GB`
+        : '';
+
+    if (!isServerConnected) {
+      return (
+        <div data-testid="server-models-section" className={`${cardSurfaceCls} p-3.5 space-y-2.5`}>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <p className="text-xs font-bold truncate">연결된 서버 모델</p>
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
+              {loadingServerModels ? '확인 중' : '연결 안 됨'}
+            </span>
+          </div>
+          {loadingServerModels ? (
+            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-2">
+              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#29B6F6] dark:text-[#F472B6]" />
+              <span>연결된 서버의 모델 목록을 불러오는 중...</span>
+            </div>
+          ) : (
+            renderServerDisconnectedBanner('server-models-disconnected')
+          )}
+        </div>
+      );
+    }
+
     const encoderField = (
       label: string,
       key:
@@ -3061,12 +3203,12 @@ export const App: React.FC = () => {
       </label>
     );
     return (
-      <div className={`${cardSurfaceCls} p-3.5 space-y-3`}>
-        <div className="flex items-center justify-between gap-2 min-w-0">
-          <div className="min-w-0">
-            <p className="text-xs font-bold truncate">PC 서버 모델</p>
+      <div data-testid="server-models-section" className={`${cardSurfaceCls} p-3.5 space-y-3`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold truncate">연결된 서버 모델</p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {gpu ? `${gpu.deviceName} · ${vramText}` : serverSubtitle}
+              {gpu ? [gpu.deviceName, vramText].filter(Boolean).join(' · ') : serverSubtitle}
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -3077,7 +3219,7 @@ export const App: React.FC = () => {
               className={btnCls}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingServerModels ? 'animate-spin' : ''}`} />
-              <span>목록 새로고침</span>
+              <span>새로고침</span>
             </button>
             <button
               type="button"
@@ -3100,6 +3242,7 @@ export const App: React.FC = () => {
             )}
           </div>
           <select
+            data-testid="server-main-model-select"
             value={studio?.serverSelectedModelId || ''}
             onChange={(e) => void handleSelectServerSdModel(e.target.value)}
             className={selectCls}
@@ -3117,6 +3260,7 @@ export const App: React.FC = () => {
           <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">LoRA 추가</span>
           <div className="flex items-center gap-1.5 min-w-0">
             <select
+              data-testid="server-lora-select"
               value={serverLoraPick}
               onChange={(e) => setServerLoraPick(e.target.value)}
               className={selectCls}
@@ -3147,21 +3291,45 @@ export const App: React.FC = () => {
           </div>
         </div>
 
-        <label className="block min-w-0 space-y-1">
-          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">VAE</span>
-          <select
-            value={studio?.serverSelectedVaeId || ''}
-            onChange={(e) => void commitParamPatch({ serverSelectedVaeId: e.target.value })}
-            className={selectCls}
-          >
-            <option value="">자동 / 내장</option>
-            {serverVaeModels.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.displayName}
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <label className="block min-w-0 space-y-1">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">VAE</span>
+            <select
+              data-testid="server-vae-select"
+              value={studio?.serverSelectedVaeId || ''}
+              onChange={(e) => void commitParamPatch({ serverSelectedVaeId: e.target.value })}
+              className={selectCls}
+            >
+              <option value="">자동 / 내장</option>
+              {serverVaeModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.displayName}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="block min-w-0 space-y-1">
+            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">업스케일러</span>
+            <select
+              data-testid="server-upscaler-select"
+              value={hiresUpscalerModel}
+              onChange={(e) => {
+                const next = e.target.value;
+                setHiresUpscalerModel(next);
+                void commitParamPatch({ hiresUpscalerModel: next });
+              }}
+              className={selectCls}
+            >
+              <option value="">자동 / 기본값</option>
+              {serverUpscalerNames.map((name) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
 
         <div className="grid grid-cols-2 gap-2">
           {encoderField('CLIP-L', 'serverSelectedClipLId')}
@@ -3202,7 +3370,7 @@ export const App: React.FC = () => {
 
         {serverCatalogModels.length === 0 && (
           <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            모델 목록이 비어 있습니다. PC 서버가 켜져 있는지 확인하고 폴더 재스캔을 눌러 주세요.
+            모델 목록이 비어 있습니다. 서버가 켜져 있는지 확인하고 폴더 재스캔을 눌러 주세요.
           </p>
         )}
       </div>
@@ -3587,7 +3755,120 @@ export const App: React.FC = () => {
 
         {/* ==================== TAB 1: GENERATE ==================== */}
         {tab === 'generate' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="space-y-4">
+            {activeStudioMode === 'image' && (
+              <section
+                data-testid="generate-model-bar"
+                className={`${cardSurfaceCls} p-3 space-y-2.5 shadow-sm`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2 min-w-0">
+                  <div className="flex items-center justify-between gap-2 sm:w-auto">
+                    <div className="flex-1 sm:flex-none sm:w-[152px]">
+                      {renderBackendSourceToggle('generate', true)}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={generating}
+                      onClick={() => setModelPickerOpen(true)}
+                      className="sm:hidden h-10 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+                    >
+                      모델 목록
+                    </button>
+                  </div>
+                  <div className="min-w-0 flex-1 flex items-center gap-1.5">
+                    {isServerMode ? (
+                      <select
+                        aria-label="연결된 서버 모델 선택"
+                        data-testid="generate-server-model-select"
+                        disabled={generating || !isServerConnected}
+                        value={studio?.serverSelectedModelId || ''}
+                        onChange={(e) => void handleSelectServerSdModel(e.target.value)}
+                        className={`w-full min-w-0 h-10 px-2.5 text-xs font-semibold truncate disabled:opacity-60 ${inputSurfaceCls}`}
+                      >
+                        <option value="">
+                          {isServerConnected
+                            ? serverMainModels.length > 0
+                              ? '서버 모델 선택'
+                              : '서버 모델 없음'
+                            : '서버 연결 안 됨'}
+                        </option>
+                        {serverMainModels.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.displayName}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <select
+                        aria-label="로컬 보관함 모델 선택"
+                        data-testid="generate-local-model-select"
+                        disabled={generating}
+                        value={selectedModel?.id || ''}
+                        onChange={(e) => {
+                          if (e.target.value) void handleSelectSdModel(e.target.value);
+                        }}
+                        className={`w-full min-w-0 h-10 px-2.5 text-xs font-semibold truncate disabled:opacity-60 ${inputSurfaceCls}`}
+                      >
+                        <option value="">
+                          {(studio?.models || []).length > 0 ? '로컬 모델 선택' : '등록된 로컬 모델 없음'}
+                        </option>
+                        {(studio?.models || []).map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      type="button"
+                      disabled={generating}
+                      onClick={() => setModelPickerOpen(true)}
+                      className="hidden sm:inline-flex items-center justify-center h-10 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+                    >
+                      모델 목록
+                    </button>
+                  </div>
+                </div>
+
+                {isServerMode ? (
+                  isServerConnected ? (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 min-w-0">
+                      <span className="truncate">
+                        {serverStatus?.gpu?.deviceName || '연결된 서버'} · 모델 {serverMainModels.length} · VAE{' '}
+                        {serverVaeModels.length} · 인코더 {serverEncoderModels.length} · LoRA {serverLoraModels.length} · 업스케일러{' '}
+                        {serverUpscalerNames.length}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={loadingServerModels}
+                        onClick={() => void refreshServerCatalog(false)}
+                        className="text-[11px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${loadingServerModels ? 'animate-spin' : ''}`} />
+                        <span>새로고침</span>
+                      </button>
+                    </div>
+                  ) : loadingServerModels ? (
+                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-1">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#29B6F6] dark:text-[#F472B6]" />
+                      <span>서버 목록 불러오는 중...</span>
+                    </div>
+                  ) : (
+                    renderServerDisconnectedBanner('generate-server-disconnected')
+                  )
+                ) : (
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 min-w-0">
+                    <span className="truncate">
+                      로컬 온디바이스 보관함 · 모델 {(studio?.models || []).length} · LoRA{' '}
+                      {(studio?.vaultFiles || []).filter((f) => f.category === 'loras').length} · 업스케일러{' '}
+                      {localUpscalers.length}
+                    </span>
+                  </div>
+                )}
+              </section>
+            )}
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
             {/* Top on mobile / Right on desktop: 1:1 Empty Preview Box, Live Preview & Primary Generate Action */}
             <div className="order-first lg:order-last lg:col-span-5 space-y-4">
               <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
@@ -5345,6 +5626,7 @@ export const App: React.FC = () => {
               )}
             </div>
           </div>
+          </div>
         )}
 
         {/* ==================== TAB 2: PRESETS & LORA ==================== */}
@@ -5474,19 +5756,25 @@ export const App: React.FC = () => {
               {loraPickerOpen && (
                 <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/40 dark:border-[#F472B6]/40 p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold">보관함 LoRA에서 선택하여 추가</span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void window.rona?.models.openModelHub({ tab: 'manage', mode: 'lora' })
-                      }
-                      className="text-[10.5px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
-                    >
-                      새 LoRA 파일 등록/다운로드 →
-                    </button>
+                    <span className="text-[11px] font-bold">
+                      {isServerMode ? '연결된 서버 LoRA에서 선택하여 추가' : '로컬 보관함 LoRA에서 선택하여 추가'}
+                    </span>
+                    {!isServerMode && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void window.rona?.models.openModelHub({ tab: 'manage', mode: 'lora' })
+                        }
+                        className="text-[10.5px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
+                      >
+                        새 LoRA 파일 등록/다운로드 →
+                      </button>
+                    )}
                   </div>
 
-                  {vaultLoras.length > 0 ? (
+                  {isServerMode && !isServerConnected ? (
+                    renderServerDisconnectedBanner('lora-server-disconnected')
+                  ) : vaultLoras.length > 0 ? (
                     <div className="space-y-1.5">
                     <input
                       type="text"
@@ -5610,7 +5898,9 @@ export const App: React.FC = () => {
                     </div>
                   ) : (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 py-1">
-                      보관함에 등록된 LoRA가 없습니다. [모델 허브]에서 LoRA를 다운로드하거나 등록해 주세요.
+                      {isServerMode
+                        ? '연결된 서버에 등록된 LoRA가 없습니다. 서버 폴더 재스캔을 실행하거나 LoRA 파일을 추가해 주세요.'
+                        : '로컬 보관함에 등록된 LoRA가 없습니다. [모델 허브]에서 LoRA를 다운로드하거나 등록해 주세요.'}
                     </p>
                   )}
 
@@ -6196,7 +6486,7 @@ export const App: React.FC = () => {
               <div className="min-w-0">
                 <h2 className="text-sm font-bold">이미지 백엔드 · 가속 설정</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  로컬 가속 엔진, 샘플러·스케줄러 및 메모리 오프로딩 설정을 관리합니다.
+                  로컬 온디바이스 보관함과 연결된 서버 목록을 전환하고 엔진 설정을 관리합니다.
                 </p>
               </div>
               <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
@@ -6223,7 +6513,7 @@ export const App: React.FC = () => {
                         kind: 'info',
                         text:
                           studio?.imageBackend === 'server'
-                            ? 'PC 서버의 엔진을 해제했습니다.'
+                            ? '서버 엔진을 해제했습니다.'
                             : '로컬 SD 엔진을 메모리에서 해제했습니다.',
                       });
                       return loadStudioAll(false);
@@ -6234,6 +6524,18 @@ export const App: React.FC = () => {
                   SD 엔진 언로드
                 </button>
               </div>
+            </div>
+
+            {/* 2-Segment Local / Server Source Toggle */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-0.5">
+              <div className="w-full sm:w-64">{renderBackendSourceToggle('engine')}</div>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                {isServerMode
+                  ? isServerConnected
+                    ? `서버 목록 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
+                    : '서버 미연결 · 설정 > 서버 · 기기 연동'
+                  : `로컬 보관함 사용 중 · 모델 ${(studio?.models || []).length}개`}
+              </span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -6509,54 +6811,78 @@ export const App: React.FC = () => {
                 </p>
               </div>
               <span className="px-2 py-0.5 rounded-lg text-[10.5px] font-mono font-semibold shrink-0 whitespace-nowrap bg-[#29B6F6]/12 text-[#0284C7] dark:bg-[#F472B6]/15 dark:text-[#F472B6]">
-                {localUpscalers.length > 0
-                  ? `ESRGAN ${localUpscalers.length}개`
-                  : remoteUpscalers.length > 0
-                    ? `원격 ${remoteUpscalers.length}개`
-                    : '기본 폴백'}
+                {isServerMode
+                  ? !isServerConnected
+                    ? '연결 안 됨'
+                    : serverUpscalerNames.length > 0
+                      ? `서버 ${serverUpscalerNames.length}개`
+                      : '기본 폴백'
+                  : localUpscalers.length > 0
+                    ? `로컬 ESRGAN ${localUpscalers.length}개`
+                    : remoteUpscalers.length > 0 && studio?.imageBackend !== 'sd'
+                      ? `원격 ${remoteUpscalers.length}개`
+                      : '기본 폴백'}
               </span>
             </div>
 
-            <div className="space-y-1 text-xs">
-              <label htmlFor="lana-upscaler-select" className="font-semibold block">
-                업스케일러 모델
-              </label>
-              <select
-                id="lana-upscaler-select"
-                data-testid="engine-upscaler-select"
-                value={hiresUpscalerModel}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setHiresUpscalerModel(next);
-                  void commitParamPatch({ hiresUpscalerModel: next });
-                }}
-                className={`w-full h-10 px-3 ${inputSurfaceCls}`}
-              >
-                <option value="">기본값 (자동)</option>
-                {localUpscalers.length > 0 && (
-                  <optgroup label="로컬 보관함 (sd_models/upscalers)">
-                    {localUpscalers.map((u) => {
-                      const cleanLabel =
-                        u.displayName || u.name.replace(/\.(pth|safetensors|gguf)$/i, '');
-                      return (
-                        <option key={u.path} value={u.name}>
-                          {cleanLabel} ({u.name})
-                        </option>
-                      );
-                    })}
-                  </optgroup>
-                )}
-                {remoteUpscalers.length > 0 && (
-                  <optgroup label="원격 PC WebUI">
-                    {remoteUpscalers.map((name) => (
-                      <option key={`remote:${name}`} value={name}>
-                        {name}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-            </div>
+            {isServerMode && !isServerConnected ? (
+              renderServerDisconnectedBanner('engine-upscaler-disconnected')
+            ) : (
+              <div className="space-y-1 text-xs">
+                <label htmlFor="lana-upscaler-select" className="font-semibold block">
+                  {isServerMode ? '서버 업스케일러 모델' : '로컬 업스케일러 모델'}
+                </label>
+                <select
+                  id="lana-upscaler-select"
+                  data-testid="engine-upscaler-select"
+                  value={hiresUpscalerModel}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setHiresUpscalerModel(next);
+                    void commitParamPatch({ hiresUpscalerModel: next });
+                  }}
+                  className={`w-full h-10 px-3 ${inputSurfaceCls}`}
+                >
+                  <option value="">기본값 (자동)</option>
+                  {isServerMode ? (
+                    serverUpscalerNames.length > 0 && (
+                      <optgroup label="연결된 서버 업스케일러">
+                        {serverUpscalerNames.map((name) => (
+                          <option key={`server:${name}`} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )
+                  ) : (
+                    <>
+                      {localUpscalers.length > 0 && (
+                        <optgroup label="로컬 보관함 (sd_models/upscalers)">
+                          {localUpscalers.map((u) => {
+                            const cleanLabel =
+                              u.displayName || u.name.replace(/\.(pth|safetensors|gguf)$/i, '');
+                            return (
+                              <option key={u.path} value={u.name}>
+                                {cleanLabel} ({u.name})
+                              </option>
+                            );
+                          })}
+                        </optgroup>
+                      )}
+                      {studio?.imageBackend !== 'sd' && remoteUpscalers.length > 0 && (
+                        <optgroup label="원격 API 업스케일러">
+                          {remoteUpscalers.map((name) => (
+                            <option key={`remote:${name}`} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </>
+                  )}
+                </select>
+              </div>
+            )}
 
             <div className="space-y-2 pt-1">
               <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-200/60 dark:border-white/5">
@@ -6627,7 +6953,7 @@ export const App: React.FC = () => {
               </div>
             </div>
 
-            {localUpscalers.length === 0 && (
+            {!isServerMode && localUpscalers.length === 0 && (
               <div className="rounded-xl border border-dashed border-slate-300/80 dark:border-white/15 bg-[#FFFFFF]/70 dark:bg-[#0F1117]/70 p-3 space-y-2.5 min-w-0">
                 <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
                   등록된 ESRGAN 모델이 없어 현재는 기본 리샘플링 업스케일이 적용됩니다. 추천 모델을 설치하면 초해상도 업스케일이 활성화됩니다.
@@ -6692,15 +7018,21 @@ export const App: React.FC = () => {
       {modelPickerOpen && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-slate-900/55 dark:bg-black/85">
           <div className="w-full sm:max-w-lg max-h-[86dvh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-[#FFFFFF] dark:bg-[#0F1218] border border-slate-200 dark:border-white/12 p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-bold">Lana 로컬 SD 모델 선택 · 등록</h2>
-              <button type="button" onClick={() => setModelPickerOpen(false)}>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold truncate">
+                {isServerMode ? 'Lana 서버 모델 선택' : 'Lana 로컬 SD 모델 선택 · 등록'}
+              </h2>
+              <button type="button" onClick={() => setModelPickerOpen(false)} className="shrink-0">
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {studio?.imageBackend === 'server' && renderServerModelsSection()}
+            {renderBackendSourceToggle('picker')}
 
+            {isServerMode ? (
+              renderServerModelsSection()
+            ) : (
+              <>
             <div className="space-y-2">
               <input
                 type="text"
@@ -6916,6 +7248,8 @@ export const App: React.FC = () => {
                 모델 등록 및 활성화
               </button>
             </div>
+              </>
+            )}
           </div>
         </div>
       )}
