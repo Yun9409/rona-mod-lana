@@ -584,7 +584,7 @@ const LanaSdLogViewer: React.FC<{
       .filter(Boolean)
       .join(' · ');
     const btnCls =
-      'h-7 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold transition-colors';
+      'h-8 w-full px-2 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors';
 
     return (
       <details
@@ -597,7 +597,7 @@ const LanaSdLogViewer: React.FC<{
           <span className="min-w-0 truncate text-[10px] opacity-80">{statusLine}</span>
         </summary>
         <div className="mt-2 space-y-2">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => {
@@ -606,13 +606,13 @@ const LanaSdLogViewer: React.FC<{
               }}
               className={btnCls}
             >
-              실시간 로그 보기
+              <span className="truncate">실시간 로그</span>
             </button>
             <button type="button" onClick={() => void handleCopy()} className={btnCls}>
-              {copied ? '복사됨' : '로그 복사'}
+              <span className="truncate">{copied ? '복사됨' : '로그 복사'}</span>
             </button>
             <button type="button" onClick={openLast} className={btnCls}>
-              직전 로그 보기
+              <span className="truncate">직전 로그</span>
             </button>
           </div>
           {open && (
@@ -3288,16 +3288,16 @@ export const App: React.FC = () => {
         <div className="kora-segmented-track grid grid-cols-3 gap-1 p-1 rounded-xl">
           {(
             [
-              { id: 'generate', label: '생성 스튜디오', icon: Sparkles },
+              { id: 'generate', label: '생성', icon: Sparkles },
               {
                 id: 'presets_lora',
                 label:
                   activeLoras.length > 0
-                    ? `프리셋 · LoRA ${enabledLoraCount}/${activeLoras.length}`
+                    ? `프리셋·LoRA ${enabledLoraCount}/${activeLoras.length}`
                     : '프리셋 · LoRA',
                 icon: Layers,
               },
-              { id: 'engine', label: '엔진 · 세부 설정', icon: Sliders },
+              { id: 'engine', label: '엔진 · 설정', icon: Sliders },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
             <button
@@ -4807,18 +4807,18 @@ export const App: React.FC = () => {
                 />
 
                 {tagSuggestions.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                     {tagSuggestions.map((s) => (
                       <button
                         key={s.tag}
                         type="button"
                         onClick={() => handleApplyTagSuggestion(s.tag)}
-                        className="px-2.5 py-1 rounded-lg bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 border border-[#29B6F6]/35 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:border-[#F472B6]/35 text-[11px] flex items-center gap-1.5 transition-colors"
+                        className="h-8 w-full min-w-0 px-2.5 rounded-lg bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 border border-[#29B6F6]/35 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:border-[#F472B6]/35 text-[11px] flex items-center justify-between gap-1.5 transition-colors"
                       >
-                        <span className="font-mono font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                        <span className="font-mono font-semibold text-[#0EA5E9] dark:text-[#F472B6] truncate">
                           {s.tag}
                         </span>
-                        <span className="text-slate-500 dark:text-slate-400 truncate max-w-[130px]">
+                        <span className="text-slate-500 dark:text-slate-400 truncate text-[10px] shrink-0 max-w-[45%]">
                           {s.ko}
                         </span>
                       </button>
@@ -6021,7 +6021,7 @@ export const App: React.FC = () => {
                       : `${studio.imageBackend} · ${samplerOptions.length}개`}
                   </span>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
                   {samplerOptions.map((sp) => {
                     const active = sampler === sp.value;
                     return (
@@ -6033,13 +6033,13 @@ export const App: React.FC = () => {
                           setSampler(sp.value);
                           void commitParamPatch({ sampler: sp.value });
                         }}
-                        className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-semibold border transition-colors ${
+                        className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           active
                             ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
                             : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
                         }`}
                       >
-                        {sp.shortLabel || sp.value}
+                        <span className="truncate">{sp.shortLabel || sp.value}</span>
                       </button>
                     );
                   })}
@@ -6057,7 +6057,7 @@ export const App: React.FC = () => {
                       : `${studio.imageBackend} · ${schedulerOptions.length}개`}
                   </span>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
                   {schedulerOptions.map((sc) => {
                     const active = scheduler === sc.value;
                     return (
@@ -6069,13 +6069,13 @@ export const App: React.FC = () => {
                           setScheduler(sc.value);
                           void commitParamPatch({ scheduler: sc.value });
                         }}
-                        className={`px-2.5 py-1 rounded-xl text-[11px] font-mono font-semibold border transition-colors ${
+                        className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           active
                             ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
                             : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
                         }`}
                       >
-                        {sc.shortLabel || sc.value}
+                        <span className="truncate">{sc.shortLabel || sc.value}</span>
                       </button>
                     );
                   })}
@@ -6303,8 +6303,8 @@ export const App: React.FC = () => {
                         normalizeModelMatchKey(m.originalFileName) !== normalizeModelMatchKey(m.name) && (
                           <p className="text-[9.5px] font-mono text-slate-400 truncate">{m.originalFileName}</p>
                         )}
-                      <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                        <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                           {m.kind.toUpperCase()} {m.weightType ? `· ${m.weightType}` : ''}
                         </span>
                         {mVariant && (
