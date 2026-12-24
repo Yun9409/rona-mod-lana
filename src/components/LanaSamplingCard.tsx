@@ -1,0 +1,362 @@
+import React from 'react';
+import { Dices, Image as ImageIcon, RotateCcw, Sparkles } from 'lucide-react';
+import { NumericInput } from './NumericInput';
+import {
+  ASPECT_RATIO_PRESETS,
+  SD_DIM_STEP,
+  type AspectRatioPresetId,
+} from '../utils/aspectRatio';
+
+export interface LanaSamplingOption {
+  value: string;
+  label: string;
+}
+
+export interface LanaSamplingCardProps {
+  cardSurfaceCls: string;
+  inputSurfaceCls: string;
+  minDim: number;
+  maxDim: number;
+  aspectRatio: AspectRatioPresetId;
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  sampler: string;
+  scheduler: string;
+  seed: number;
+  samplerOptions: LanaSamplingOption[];
+  schedulerOptions: LanaSamplingOption[];
+  autoUpscale: boolean;
+  autoUpscaleScale: 2 | 4;
+  activeUpscalerSummary: string;
+  initImage: string;
+  denoise: number;
+  widthCommitRef: React.MutableRefObject<(() => number) | null>;
+  heightCommitRef: React.MutableRefObject<(() => number) | null>;
+  stepsCommitRef: React.MutableRefObject<(() => number) | null>;
+  cfgCommitRef: React.MutableRefObject<(() => number) | null>;
+  seedCommitRef: React.MutableRefObject<(() => number) | null>;
+  onRestoreDefaults: () => void | Promise<void>;
+  onSelectAspectRatio: (ratio: AspectRatioPresetId) => void;
+  onCommitWidth: (next: number) => void;
+  onCommitHeight: (next: number) => void;
+  onChangeSteps: (next: number) => void;
+  onChangeCfgScale: (next: number) => void;
+  onChangeSampler: (next: string) => void;
+  onChangeScheduler: (next: string) => void;
+  onChangeSeed: (next: number) => void;
+  onChangeAutoUpscale: (next: boolean) => void;
+  onChangeAutoUpscaleScale: (next: 2 | 4) => void;
+  onPickInitImage: () => void;
+  onChangeDenoise: (next: number) => void;
+  onClearInitImage: () => void;
+}
+
+function buildDenoiseSliderStyle(value: number): React.CSSProperties {
+  const clamped = Math.min(1, Math.max(0.1, Number.isFinite(value) ? value : 0.1));
+  const pct = ((clamped - 0.1) / 0.9) * 100;
+  return { '--lana-slider-progress': `${pct.toFixed(2)}%` } as React.CSSProperties;
+}
+
+export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
+  ({
+    cardSurfaceCls,
+    inputSurfaceCls,
+    minDim,
+    maxDim,
+    aspectRatio,
+    width,
+    height,
+    steps,
+    cfgScale,
+    sampler,
+    scheduler,
+    seed,
+    samplerOptions,
+    schedulerOptions,
+    autoUpscale,
+    autoUpscaleScale,
+    activeUpscalerSummary,
+    initImage,
+    denoise,
+    widthCommitRef,
+    heightCommitRef,
+    stepsCommitRef,
+    cfgCommitRef,
+    seedCommitRef,
+    onRestoreDefaults,
+    onSelectAspectRatio,
+    onCommitWidth,
+    onCommitHeight,
+    onChangeSteps,
+    onChangeCfgScale,
+    onChangeSampler,
+    onChangeScheduler,
+    onChangeSeed,
+    onChangeAutoUpscale,
+    onChangeAutoUpscaleScale,
+    onPickInitImage,
+    onChangeDenoise,
+    onClearInitImage,
+  }) => {
+    return (
+      <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+            해상도 · 샘플링 설정
+          </span>
+          <button
+            type="button"
+            data-testid="image-restore-defaults-btn"
+            onClick={onRestoreDefaults}
+            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+          >
+            <RotateCcw className="w-3 h-3 shrink-0" />
+            <span>기본값 복원</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-5 gap-1.5">
+          {ASPECT_RATIO_PRESETS.map((r) => {
+            const active = aspectRatio === r.id;
+            return (
+              <button
+                key={r.id}
+                type="button"
+                onClick={() => onSelectAspectRatio(r.id)}
+                className={`h-8 w-full rounded-xl text-[11px] font-semibold border flex items-center justify-center transition-colors ${
+                  active
+                    ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                    : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {r.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+          <div>
+            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">가로</label>
+            <NumericInput
+              min={minDim}
+              max={maxDim}
+              roundMultiple={SD_DIM_STEP}
+              fallbackOnEmpty={512}
+              commitOnBlurOnly
+              commitRef={widthCommitRef}
+              ariaLabel="가로"
+              value={width}
+              onChange={onCommitWidth}
+              className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">세로</label>
+            <NumericInput
+              min={minDim}
+              max={maxDim}
+              roundMultiple={SD_DIM_STEP}
+              fallbackOnEmpty={512}
+              commitOnBlurOnly
+              commitRef={heightCommitRef}
+              ariaLabel="세로"
+              value={height}
+              onChange={onCommitHeight}
+              className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스텝</label>
+            <NumericInput
+              min={1}
+              max={150}
+              fallbackOnEmpty={20}
+              commitOnBlurOnly
+              commitRef={stepsCommitRef}
+              ariaLabel="스텝"
+              value={steps}
+              onChange={onChangeSteps}
+              className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+            />
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">CFG Scale</label>
+            <NumericInput
+              min={1}
+              max={30}
+              allowFloat
+              fallbackOnEmpty={1}
+              commitOnBlurOnly
+              commitRef={cfgCommitRef}
+              ariaLabel="CFG Scale"
+              value={cfgScale}
+              onChange={onChangeCfgScale}
+              className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+          <div>
+            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">샘플러</label>
+            <select
+              value={sampler}
+              onChange={(e) => onChangeSampler(e.target.value)}
+              className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+            >
+              {samplerOptions.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스케줄러</label>
+            <select
+              value={scheduler}
+              onChange={(e) => onChangeScheduler(e.target.value)}
+              className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
+            >
+              {schedulerOptions.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">시드</label>
+            <div className="flex items-center gap-1">
+              <NumericInput
+                allowMinusOne
+                min={-1}
+                fallbackOnEmpty={-1}
+                commitOnBlurOnly
+                commitRef={seedCommitRef}
+                placeholder="-1 랜덤"
+                ariaLabel="시드"
+                value={seed}
+                onChange={onChangeSeed}
+                className={`flex-1 min-w-0 h-9 px-2.5 font-mono ${inputSurfaceCls}`}
+              />
+              <button
+                type="button"
+                onClick={() => onChangeSeed(-1)}
+                className="h-9 w-9 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center justify-center shrink-0 transition-colors"
+                title="랜덤 시드"
+              >
+                <Dices className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6]" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Auto Upscale Toggle + x2 / x4 Scale Selector */}
+        <div
+          data-testid="generate-auto-upscale-box"
+          className="rounded-xl border border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] px-3 py-2.5 space-y-1.5 min-w-0"
+        >
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+              <span className="text-xs font-bold truncate">Auto Upscale</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {autoUpscale && (
+                <div
+                  data-testid="generate-upscale-scale-group"
+                  className="inline-flex rounded-xl p-0.5 bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200/80 dark:border-white/10"
+                >
+                  {([2, 4] as const).map((sc) => {
+                    const active = autoUpscaleScale === sc;
+                    return (
+                      <button
+                        key={sc}
+                        type="button"
+                        data-testid={`generate-upscale-x${sc}`}
+                        aria-pressed={active}
+                        onClick={() => onChangeAutoUpscaleScale(sc)}
+                        className={`h-6 px-2.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        ×{sc}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                type="button"
+                role="switch"
+                data-testid="generate-auto-upscale-toggle"
+                aria-checked={autoUpscale}
+                aria-label="Auto Upscale"
+                onClick={() => onChangeAutoUpscale(!autoUpscale)}
+                className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                  autoUpscale
+                    ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                    : 'bg-slate-300 dark:bg-white/20'
+                }`}
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                    autoUpscale ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+          {autoUpscale && (
+            <p
+              data-testid="generate-auto-upscale-summary"
+              className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+            >
+              {activeUpscalerSummary}
+            </p>
+          )}
+        </div>
+
+        {/* img2img Reference Image Picker */}
+        <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <button
+            type="button"
+            onClick={onPickInitImage}
+            className="h-8 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center gap-1.5 font-semibold transition-colors"
+          >
+            <ImageIcon className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+            <span>{initImage ? 'img2img 이미지 변경' : 'img2img 참조 이미지 선택'}</span>
+          </button>
+          {initImage && (
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">Denoise {denoise}</span>
+              <input
+                type="range"
+                min={0.1}
+                max={1}
+                step={0.05}
+                value={denoise}
+                style={buildDenoiseSliderStyle(denoise)}
+                onChange={(e) => onChangeDenoise(Number(e.target.value))}
+                className="lana-range-slider w-24"
+              />
+              <button
+                type="button"
+                onClick={onClearInitImage}
+                className="text-[#FB7185] text-[11px] font-semibold hover:underline"
+              >
+                해제
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+);

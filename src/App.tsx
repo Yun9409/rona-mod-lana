@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BellOff,
@@ -28,7 +28,6 @@ import {
   Sparkles,
   Square,
   Trash2,
-  Wand2,
   X,
 } from 'lucide-react';
 import type {
@@ -45,7 +44,6 @@ import type {
   RonaSdLogsSnapshot,
   RonaSdModelSummary,
   RonaSdStudioSnapshot,
-  RonaTagSuggestion,
   RonaVideoBackendCapability,
   RonaVideoExecutionMode,
   RonaVideoGenerateResponse,
@@ -85,7 +83,13 @@ import {
   saveVideoManualOverrides,
   type VideoManualOverrideFields,
 } from './data/videoModels';
+import { useDebouncedValue } from './hooks/useDebouncedValue';
 import { useLongPressReorder } from './hooks/useLongPressReorder';
+import {
+  LanaPromptComposer,
+  type LanaPromptDraftValues,
+} from './components/LanaPromptComposer';
+import { LanaSamplingCard } from './components/LanaSamplingCard';
 import {
   buildLocalLoraMetaKeys,
   computeDynamicLoraSliderBounds,
@@ -116,8 +120,6 @@ import {
   LANA_LAST_PREFIX_KEY,
   LANA_PER_MODEL_PROMPTS_KEY,
   LANA_PREFIX_PRESETS_KEY,
-  addPrefixPreset,
-  deletePrefixPreset,
   loadLastPrefixState,
   loadLocalPerModelPrompts,
   loadLocalPrefixPresets,
@@ -144,6 +146,10 @@ import {
 import aronaRibbonIcon from './assets/lana-ribbon-arona.png';
 import planaRibbonIcon from './assets/lana-ribbon-plana.png';
 import moduleManifest from '../manifest.json';
+
+const LazyLanaPromptPresetsCard = React.lazy(
+  () => import('./components/LanaPromptPresetsCard')
+);
 
 type StudioTab = 'generate' | 'presets_lora' | 'engine';
 type StudioMode = 'image' | 'video';
@@ -308,11 +314,32 @@ const LiveElapsedText: React.FC<{
 
   useEffect(() => {
     if (!active || startedAt === null) return;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => {
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = () => {
+      if (document.visibilityState === 'hidden') return;
       setNowMs(Date.now());
-    }, 500);
-    return () => window.clearInterval(timer);
+      if (timer === null) {
+        timer = window.setInterval(() => {
+          setNowMs(Date.now());
+        }, 500);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else start();
+    };
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
+    };
   }, [active, startedAt]);
 
   const wallMs = startedAt !== null ? Math.max(0, nowMs - startedAt) : 0;
@@ -485,6 +512,7 @@ const LanaSdLogViewer: React.FC<{
     useEffect(() => {
       if (!open || mode !== 'live') return;
       let active = true;
+      let timer: number | null = null;
       const poll = () => {
         window.rona?.models
           .getSdLogs?.({ includeLogs: true, maxLogLines: 140 })
@@ -493,11 +521,29 @@ const LanaSdLogViewer: React.FC<{
           })
           .catch(() => undefined);
       };
-      poll();
-      const timer = window.setInterval(poll, 1200);
+      const stop = () => {
+        if (timer !== null) {
+          window.clearInterval(timer);
+          timer = null;
+        }
+      };
+      const start = () => {
+        if (document.visibilityState === 'hidden') return;
+        poll();
+        if (timer === null) {
+          timer = window.setInterval(poll, 1200);
+        }
+      };
+      const onVisibility = () => {
+        if (document.visibilityState === 'hidden') stop();
+        else start();
+      };
+      start();
+      document.addEventListener('visibilitychange', onVisibility);
       return () => {
         active = false;
-        window.clearInterval(timer);
+        document.removeEventListener('visibilitychange', onVisibility);
+        stop();
       };
     }, [open, mode]);
 
@@ -576,9 +622,31 @@ const LanaSdLogViewer: React.FC<{
         setLiveTickMs(0);
         return;
       }
-      const start = Date.now();
-      const id = window.setInterval(() => setLiveTickMs(Date.now() - start), 500);
-      return () => window.clearInterval(id);
+      const startTs = Date.now();
+      let timer: number | null = null;
+      const stop = () => {
+        if (timer !== null) {
+          window.clearInterval(timer);
+          timer = null;
+        }
+      };
+      const start = () => {
+        if (document.visibilityState === 'hidden') return;
+        setLiveTickMs(Date.now() - startTs);
+        if (timer === null) {
+          timer = window.setInterval(() => setLiveTickMs(Date.now() - startTs), 500);
+        }
+      };
+      const onVisibility = () => {
+        if (document.visibilityState === 'hidden') stop();
+        else start();
+      };
+      start();
+      document.addEventListener('visibilitychange', onVisibility);
+      return () => {
+        document.removeEventListener('visibilitychange', onVisibility);
+        stop();
+      };
     }, [generating]);
 
     const imgProg = progress as RonaImageProgress | null;
@@ -790,12 +858,11 @@ export const App: React.FC = () => {
   );
   const [promptPrefixId, setPromptPrefixId] = useState<string>('');
   const [promptPrefixText, setPromptPrefixText] = useState<string>('');
+  const [promptSyncVersion, setPromptSyncVersion] = useState(0);
   const [prefixPresets, setPrefixPresets] = useState<LanaPrefixPreset[]>(() => {
     const local = loadLocalPrefixPresets();
     return local.length > 0 ? local : DEFAULT_LANA_PREFIX_PRESETS.map((p) => ({ ...p }));
   });
-  const [prefixPresetSaveOpen, setPrefixPresetSaveOpen] = useState(false);
-  const [prefixPresetDraftLabel, setPrefixPresetDraftLabel] = useState('');
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
   const [aspectRatio, setAspectRatio] = useState<AspectRatioPresetId>(() =>
@@ -818,13 +885,8 @@ export const App: React.FC = () => {
   const [initImage, setInitImage] = useState<string>('');
   const [denoise, setDenoise] = useState(0.65);
 
-  // Tag Autocomplete & Prompt Refine
-  const [tagSuggestions, setTagSuggestions] = useState<RonaTagSuggestion[]>([]);
-  const [refining, setRefining] = useState(false);
-
   // Presets & LoRA
   const [presets, setPresets] = useState<PromptPreset[]>(DEFAULT_PRESETS);
-  const [newPresetName, setNewPresetName] = useState('');
   const [loraPickerOpen, setLoraPickerOpen] = useState(false);
   const [newLoraInput, setNewLoraInput] = useState('');
   const [newLoraWeightInput, setNewLoraWeightInput] = useState('1.0');
@@ -846,6 +908,8 @@ export const App: React.FC = () => {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [modelPickerSearch, setModelPickerSearch] = useState('');
   const [loraPickerSearch, setLoraPickerSearch] = useState('');
+  const debouncedModelPickerSearch = useDebouncedValue(modelPickerSearch, 100);
+  const debouncedLoraPickerSearch = useDebouncedValue(loraPickerSearch, 100);
   const [addingModelKind, setAddingModelKind] = useState<'checkpoint' | 'dit'>('checkpoint');
   const [newModelName, setNewModelName] = useState('');
   const [newModelPath, setNewModelPath] = useState('');
@@ -890,6 +954,11 @@ export const App: React.FC = () => {
 
   const lanaTabHistoryRef = useRef<StudioTab[]>(['generate']);
   const switchStudioTab = useCallback((next: StudioTab) => {
+    const live = latestPromptValuesRef.current;
+    setPrompt(live.prompt);
+    setNegativePrompt(live.negativePrompt);
+    setPromptPrefixId(live.promptPrefixId);
+    setPromptPrefixText(live.promptPrefixText);
     setTab((prev) => {
       if (prev !== next) {
         const stack = lanaTabHistoryRef.current;
@@ -962,7 +1031,9 @@ export const App: React.FC = () => {
   const seedCommitRef = useRef<(() => number) | null>(null);
   const batchCountCommitRef = useRef<(() => number) | null>(null);
   const promptSaveTimerRef = useRef<number | null>(null);
+  const negativePromptSaveTimerRef = useRef<number | null>(null);
   const prefixSaveTimerRef = useRef<number | null>(null);
+  const persistPromptTimerRef = useRef<number | null>(null);
   const perModelSettingsRef = useRef<Record<string, LanaPerModelSettingSet>>({});
   const perModelPromptsRef = useRef<Record<string, LanaPerModelPromptState>>(
     loadLocalPerModelPrompts()
@@ -973,12 +1044,6 @@ export const App: React.FC = () => {
     promptPrefixId,
     promptPrefixText,
   });
-  latestPromptValuesRef.current = {
-    prompt,
-    negativePrompt,
-    promptPrefixId,
-    promptPrefixText,
-  };
 
   const persistCurrentModelPromptState = useCallback(
     (
@@ -1096,9 +1161,17 @@ export const App: React.FC = () => {
       window.clearTimeout(promptSaveTimerRef.current);
       promptSaveTimerRef.current = null;
     }
+    if (negativePromptSaveTimerRef.current !== null) {
+      window.clearTimeout(negativePromptSaveTimerRef.current);
+      negativePromptSaveTimerRef.current = null;
+    }
     if (prefixSaveTimerRef.current !== null) {
       window.clearTimeout(prefixSaveTimerRef.current);
       prefixSaveTimerRef.current = null;
+    }
+    if (persistPromptTimerRef.current !== null) {
+      window.clearTimeout(persistPromptTimerRef.current);
+      persistPromptTimerRef.current = null;
     }
     const nextW = snap.width || 832;
     const nextH = snap.height || 1216;
@@ -1124,10 +1197,25 @@ export const App: React.FC = () => {
         ? Math.round(snap.hiresTileSize)
         : 128
     );
-    if (typeof snap.prompt === 'string') setPrompt(snap.prompt);
-    setPromptPrefixId(typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '');
-    setPromptPrefixText(typeof snap.promptPrefixText === 'string' ? snap.promptPrefixText : '');
-    if (typeof snap.negativePrompt === 'string') setNegativePrompt(snap.negativePrompt);
+    const nextPrompt =
+      typeof snap.prompt === 'string' ? snap.prompt : latestPromptValuesRef.current.prompt;
+    const nextPrefixId = typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '';
+    const nextPrefixText = typeof snap.promptPrefixText === 'string' ? snap.promptPrefixText : '';
+    const nextNeg =
+      typeof snap.negativePrompt === 'string'
+        ? snap.negativePrompt
+        : latestPromptValuesRef.current.negativePrompt;
+    latestPromptValuesRef.current = {
+      prompt: nextPrompt,
+      negativePrompt: nextNeg,
+      promptPrefixId: nextPrefixId,
+      promptPrefixText: nextPrefixText,
+    };
+    setPrompt(nextPrompt);
+    setPromptPrefixId(nextPrefixId);
+    setPromptPrefixText(nextPrefixText);
+    setNegativePrompt(nextNeg);
+    setPromptSyncVersion((v) => v + 1);
     if (typeof snap.denoisingStrength === 'number' && Number.isFinite(snap.denoisingStrength)) {
       setDenoise(snap.denoisingStrength);
     }
@@ -1140,6 +1228,18 @@ export const App: React.FC = () => {
     promptSaveTimerRef.current = window.setTimeout(() => {
       promptSaveTimerRef.current = null;
       void window.rona?.images.updateStudioState({ prompt: nextPrompt }).catch(() => undefined);
+    }, 250);
+  }, []);
+
+  const scheduleNegativePromptSave = useCallback((nextNegativePrompt: string) => {
+    if (negativePromptSaveTimerRef.current !== null) {
+      window.clearTimeout(negativePromptSaveTimerRef.current);
+    }
+    negativePromptSaveTimerRef.current = window.setTimeout(() => {
+      negativePromptSaveTimerRef.current = null;
+      void window.rona?.images
+        .updateStudioState({ negativePrompt: nextNegativePrompt })
+        .catch(() => undefined);
     }, 250);
   }, []);
 
@@ -1158,14 +1258,32 @@ export const App: React.FC = () => {
     }, 250);
   }, []);
 
+  const schedulePersistModelPromptState = useCallback(() => {
+    if (persistPromptTimerRef.current !== null) {
+      window.clearTimeout(persistPromptTimerRef.current);
+    }
+    persistPromptTimerRef.current = window.setTimeout(() => {
+      persistPromptTimerRef.current = null;
+      persistCurrentModelPromptState(latestPromptValuesRef.current);
+    }, 150);
+  }, [persistCurrentModelPromptState]);
+
   const clearPendingPromptSave = useCallback(() => {
     if (promptSaveTimerRef.current !== null) {
       window.clearTimeout(promptSaveTimerRef.current);
       promptSaveTimerRef.current = null;
     }
+    if (negativePromptSaveTimerRef.current !== null) {
+      window.clearTimeout(negativePromptSaveTimerRef.current);
+      negativePromptSaveTimerRef.current = null;
+    }
     if (prefixSaveTimerRef.current !== null) {
       window.clearTimeout(prefixSaveTimerRef.current);
       prefixSaveTimerRef.current = null;
+    }
+    if (persistPromptTimerRef.current !== null) {
+      window.clearTimeout(persistPromptTimerRef.current);
+      persistPromptTimerRef.current = null;
     }
   }, []);
 
@@ -1487,8 +1605,6 @@ export const App: React.FC = () => {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => void loadStudioAll(false), 250);
     };
-    window.addEventListener('focus', refresh);
-    document.addEventListener('visibilitychange', refresh);
     const flushPromptOnHide = () => {
       clearPendingPromptSave();
       const cur = latestPromptValuesRef.current;
@@ -1502,12 +1618,21 @@ export const App: React.FC = () => {
         })
         .catch(() => undefined);
     };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushPromptOnHide();
+      } else {
+        refresh();
+      }
+    };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     window.addEventListener('pagehide', flushPromptOnHide);
     window.addEventListener('beforeunload', flushPromptOnHide);
     return () => {
       window.clearTimeout(timer);
       window.removeEventListener('focus', refresh);
-      document.removeEventListener('visibilitychange', refresh);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pagehide', flushPromptOnHide);
       window.removeEventListener('beforeunload', flushPromptOnHide);
       flushPromptOnHide();
@@ -1517,29 +1642,6 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (modelPickerOpen || loraPickerOpen) void loadStudioAll(false);
   }, [modelPickerOpen, loraPickerOpen, loadStudioAll]);
-
-  // Korean Danbooru tag autocomplete for last comma-separated token
-  useEffect(() => {
-    if (!window.rona) return;
-    const lastSeg = (prompt.split(',').pop() || '').trim();
-    if (lastSeg.length < 2) {
-      setTagSuggestions([]);
-      return;
-    }
-    let cancelled = false;
-    const timer = window.setTimeout(() => {
-      void window.rona.images
-        .searchTags(lastSeg, 10)
-        .then((res) => {
-          if (!cancelled) setTagSuggestions(res || []);
-        })
-        .catch(() => undefined);
-    }, 120);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [prompt]);
 
   const commitParamPatch = useCallback(
     async (patch: Record<string, unknown>) => {
@@ -1788,40 +1890,160 @@ export const App: React.FC = () => {
     moveThresholdPx: 8,
   });
 
-  const handleApplyTagSuggestion = (tag: string) => {
-    const parts = prompt.split(',');
-    parts[parts.length - 1] = ` ${tag}`;
-    const next = `${parts.join(',').replace(/^\s+/, '')}, `;
-    setPrompt(next);
-    persistCurrentModelPromptState({ prompt: next });
-    schedulePromptSave(next);
-    setTagSuggestions([]);
-  };
-
-  const handleAiRefinePrompt = async () => {
-    if (!window.rona || !prompt.trim()) return;
-    setRefining(true);
-    try {
-      const res = await window.rona.llm.chat({
-        system:
-          'Convert the user image description into a concise comma-separated English Stable Diffusion / Danbooru tag list. Return ONLY comma-separated tags with no markdown.',
-        messages: [{ role: 'user', content: prompt }],
-      });
-      if (res.text.trim()) {
-        const refined = res.text.trim();
-        setPrompt(refined);
-        persistCurrentModelPromptState({ prompt: refined });
-        void commitParamPatch({ prompt: refined });
+  const handlePromptDraftChange = useCallback(
+    (next: LanaPromptDraftValues, changedField: 'prompt' | 'negativePrompt' | 'prefix') => {
+      latestPromptValuesRef.current = next;
+      schedulePersistModelPromptState();
+      if (changedField === 'prompt') {
+        schedulePromptSave(next.prompt);
+      } else if (changedField === 'negativePrompt') {
+        scheduleNegativePromptSave(next.negativePrompt);
+      } else {
+        schedulePrefixHostSave(next.promptPrefixId, next.promptPrefixText);
       }
-    } catch (err) {
-      setNotice({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'AI 태그 변환 실패',
+    },
+    [
+      schedulePersistModelPromptState,
+      schedulePromptSave,
+      scheduleNegativePromptSave,
+      schedulePrefixHostSave,
+    ]
+  );
+
+  const handleCommitPromptField = useCallback(
+    (next: LanaPromptDraftValues, patch: Partial<LanaPromptDraftValues>) => {
+      clearPendingPromptSave();
+      latestPromptValuesRef.current = next;
+      setPrompt(next.prompt);
+      setNegativePrompt(next.negativePrompt);
+      setPromptPrefixId(next.promptPrefixId);
+      setPromptPrefixText(next.promptPrefixText);
+      persistCurrentModelPromptState(next);
+      void commitParamPatch(patch);
+    },
+    [clearPendingPromptSave, persistCurrentModelPromptState, commitParamPatch]
+  );
+
+  const handlePromptNoticeError = useCallback((text: string) => {
+    setNotice({ kind: 'error', text });
+  }, []);
+
+  const handleChangeSteps = useCallback(
+    (next: number) => {
+      setSteps(next);
+      void commitParamPatch({ steps: next });
+    },
+    [commitParamPatch]
+  );
+
+  const handleChangeCfgScale = useCallback(
+    (next: number) => {
+      setCfgScale(next);
+      void commitParamPatch({ cfgScale: next });
+    },
+    [commitParamPatch]
+  );
+
+  const handleChangeSampler = useCallback(
+    (next: string) => {
+      setSampler(next);
+      void commitParamPatch({ sampler: next });
+    },
+    [commitParamPatch]
+  );
+
+  const handleChangeScheduler = useCallback(
+    (next: string) => {
+      setScheduler(next);
+      void commitParamPatch({ scheduler: next });
+    },
+    [commitParamPatch]
+  );
+
+  const handleChangeSeed = useCallback(
+    (next: number) => {
+      setSeed(next);
+      void commitParamPatch({ seed: next });
+    },
+    [commitParamPatch]
+  );
+
+  const handleChangeAutoUpscale = useCallback(
+    (next: boolean) => {
+      setAutoUpscale(next);
+      void commitParamPatch({ autoUpscale: next });
+    },
+    [commitParamPatch]
+  );
+
+  const handleChangeAutoUpscaleScale = useCallback(
+    (next: 2 | 4) => {
+      setAutoUpscaleScale(next);
+      void commitParamPatch({ autoUpscaleScale: next });
+    },
+    [commitParamPatch]
+  );
+
+  const handlePickInitImage = useCallback(() => {
+    void window.rona?.gallery
+      .pick({ title: 'img2img 원본 이미지 선택' })
+      .then((picked) => {
+        if (picked?.dataUrl) setInitImage(picked.dataUrl);
       });
-    } finally {
-      setRefining(false);
-    }
-  };
+  }, []);
+
+  const handleClearInitImage = useCallback(() => {
+    setInitImage('');
+  }, []);
+
+  const handleSavePromptPreset = useCallback((name: string) => {
+    const live = latestPromptValuesRef.current;
+    const created: PromptPreset = {
+      id: `preset-${Date.now()}`,
+      name,
+      prefix: live.prompt,
+      negative: live.negativePrompt,
+    };
+    setPresets((prev) => {
+      const next = [...prev, created];
+      void window.rona?.storage.set('lana_presets_v1', next);
+      return next;
+    });
+  }, []);
+
+  const handleApplyPromptPreset = useCallback(
+    (p: PromptPreset) => {
+      const live = latestPromptValuesRef.current;
+      const nextNeg = p.negative || live.negativePrompt;
+      const nextDraft: LanaPromptDraftValues = {
+        prompt: live.prompt,
+        negativePrompt: nextNeg,
+        promptPrefixId: p.id,
+        promptPrefixText: p.prefix,
+      };
+      latestPromptValuesRef.current = nextDraft;
+      setPromptPrefixId(p.id);
+      setPromptPrefixText(p.prefix);
+      if (p.negative) setNegativePrompt(p.negative);
+      setPromptSyncVersion((v) => v + 1);
+      persistCurrentModelPromptState(nextDraft);
+      void commitParamPatch({
+        promptPrefixId: p.id,
+        promptPrefixText: p.prefix,
+        negativePrompt: nextNeg,
+      });
+      setTab('generate');
+    },
+    [commitParamPatch, persistCurrentModelPromptState]
+  );
+
+  const handleDeletePromptPreset = useCallback((id: string) => {
+    setPresets((prev) => {
+      const next = prev.filter((x) => x.id !== id);
+      void window.rona?.storage.set('lana_presets_v1', next);
+      return next;
+    });
+  }, []);
 
   const handleSelectAspectRatio = useCallback(
     (nextRatio: AspectRatioPresetId) => {
@@ -1922,11 +2144,12 @@ export const App: React.FC = () => {
     const committedSeed = seedCommitRef.current ? seedCommitRef.current() : seed;
     const flushedLoras = flushLoraWeightDraft();
     const effectiveLoras = flushedLoras ?? studioRef.current?.activeLoras ?? [];
+    const livePrompts = latestPromptValuesRef.current;
     return {
-      prompt,
-      negativePrompt,
-      promptPrefixId,
-      promptPrefixText,
+      prompt: livePrompts.prompt,
+      negativePrompt: livePrompts.negativePrompt,
+      promptPrefixId: livePrompts.promptPrefixId,
+      promptPrefixText: livePrompts.promptPrefixText,
       width: committedWidth,
       height: committedHeight,
       steps: committedSteps,
@@ -1948,10 +2171,6 @@ export const App: React.FC = () => {
     cfgScale,
     seed,
     flushLoraWeightDraft,
-    prompt,
-    negativePrompt,
-    promptPrefixId,
-    promptPrefixText,
     sampler,
     scheduler,
     clipSkip,
@@ -2342,8 +2561,14 @@ export const App: React.FC = () => {
   ];
 
   const handleGenerate = async () => {
-    if (!window.rona || !prompt.trim()) return;
+    if (!window.rona || !latestPromptValuesRef.current.prompt.trim()) return;
     const workState = buildCurrentWorkState();
+    persistCurrentModelPromptState({
+      prompt: workState.prompt,
+      negativePrompt: workState.negativePrompt,
+      promptPrefixId: workState.promptPrefixId,
+      promptPrefixText: workState.promptPrefixText,
+    });
     const rawBatchCount = batchCountCommitRef.current ? batchCountCommitRef.current() : batchCount;
     const effectiveBatchCount = Math.max(1, Math.min(20, Math.round(Number(rawBatchCount) || 1)));
     if (effectiveBatchCount !== batchCount) {
@@ -2371,7 +2596,9 @@ export const App: React.FC = () => {
         ? resolveServerPayloadLoras(workState.activeLoras, serverLoraModels)
         : filterEnabledPayloadLoras(workState.activeLoras);
 
-    void window.rona.storage.set('lana_draft_v1', { prompt, negativePrompt }).catch(() => undefined);
+    void window.rona.storage
+      .set('lana_draft_v1', { prompt: workState.prompt, negativePrompt: workState.negativePrompt })
+      .catch(() => undefined);
 
     const pushCompletedResult = (item: {
       id?: string;
@@ -2716,17 +2943,38 @@ export const App: React.FC = () => {
     }
   };
 
-  const serverCatalogModels = serverModels?.models || studio?.serverModels?.models || [];
-  const serverMainModels = serverCatalogModels.filter(
-    (m) => m.category === 'checkpoints' || m.category === 'diffusion_models'
+  const serverCatalogModels = useMemo(
+    () => serverModels?.models || studio?.serverModels?.models || [],
+    [serverModels?.models, studio?.serverModels?.models]
   );
-  const serverLoraModels = serverCatalogModels.filter((m) => m.category === 'loras');
-  const serverVaeModels = serverCatalogModels.filter((m) => m.category === 'vae');
-  const serverEncoderModels = serverCatalogModels.filter(
-    (m) => m.category === 'text_encoders' || String(m.category) === 'encoders'
+  const serverMainModels = useMemo(
+    () =>
+      serverCatalogModels.filter(
+        (m) => m.category === 'checkpoints' || m.category === 'diffusion_models'
+      ),
+    [serverCatalogModels]
   );
-  const serverUpscalerModels = serverCatalogModels.filter((m) =>
-    String(m.category || '').toLowerCase().includes('upscal')
+  const serverLoraModels = useMemo(
+    () => serverCatalogModels.filter((m) => m.category === 'loras'),
+    [serverCatalogModels]
+  );
+  const serverVaeModels = useMemo(
+    () => serverCatalogModels.filter((m) => m.category === 'vae'),
+    [serverCatalogModels]
+  );
+  const serverEncoderModels = useMemo(
+    () =>
+      serverCatalogModels.filter(
+        (m) => m.category === 'text_encoders' || String(m.category) === 'encoders'
+      ),
+    [serverCatalogModels]
+  );
+  const serverUpscalerModels = useMemo(
+    () =>
+      serverCatalogModels.filter((m) =>
+        String(m.category || '').toLowerCase().includes('upscal')
+      ),
+    [serverCatalogModels]
   );
   const serverUpscalerNames = useMemo(() => {
     const names = new Set<string>();
@@ -2740,16 +2988,80 @@ export const App: React.FC = () => {
     return Array.from(names);
   }, [serverUpscalerModels, remoteUpscalers]);
   const isServerConnected = Boolean(serverStatus?.reachable) || serverCatalogModels.length > 0;
-  const serverSelectedMain = serverMainModels.find((m) => m.id === studio?.serverSelectedModelId);
-  const serverSelectedVae = serverVaeModels.find((m) => m.id === studio?.serverSelectedVaeId);
-  const serverSelectedEncoders = [
-    studio?.serverSelectedClipLId,
-    studio?.serverSelectedClipGId,
-    studio?.serverSelectedT5xxlId,
-    studio?.serverSelectedLlmEncoderId,
-  ]
-    .map((id) => (id ? serverEncoderModels.find((m) => m.id === id) : undefined))
-    .filter((m): m is (typeof serverEncoderModels)[number] => Boolean(m));
+  const serverSelectedMain = useMemo(
+    () => serverMainModels.find((m) => m.id === studio?.serverSelectedModelId),
+    [serverMainModels, studio?.serverSelectedModelId]
+  );
+  const serverSelectedVae = useMemo(
+    () => serverVaeModels.find((m) => m.id === studio?.serverSelectedVaeId),
+    [serverVaeModels, studio?.serverSelectedVaeId]
+  );
+  const serverSelectedEncoders = useMemo(
+    () =>
+      [
+        studio?.serverSelectedClipLId,
+        studio?.serverSelectedClipGId,
+        studio?.serverSelectedT5xxlId,
+        studio?.serverSelectedLlmEncoderId,
+      ]
+        .map((id) => (id ? serverEncoderModels.find((m) => m.id === id) : undefined))
+        .filter((m): m is (typeof serverEncoderModels)[number] => Boolean(m)),
+    [
+      studio?.serverSelectedClipLId,
+      studio?.serverSelectedClipGId,
+      studio?.serverSelectedT5xxlId,
+      studio?.serverSelectedLlmEncoderId,
+      serverEncoderModels,
+    ]
+  );
+
+  const filteredVaultLoras = useMemo(() => {
+    if (!loraPickerOpen) return [];
+    const q = debouncedLoraPickerSearch.trim().toLowerCase();
+    if (!q) return vaultLoras;
+    return vaultLoras.filter((lf) => {
+      const ref = { name: stripModelFileExtension(lf.name), path: lf.path, fileName: lf.name };
+      const hm = resolveLoraMetadata(ref, studio?.loraMetadata, loraExtMetaMap);
+      const dn = resolveLoraDisplayName(ref, hm, activeLoras, lf.displayName);
+      const vt =
+        normalizeModelVariantTag(hm?.modelVariant || lf.modelVariant) ||
+        inferModelVariantTag({
+          baseModel: hm?.baseModel,
+          name: ref.name,
+          filePath: lf.path,
+          fileName: lf.name,
+        });
+      return `${dn} ${lf.name} ${lf.path} ${hm?.baseModel || ''} ${vt || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [
+    loraPickerOpen,
+    vaultLoras,
+    debouncedLoraPickerSearch,
+    studio?.loraMetadata,
+    loraExtMetaMap,
+    activeLoras,
+  ]);
+
+  const filteredLocalModels = useMemo(() => {
+    if (!modelPickerOpen) return [];
+    const models = studio?.models || [];
+    const q = debouncedModelPickerSearch.trim().toLowerCase();
+    if (!q) return models;
+    return models.filter((m) => {
+      const mv =
+        normalizeModelVariantTag(m.modelVariant) ||
+        inferModelVariantTag({
+          name: m.name,
+          filePath: m.ditModelPath || m.checkpointPath,
+          tags: m.tags,
+        });
+      return `${m.name} ${mv || ''} ${(m.tags || []).join(' ')} ${m.originalFileName || ''} ${m.checkpointPath || ''} ${m.ditModelPath || ''}`
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [modelPickerOpen, studio?.models, debouncedModelPickerSearch]);
 
   const serverOntologyGuidance = useMemo(
     () =>
@@ -5825,581 +6137,62 @@ export const App: React.FC = () => {
                 </>
               ) : (
                 <>
-              <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-bold">긍정 프롬프트</label>
-                  <button
-                    type="button"
-                    disabled={refining}
-                    onClick={() => void handleAiRefinePrompt()}
-                    className="h-7 px-2.5 rounded-lg bg-[#29B6F6]/14 hover:bg-[#29B6F6]/22 text-[#0EA5E9] border border-[#29B6F6]/35 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:text-[#F472B6] dark:border-[#F472B6]/35 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50 transition-colors"
-                  >
-                    {refining ? (
-                      <Loader2 className="w-3 h-3 animate-spin" />
-                    ) : (
-                      <Wand2 className="w-3 h-3" />
-                    )}
-                    <span>AI 태그 정제</span>
-                  </button>
-                </div>
-
-                <textarea
-                  rows={4}
-                  value={prompt}
-                  onChange={(e) => {
-                    const nextVal = e.target.value;
-                    setPrompt(nextVal);
-                    persistCurrentModelPromptState({ prompt: nextVal });
-                    schedulePromptSave(nextVal);
-                  }}
-                  onBlur={() => {
-                    clearPendingPromptSave();
-                    persistCurrentModelPromptState({ prompt });
-                    void commitParamPatch({ prompt });
-                  }}
-                  placeholder="태그 또는 한국어 묘사를 입력하세요 (예: 은발, 푸른 눈, cinematic lighting)..."
-                  className={`w-full p-3 text-xs leading-relaxed ${inputSurfaceCls}`}
-                />
-
-                {tagSuggestions.length > 0 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                    {tagSuggestions.map((s) => (
-                      <button
-                        key={s.tag}
-                        type="button"
-                        onClick={() => handleApplyTagSuggestion(s.tag)}
-                        className="h-8 w-full min-w-0 px-2.5 rounded-lg bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 border border-[#29B6F6]/35 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:border-[#F472B6]/35 text-[11px] flex items-center justify-between gap-1.5 transition-colors"
-                      >
-                        <span className="font-mono font-semibold text-[#0EA5E9] dark:text-[#F472B6] truncate">
-                          {s.tag}
-                        </span>
-                        <span className="text-slate-500 dark:text-slate-400 truncate text-[10px] shrink-0 max-w-[45%]">
-                          {s.ko}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-slate-600 dark:text-slate-300 block">
-                    부정 프롬프트
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={negativePrompt}
-                    onChange={(e) => {
-                      const nextVal = e.target.value;
-                      setNegativePrompt(nextVal);
-                      persistCurrentModelPromptState({ negativePrompt: nextVal });
-                      void commitParamPatch({ negativePrompt: nextVal });
-                    }}
-                    className={`w-full p-2.5 text-xs ${inputSurfaceCls}`}
+                  <LanaPromptComposer
+                    externalPrompt={prompt}
+                    externalNegativePrompt={negativePrompt}
+                    externalPrefixId={promptPrefixId}
+                    externalPrefixText={promptPrefixText}
+                    syncVersion={promptSyncVersion}
+                    prefixPresets={prefixPresets}
+                    cardSurfaceCls={cardSurfaceCls}
+                    inputSurfaceCls={inputSurfaceCls}
+                    onDraftChange={handlePromptDraftChange}
+                    onCommitPromptField={handleCommitPromptField}
+                    onPersistPrefixPresets={persistPrefixPresets}
+                    onNoticeError={handlePromptNoticeError}
                   />
-                </div>
 
-                <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-2.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block">
-                      프롬프트 접두사
-                    </label>
-                    <span className="text-[10.5px] text-slate-400 dark:text-slate-500">
-                      선택한 칩이 프롬프트 앞에 자동 결합됩니다
-                    </span>
-                  </div>
-
-                  {/* 프리픽스 칩 선택·삭제 바 */}
-                  <div className="flex flex-wrap gap-1.5" data-testid="prefix-preset-bar">
-                    {prefixPresets.map((preset) => {
-                      const isActive =
-                        promptPrefixId === preset.id ||
-                        (promptPrefixText.trim() === preset.prefix.trim() &&
-                          (preset.prefix.trim() !== '' || promptPrefixId === preset.id));
-                      return (
-                        <div
-                          key={preset.id}
-                          className={`inline-flex items-center rounded-lg border text-[11px] transition-colors max-w-full ${
-                            isActive
-                              ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0284C7] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6] font-semibold'
-                              : 'border-slate-200/90 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              clearPendingPromptSave();
-                              setPromptPrefixId(preset.id);
-                              setPromptPrefixText(preset.prefix);
-                              persistCurrentModelPromptState({
-                                promptPrefixId: preset.id,
-                                promptPrefixText: preset.prefix,
-                              });
-                              void commitParamPatch({
-                                promptPrefixId: preset.id,
-                                promptPrefixText: preset.prefix,
-                              });
-                            }}
-                            className="h-7 px-2.5 text-left truncate max-w-[160px]"
-                            title={preset.prefix || '접두사 없음'}
-                          >
-                            {preset.label}
-                          </button>
-                          {prefixPresets.length > 1 && (
-                            <button
-                              type="button"
-                              title="접두사 프리셋 삭제"
-                              aria-label={`${preset.label} 접두사 프리셋 삭제`}
-                              onClick={() => {
-                                const nextList = deletePrefixPreset(prefixPresets, preset.id);
-                                persistPrefixPresets(nextList);
-                                if (promptPrefixId === preset.id) {
-                                  const nextId = promptPrefixText.trim() ? 'custom' : '';
-                                  setPromptPrefixId(nextId);
-                                  persistCurrentModelPromptState({ promptPrefixId: nextId });
-                                }
-                              }}
-                              className="h-7 w-6 shrink-0 flex items-center justify-center text-slate-400 hover:text-[#FB7185] transition-colors"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* 접두사 입력칸 + 바로 옆 접두사 저장·비우기 버튼 */}
-                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={promptPrefixText}
-                      placeholder="예: masterpiece, best quality — 비워 두면 접두사 없이 생성"
-                      onChange={(e) => {
-                        const nextVal = e.target.value;
-                        const matched = prefixPresets.find(
-                          (p) => p.prefix.trim() === nextVal.trim() && (nextVal.trim() !== '' || p.id === 'none')
-                        );
-                        const nextId = matched ? matched.id : nextVal.trim() ? 'custom' : '';
-                        setPromptPrefixText(nextVal);
-                        setPromptPrefixId(nextId);
-                        persistCurrentModelPromptState({
-                          promptPrefixId: nextId,
-                          promptPrefixText: nextVal,
-                        });
-                        schedulePrefixHostSave(nextId, nextVal);
-                      }}
-                      onBlur={() => {
-                        clearPendingPromptSave();
-                        const nextId = promptPrefixText.trim() ? promptPrefixId || 'custom' : '';
-                        persistCurrentModelPromptState({
-                          promptPrefixId: nextId,
-                          promptPrefixText,
-                        });
-                        void commitParamPatch({
-                          promptPrefixId: nextId,
-                          promptPrefixText,
-                        });
-                      }}
-                      className={`flex-1 min-w-[180px] h-8 px-2.5 text-xs font-mono ${inputSurfaceCls}`}
-                    />
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        data-testid="prefix-preset-add-toggle"
-                        onClick={() => {
-                          setPrefixPresetDraftLabel('');
-                          setPrefixPresetSaveOpen((prev) => !prev);
-                        }}
-                        className="h-8 px-2.5 rounded-lg bg-[#29B6F6]/14 hover:bg-[#29B6F6]/22 text-[#0284C7] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:text-[#F472B6] dark:border-[#F472B6]/30 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
-                      >
-                        <Plus className="w-3 h-3 shrink-0" />
-                        <span>접두사 저장</span>
-                      </button>
-                      {promptPrefixText.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            clearPendingPromptSave();
-                            setPromptPrefixId('');
-                            setPromptPrefixText('');
-                            persistCurrentModelPromptState({
-                              promptPrefixId: '',
-                              promptPrefixText: '',
-                            });
-                            void commitParamPatch({ promptPrefixId: '', promptPrefixText: '' });
-                          }}
-                          className="h-8 px-2.5 rounded-lg border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-white/[0.04] text-[11px] text-[var(--kora-text-muted)] hover:text-[#FB7185] hover:border-[#FB7185]/40 font-medium transition-colors whitespace-nowrap"
-                        >
-                          비우기
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {prefixPresetSaveOpen && (
-                    <div
-                      data-testid="prefix-preset-save-form"
-                      className="flex items-center gap-1.5 pt-2 border-t border-slate-200/70 dark:border-white/10"
-                    >
-                      <input
-                        type="text"
-                        value={prefixPresetDraftLabel}
-                        onChange={(e) => setPrefixPresetDraftLabel(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            const res = addPrefixPreset(
-                              prefixPresets,
-                              prefixPresetDraftLabel,
-                              promptPrefixText
-                            );
-                            if (res) {
-                              persistPrefixPresets(res.nextPresets);
-                              setPromptPrefixId(res.created.id);
-                              setPromptPrefixText(res.created.prefix);
-                              persistCurrentModelPromptState({
-                                promptPrefixId: res.created.id,
-                                promptPrefixText: res.created.prefix,
-                              });
-                              void commitParamPatch({
-                                promptPrefixId: res.created.id,
-                                promptPrefixText: res.created.prefix,
-                              });
-                              setPrefixPresetDraftLabel('');
-                              setPrefixPresetSaveOpen(false);
-                            }
-                          }
-                        }}
-                        placeholder="새 접두사 이름 (예: 실사 인물, 수채화)"
-                        className={`flex-1 min-w-0 h-8 px-2.5 text-xs ${inputSurfaceCls}`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const res = addPrefixPreset(
-                            prefixPresets,
-                            prefixPresetDraftLabel,
-                            promptPrefixText
-                          );
-                          if (!res) return;
-                          persistPrefixPresets(res.nextPresets);
-                          setPromptPrefixId(res.created.id);
-                          setPromptPrefixText(res.created.prefix);
-                          persistCurrentModelPromptState({
-                            promptPrefixId: res.created.id,
-                            promptPrefixText: res.created.prefix,
-                          });
-                          void commitParamPatch({
-                            promptPrefixId: res.created.id,
-                            promptPrefixText: res.created.prefix,
-                          });
-                          setPrefixPresetDraftLabel('');
-                          setPrefixPresetSaveOpen(false);
-                        }}
-                        className="h-8 px-3 rounded-lg bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-semibold shrink-0"
-                      >
-                        저장
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPrefixPresetSaveOpen(false)}
-                        className="h-8 w-8 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 flex items-center justify-center shrink-0"
-                        aria-label="취소"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              {/* Resolution, Sampler, Steps, CFG, Seed */}
-              <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
-                <div className="flex items-center justify-between gap-2 min-w-0">
-                  <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
-                    해상도 · 샘플링 설정
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="image-restore-defaults-btn"
-                    onClick={() => void handleRestoreImageDefaults()}
-                    className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
-                  >
-                    <RotateCcw className="w-3 h-3 shrink-0" />
-                    <span>기본값 복원</span>
-                  </button>
-                </div>
-                <div className="grid grid-cols-5 gap-1.5">
-                  {ASPECT_RATIO_PRESETS.map((r) => {
-                    const active = aspectRatio === r.id;
-                    return (
-                      <button
-                        key={r.id}
-                        type="button"
-                        onClick={() => handleSelectAspectRatio(r.id)}
-                        className={`h-8 w-full rounded-xl text-[11px] font-semibold border flex items-center justify-center transition-colors ${
-                          active
-                            ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
-                            : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        {r.label}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-                  <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">가로</label>
-                    <NumericInput
-                      min={LANA_MIN_DIM}
-                      max={LANA_MAX_DIM}
-                      roundMultiple={SD_DIM_STEP}
-                      fallbackOnEmpty={512}
-                      commitOnBlurOnly
-                      commitRef={widthCommitRef}
-                      ariaLabel="가로"
-                      value={width}
-                      onChange={handleCommitWidth}
-                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">세로</label>
-                    <NumericInput
-                      min={LANA_MIN_DIM}
-                      max={LANA_MAX_DIM}
-                      roundMultiple={SD_DIM_STEP}
-                      fallbackOnEmpty={512}
-                      commitOnBlurOnly
-                      commitRef={heightCommitRef}
-                      ariaLabel="세로"
-                      value={height}
-                      onChange={handleCommitHeight}
-                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스텝</label>
-                    <NumericInput
-                      min={1}
-                      max={150}
-                      fallbackOnEmpty={20}
-                      commitOnBlurOnly
-                      commitRef={stepsCommitRef}
-                      ariaLabel="스텝"
-                      value={steps}
-                      onChange={(next) => {
-                        setSteps(next);
-                        void commitParamPatch({ steps: next });
-                      }}
-                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">CFG Scale</label>
-                    <NumericInput
-                      min={1}
-                      max={30}
-                      allowFloat
-                      fallbackOnEmpty={1}
-                      commitOnBlurOnly
-                      commitRef={cfgCommitRef}
-                      ariaLabel="CFG Scale"
-                      value={cfgScale}
-                      onChange={(next) => {
-                        setCfgScale(next);
-                        void commitParamPatch({ cfgScale: next });
-                      }}
-                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                  <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">샘플러</label>
-                    <select
-                      value={sampler}
-                      onChange={(e) => {
-                        setSampler(e.target.value);
-                        void commitParamPatch({ sampler: e.target.value });
-                      }}
-                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
-                    >
-                      {samplerOptions.map((s) => (
-                        <option key={s.value} value={s.value}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스케줄러</label>
-                    <select
-                      value={scheduler}
-                      onChange={(e) => {
-                        setScheduler(e.target.value);
-                        void commitParamPatch({ scheduler: e.target.value });
-                      }}
-                      className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
-                    >
-                      {schedulerOptions.map((s) => (
-                        <option key={s.value} value={s.value}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">시드</label>
-                    <div className="flex items-center gap-1">
-                      <NumericInput
-                        allowMinusOne
-                        min={-1}
-                        fallbackOnEmpty={-1}
-                        commitOnBlurOnly
-                        commitRef={seedCommitRef}
-                        placeholder="-1 랜덤"
-                        ariaLabel="시드"
-                        value={seed}
-                        onChange={(next) => {
-                          setSeed(next);
-                          void commitParamPatch({ seed: next });
-                        }}
-                        className={`flex-1 min-w-0 h-9 px-2.5 font-mono ${inputSurfaceCls}`}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSeed(-1);
-                          void commitParamPatch({ seed: -1 });
-                        }}
-                        className="h-9 w-9 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center justify-center shrink-0 transition-colors"
-                        title="랜덤 시드"
-                      >
-                        <Dices className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6]" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Auto Upscale Toggle + x2 / x4 Scale Selector */}
-                <div
-                  data-testid="generate-auto-upscale-box"
-                  className="rounded-xl border border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] px-3 py-2.5 space-y-1.5 min-w-0"
-                >
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <Sparkles className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-                      <span className="text-xs font-bold truncate">Auto Upscale</span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {autoUpscale && (
-                        <div
-                          data-testid="generate-upscale-scale-group"
-                          className="inline-flex rounded-xl p-0.5 bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200/80 dark:border-white/10"
-                        >
-                          {([2, 4] as const).map((sc) => {
-                            const active = autoUpscaleScale === sc;
-                            return (
-                              <button
-                                key={sc}
-                                type="button"
-                                data-testid={`generate-upscale-x${sc}`}
-                                aria-pressed={active}
-                                onClick={() => {
-                                  setAutoUpscaleScale(sc);
-                                  void commitParamPatch({ autoUpscaleScale: sc });
-                                }}
-                                className={`h-6 px-2.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
-                                  active
-                                    ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
-                                    : 'text-slate-600 dark:text-slate-300'
-                                }`}
-                              >
-                                ×{sc}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        role="switch"
-                        data-testid="generate-auto-upscale-toggle"
-                        aria-checked={autoUpscale}
-                        aria-label="Auto Upscale"
-                        onClick={() => {
-                          const next = !autoUpscale;
-                          setAutoUpscale(next);
-                          void commitParamPatch({ autoUpscale: next });
-                        }}
-                        className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
-                          autoUpscale
-                            ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
-                            : 'bg-slate-300 dark:bg-white/20'
-                        }`}
-                      >
-                        <div
-                          className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
-                            autoUpscale ? 'translate-x-5' : 'translate-x-0'
-                          }`}
-                        />
-                      </button>
-                    </div>
-                  </div>
-                  {autoUpscale && (
-                    <p
-                      data-testid="generate-auto-upscale-summary"
-                      className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
-                    >
-                      {activeUpscalerSummary}
-                    </p>
-                  )}
-                </div>
-
-                {/* img2img Reference Image Picker */}
-                <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void window.rona?.gallery
-                        .pick({ title: 'img2img 원본 이미지 선택' })
-                        .then((picked) => {
-                          if (picked?.dataUrl) setInitImage(picked.dataUrl);
-                        })
-                    }
-                    className="h-8 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center gap-1.5 font-semibold transition-colors"
-                  >
-                    <ImageIcon className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
-                    <span>{initImage ? 'img2img 이미지 변경' : 'img2img 참조 이미지 선택'}</span>
-                  </button>
-                  {initImage && (
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">Denoise {denoise}</span>
-                      <input
-                        type="range"
-                        min={0.1}
-                        max={1}
-                        step={0.05}
-                        value={denoise}
-                        style={buildSliderProgressStyle(denoise, 0.1, 1)}
-                        onChange={(e) => setDenoise(Number(e.target.value))}
-                        className="lana-range-slider w-24"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setInitImage('')}
-                        className="text-[#FB7185] text-[11px] font-semibold hover:underline"
-                      >
-                        해제
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </section>
+                  {/* Resolution, Sampler, Steps, CFG, Seed */}
+                  <LanaSamplingCard
+                    cardSurfaceCls={cardSurfaceCls}
+                    inputSurfaceCls={inputSurfaceCls}
+                    minDim={LANA_MIN_DIM}
+                    maxDim={LANA_MAX_DIM}
+                    aspectRatio={aspectRatio}
+                    width={width}
+                    height={height}
+                    steps={steps}
+                    cfgScale={cfgScale}
+                    sampler={sampler}
+                    scheduler={scheduler}
+                    seed={seed}
+                    samplerOptions={samplerOptions}
+                    schedulerOptions={schedulerOptions}
+                    autoUpscale={autoUpscale}
+                    autoUpscaleScale={autoUpscaleScale}
+                    activeUpscalerSummary={activeUpscalerSummary}
+                    initImage={initImage}
+                    denoise={denoise}
+                    widthCommitRef={widthCommitRef}
+                    heightCommitRef={heightCommitRef}
+                    stepsCommitRef={stepsCommitRef}
+                    cfgCommitRef={cfgCommitRef}
+                    seedCommitRef={seedCommitRef}
+                    onRestoreDefaults={handleRestoreImageDefaults}
+                    onSelectAspectRatio={handleSelectAspectRatio}
+                    onCommitWidth={handleCommitWidth}
+                    onCommitHeight={handleCommitHeight}
+                    onChangeSteps={handleChangeSteps}
+                    onChangeCfgScale={handleChangeCfgScale}
+                    onChangeSampler={handleChangeSampler}
+                    onChangeScheduler={handleChangeScheduler}
+                    onChangeSeed={handleChangeSeed}
+                    onChangeAutoUpscale={handleChangeAutoUpscale}
+                    onChangeAutoUpscaleScale={handleChangeAutoUpscaleScale}
+                    onPickInitImage={handlePickInitImage}
+                    onChangeDenoise={setDenoise}
+                    onClearInitImage={handleClearInitImage}
+                  />
                 </>
               )}
             </div>
@@ -6410,99 +6203,17 @@ export const App: React.FC = () => {
         {/* ==================== TAB 2: PRESETS & LORA ==================== */}
         {tab === 'presets_lora' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Quality / Style Prompt Presets */}
-            <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
-              <div>
-                <h2 className="text-sm font-bold">프롬프트 프리셋</h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  화풍·품질 선행 태그와 부정 프롬프트를 원탭으로 적용하거나 저장합니다.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newPresetName}
-                  onChange={(e) => setNewPresetName(e.target.value)}
-                  placeholder="현재 프롬프트를 새 프리셋으로 저장..."
-                  className={`flex-1 min-w-0 h-9 px-3 text-xs ${inputSurfaceCls}`}
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!newPresetName.trim()) return;
-                    const created: PromptPreset = {
-                      id: `preset-${Date.now()}`,
-                      name: newPresetName.trim(),
-                      prefix: prompt,
-                      negative: negativePrompt,
-                    };
-                    const next = [...presets, created];
-                    setPresets(next);
-                    setNewPresetName('');
-                    void window.rona?.storage.set('lana_presets_v1', next);
-                  }}
-                  className="h-9 px-3.5 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-semibold flex items-center gap-1 shrink-0 transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>저장</span>
-                </button>
-              </div>
-
-              <div className="space-y-2">
-                {presets.map((p) => (
-                  <div
-                    key={p.id}
-                    className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] p-3 space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold">{p.name}</span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const nextNeg = p.negative || negativePrompt;
-                            setPromptPrefixId(p.id);
-                            setPromptPrefixText(p.prefix);
-                            if (p.negative) setNegativePrompt(p.negative);
-                            persistCurrentModelPromptState({
-                              promptPrefixId: p.id,
-                              promptPrefixText: p.prefix,
-                              negativePrompt: nextNeg,
-                            });
-                            void commitParamPatch({
-                              promptPrefixId: p.id,
-                              promptPrefixText: p.prefix,
-                              negativePrompt: nextNeg,
-                            });
-                            setTab('generate');
-                          }}
-                          className="h-7 px-2.5 rounded-lg bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[11px] font-semibold transition-colors"
-                        >
-                          적용
-                        </button>
-                        {!p.builtin && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const next = presets.filter((x) => x.id !== p.id);
-                              setPresets(next);
-                              void window.rona?.storage.set('lana_presets_v1', next);
-                            }}
-                            className="h-7 w-7 rounded-lg text-slate-400 hover:text-[#FB7185] flex items-center justify-center"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 line-clamp-2">
-                      {p.prefix}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </section>
+            {/* Quality / Style Prompt Presets (Lazy + React.memo) */}
+            <Suspense fallback={<section className={`${cardSurfaceCls} p-4 h-40 shadow-sm`} />}>
+              <LazyLanaPromptPresetsCard
+                presets={presets}
+                cardSurfaceCls={cardSurfaceCls}
+                inputSurfaceCls={inputSurfaceCls}
+                onSavePreset={handleSavePromptPreset}
+                onApplyPreset={handleApplyPromptPreset}
+                onDeletePreset={handleDeletePromptPreset}
+              />
+            </Suspense>
 
             {/* LoRA Stack Manager (Model Hub + Add Picker, Unlimited Weights, Long-Press Reorder) */}
             <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
@@ -6567,22 +6278,7 @@ export const App: React.FC = () => {
                       className={`w-full h-8 px-2.5 text-[11px] ${inputSurfaceCls}`}
                     />
                     <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
-                      {vaultLoras.filter((lf) => {
-                        const q = loraPickerSearch.trim().toLowerCase();
-                        if (!q) return true;
-                        const ref = { name: stripModelFileExtension(lf.name), path: lf.path, fileName: lf.name };
-                        const hm = resolveLoraMetadata(ref, studio?.loraMetadata, loraExtMetaMap);
-                        const dn = resolveLoraDisplayName(ref, hm, activeLoras, lf.displayName);
-                        const vt =
-                          normalizeModelVariantTag(hm?.modelVariant || lf.modelVariant) ||
-                          inferModelVariantTag({
-                            baseModel: hm?.baseModel,
-                            name: ref.name,
-                            filePath: lf.path,
-                            fileName: lf.name,
-                          });
-                        return `${dn} ${lf.name} ${lf.path} ${hm?.baseModel || ''} ${vt || ''}`.toLowerCase().includes(q);
-                      }).map((lf) => {
+                      {filteredVaultLoras.map((lf) => {
                         const fallbackName = stripModelFileExtension(lf.name);
                         const fMeta = resolveLoraMetadata(
                           { name: fallbackName, path: lf.path, fileName: lf.name },
@@ -7037,9 +6733,20 @@ export const App: React.FC = () => {
                                 {triggers.length > 0 && (
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      setPrompt((cur) => insertAllPromptTriggers(cur, triggers))
-                                    }
+                                    onClick={() => {
+                                      const nextPrompt = insertAllPromptTriggers(
+                                        latestPromptValuesRef.current.prompt,
+                                        triggers
+                                      );
+                                      latestPromptValuesRef.current = {
+                                        ...latestPromptValuesRef.current,
+                                        prompt: nextPrompt,
+                                      };
+                                      setPrompt(nextPrompt);
+                                      setPromptSyncVersion((v) => v + 1);
+                                      persistCurrentModelPromptState({ prompt: nextPrompt });
+                                      schedulePromptSave(nextPrompt);
+                                    }}
                                     className="h-6 px-2 rounded-lg border border-[#29B6F6]/40 dark:border-[#F472B6]/40 text-[10px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:bg-[#29B6F6]/10 dark:hover:bg-[#F472B6]/10 transition-colors"
                                   >
                                     전체 삽입
@@ -7079,9 +6786,20 @@ export const App: React.FC = () => {
                                     <button
                                       key={tw}
                                       type="button"
-                                      onClick={() =>
-                                        setPrompt((cur) => togglePromptTrigger(cur, tw))
-                                      }
+                                      onClick={() => {
+                                        const nextPrompt = togglePromptTrigger(
+                                          latestPromptValuesRef.current.prompt,
+                                          tw
+                                        );
+                                        latestPromptValuesRef.current = {
+                                          ...latestPromptValuesRef.current,
+                                          prompt: nextPrompt,
+                                        };
+                                        setPrompt(nextPrompt);
+                                        setPromptSyncVersion((v) => v + 1);
+                                        persistCurrentModelPromptState({ prompt: nextPrompt });
+                                        schedulePromptSave(nextPrompt);
+                                      }}
                                       className={`px-2 py-0.5 rounded-lg text-[10.5px] font-mono border transition-colors ${
                                         active
                                           ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714] font-semibold'
@@ -7874,20 +7592,7 @@ export const App: React.FC = () => {
                 placeholder="모델 표시명 · 원본 파일명 검색..."
                 className={`w-full h-9 px-3 text-xs ${inputSurfaceCls}`}
               />
-              {(studio?.models || []).filter((m) => {
-                const q = modelPickerSearch.trim().toLowerCase();
-                if (!q) return true;
-                const mv =
-                  normalizeModelVariantTag(m.modelVariant) ||
-                  inferModelVariantTag({
-                    name: m.name,
-                    filePath: m.ditModelPath || m.checkpointPath,
-                    tags: m.tags,
-                  });
-                return `${m.name} ${mv || ''} ${(m.tags || []).join(' ')} ${m.originalFileName || ''} ${m.checkpointPath || ''} ${m.ditModelPath || ''}`
-                  .toLowerCase()
-                  .includes(q);
-              }).map((m) => {
+              {filteredLocalModels.map((m) => {
                 const isSel = m.id === selectedModel?.id && studio?.imageBackend === 'sd';
                 const mVariant =
                   normalizeModelVariantTag(m.modelVariant) ||

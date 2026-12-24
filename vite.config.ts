@@ -8,6 +8,7 @@ export default defineConfig({
   build: {
     outDir: 'dist',
     emptyOutDir: true,
+    sourcemap: false,
     assetsInlineLimit: 65536,
     cssCodeSplit: false,
     rollupOptions: {
