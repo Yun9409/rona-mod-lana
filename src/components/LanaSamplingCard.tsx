@@ -472,6 +472,13 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
           )}
         </div>
 
+        <p
+          data-testid="generate-hires-upscale-exclusive-note"
+          className="text-[11px] text-slate-500 dark:text-slate-400 px-1"
+        >
+          Hires.fix와 Auto Upscale은 중복 확대를 막기 위해 하나만 켜집니다.
+        </p>
+
         {/* img2img Reference Image Picker */}
         <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">
           <button

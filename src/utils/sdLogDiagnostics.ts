@@ -131,6 +131,11 @@ export function resolvePreviewAspectRatio(
 }
 
 export interface SdLogProgressLike {
+  phase?: string;
+  step?: number;
+  totalSteps?: number;
+  percent?: number;
+  previewDataUrl?: string;
   stage?: string;
   stageElapsedMs?: number;
   elapsedMs?: number;
@@ -161,6 +166,570 @@ export interface SdLogSnapLike {
   upscaleMs?: number;
   lastLogAgeMs?: number;
   lastPollHttpStatus?: number;
+  fullLogs?: string;
+  recentLogs?: string;
+  logTail?: string;
+}
+
+const SD_RUN_START_LINE_RE = /generate_image|generating\s+image\s*:/i;
+const TENSOR_LOADING_SPEED_RE = /(?:\d\s*|[(\s-])(?:K|M|G|T)?B\s*\/\s*s(?![A-Za-z])/i;
+const TENSOR_LOADING_HINT_RE = /loading\s+tensors|model\s+tensors|loading\s+model\s+from/i;
+const STEP_RATIO_RE = /(\d+)\s*\/\s*(\d+)/;
+const VAE_TAKING_SEC_RE = /decode_first_stage\s+completed,\s*taking\s*([\d.]+)\s*s/i;
+const VAE_KV_MS_RE = /\bVAE\s*=\s*([\d.]+)\s*ms\b/i;
+
+/**
+ * Slice cumulative sd-server ring buffer logs strictly after the LAST
+ * `generate_image` or `generating image:` line so previous run step counts
+ * (e.g. 51/54, 54/54) can never contaminate the current generation.
+ */
+export function sliceSdServerCurrentRunLogs(rawLogs?: string | null): string {
+  if (!rawLogs || typeof rawLogs !== 'string') return '';
+  const lines = rawLogs.split(/\r?\n/);
+  let lastStartIdx = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    if (SD_RUN_START_LINE_RE.test(lines[i])) {
+      lastStartIdx = i;
+    }
+  }
+  if (lastStartIdx < 0) {
+    return rawLogs;
+  }
+  return lines.slice(lastStartIdx).join('\n');
+}
+
+/**
+ * Returns true if the text is a tensor/weight loading progress bar
+ * (e.g. `426/426 - 2.63GB/s`, `120/426 - 850 MB/s`) that must NEVER be
+ * parsed as DiT or Hires.fix sampling steps.
+ */
+export function isTensorLoadingProgressLine(text?: string | null): boolean {
+  if (!text || typeof text !== 'string') return false;
+  return TENSOR_LOADING_SPEED_RE.test(text) || TENSOR_LOADING_HINT_RE.test(text);
+}
+
+export interface ParsedSdLogProgress {
+  step: number;
+  total: number;
+  stage: 'dit' | 'hires' | null;
+  vaeMs: number;
+}
+
+/**
+ * Parse sampling step progress and completed VAE timing from sd-server logs.
+ * Strictly slices after the last `generate_image` / `generating image:` line,
+ * excludes MB/s & GB/s tensor-loading bars, and clamps current <= total.
+ */
+export function parseSdLogProgressFromRingBuffer(
+  rawLogs?: string | null,
+  options?: { expectedTotal?: number }
+): ParsedSdLogProgress {
+  const scoped = sliceSdServerCurrentRunLogs(rawLogs);
+  if (!scoped) {
+    return { step: 0, total: 0, stage: null, vaeMs: 0 };
+  }
+  const lines = scoped.split(/\r?\n/);
+  let inHires = false;
+  let lastStep = 0;
+  let lastTotal = 0;
+  let lastStage: 'dit' | 'hires' | null = null;
+  let vaeMs = 0;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const vaeSecMatch = line.match(VAE_TAKING_SEC_RE);
+    if (vaeSecMatch) {
+      const sec = Number(vaeSecMatch[1]);
+      if (Number.isFinite(sec) && sec > 0) {
+        vaeMs = Math.max(vaeMs, Math.round(sec * 1000));
+      }
+    }
+    const vaeKvMatch = line.match(VAE_KV_MS_RE);
+    if (vaeKvMatch) {
+      const ms = Number(vaeKvMatch[1]);
+      if (Number.isFinite(ms) && ms > 0) {
+        vaeMs = Math.max(vaeMs, Math.round(ms));
+      }
+    }
+
+    if (isTensorLoadingProgressLine(line)) {
+      continue;
+    }
+
+    if (
+      /hires[._\s-]?fix|2nd\s+pass|second\s+pass|hires\s+pass|hires\s+sampling/i.test(line)
+    ) {
+      inHires = true;
+      lastStep = 0;
+      lastTotal = 0;
+      lastStage = 'hires';
+      continue;
+    }
+
+    if (/\b(?:vae|tile|tiling)\b/i.test(line)) {
+      continue;
+    }
+
+    const m = line.match(STEP_RATIO_RE);
+    if (!m) continue;
+    const rawCur = Number(m[1]);
+    const rawTot = Number(m[2]);
+    if (!Number.isFinite(rawCur) || !Number.isFinite(rawTot) || rawTot <= 0 || rawTot > 250) {
+      continue;
+    }
+    if (
+      typeof options?.expectedTotal === 'number' &&
+      options.expectedTotal > 0 &&
+      !inHires &&
+      rawTot > Math.max(60, options.expectedTotal * 4) &&
+      !/s\/it|it\/s|step|sampling|denois/i.test(line)
+    ) {
+      continue;
+    }
+    const clampedCur = Math.min(Math.max(0, Math.round(rawCur)), Math.round(rawTot));
+    lastStep = clampedCur;
+    lastTotal = Math.round(rawTot);
+    lastStage = inHires ? 'hires' : 'dit';
+  }
+
+  return {
+    step: lastStep,
+    total: lastTotal,
+    stage: lastStage,
+    vaeMs,
+  };
+}
+
+export interface EnhancementToggleState {
+  hiresFixEnabled: boolean;
+  autoUpscale: boolean;
+}
+
+export function normalizeMutuallyExclusiveEnhancement(
+  hiresFixEnabled: boolean,
+  autoUpscale: boolean
+): EnhancementToggleState {
+  if (hiresFixEnabled && autoUpscale) {
+    return { hiresFixEnabled: true, autoUpscale: false };
+  }
+  return { hiresFixEnabled: Boolean(hiresFixEnabled), autoUpscale: Boolean(autoUpscale) };
+}
+
+export function resolveExclusiveEnhancementToggle(
+  target: 'hires' | 'upscale',
+  nextEnabled: boolean,
+  current: EnhancementToggleState
+): EnhancementToggleState & { turnedOffOther: boolean; notice: string | null } {
+  if (target === 'hires') {
+    const turnedOffOther = Boolean(nextEnabled && current.autoUpscale);
+    return {
+      hiresFixEnabled: nextEnabled,
+      autoUpscale: nextEnabled ? false : current.autoUpscale,
+      turnedOffOther,
+      notice: turnedOffOther
+        ? 'Hires.fix를 켜서 Auto Upscale을 자동으로 껐습니다.'
+        : null,
+    };
+  }
+  const turnedOffOther = Boolean(nextEnabled && current.hiresFixEnabled);
+  return {
+    hiresFixEnabled: nextEnabled ? false : current.hiresFixEnabled,
+    autoUpscale: nextEnabled,
+    turnedOffOther,
+    notice: turnedOffOther
+      ? 'Auto Upscale을 켜서 Hires.fix를 자동으로 껐습니다.'
+      : null,
+  };
+}
+
+export interface LanaProgressPresentation {
+  phaseLabel: string;
+  stageBadge: string;
+  percent: number;
+  stageKey: 'prep' | 'te' | 'dit' | 'hires' | 'vae' | 'upscale' | 'done';
+  step: number;
+  totalSteps: number;
+}
+
+function sanitizeClampedPhaseRatio(
+  rawPhase: string,
+  clampedStep: number,
+  totalSteps: number
+): string {
+  if (!rawPhase || totalSteps <= 0) return rawPhase;
+  return rawPhase.replace(STEP_RATIO_RE, (_full, rawA: string, rawB: string) => {
+    const a = Number(rawA);
+    const b = Number(rawB);
+    if (Number.isFinite(a) && Number.isFinite(b) && b > 0 && a > b) {
+      return `${Math.min(clampedStep, b)}/${b}`;
+    }
+    return `${rawA}/${rawB}`;
+  });
+}
+
+function computeBoundedStepPercent(
+  clampedStep: number,
+  total: number,
+  rangeStart: number,
+  rangeEnd: number,
+  rawPct?: number
+): number {
+  const span = rangeEnd - rangeStart;
+  const safeTotal = Math.max(1, total);
+  const stepFloor = rangeStart + Math.round((clampedStep / safeTotal) * span);
+  const nextStepCeil =
+    clampedStep >= safeTotal
+      ? rangeEnd
+      : Math.max(
+          stepFloor,
+          rangeStart + Math.round(((clampedStep + 0.85) / safeTotal) * span)
+        );
+  if (
+    typeof rawPct === 'number' &&
+    Number.isFinite(rawPct) &&
+    rawPct >= stepFloor &&
+    rawPct <= nextStepCeil
+  ) {
+    return Math.min(rangeEnd, Math.max(rangeStart, Math.round(rawPct)));
+  }
+  return Math.min(rangeEnd, Math.max(rangeStart, stepFloor));
+}
+
+/**
+ * Resolve progress bar label, stage badge, and monotonic percentage.
+ * - Excludes MB/s & GB/s tensor-loading bars from step parsing.
+ * - Clamps current <= total always (prevents DiT 426/4 and 85% jumps).
+ * - When Hires.fix is enabled, separates stages into:
+ *   TE (0~10%) -> DiT (10~45%) -> Hires.fix (45~90%) -> VAE (90~100%).
+ * - Respects highWaterPercent (caller resets to 0 on each new generation start).
+ */
+export function resolveLanaProgressPresentation(
+  progress: SdLogProgressLike | null,
+  startedAt: number | null,
+  options?: {
+    hiresFixEnabled?: boolean;
+    highWaterPercent?: number;
+    rawLogs?: string | null;
+    expectedSteps?: number;
+  }
+): LanaProgressPresentation {
+  const highWaterFloor =
+    typeof options?.highWaterPercent === 'number' && Number.isFinite(options.highWaterPercent)
+      ? Math.min(99, Math.max(0, Math.round(options.highWaterPercent)))
+      : 0;
+  const applyHighWater = (pct: number, allowHundred = false): number => {
+    const cap = allowHundred ? 100 : 99;
+    const bounded = Math.min(cap, Math.max(0, Math.round(pct)));
+    if (allowHundred && bounded >= 100) return 100;
+    return Math.min(cap, Math.max(highWaterFloor, bounded));
+  };
+
+  if (!progress) {
+    return {
+      phaseLabel: 'SD 엔진 준비 중...',
+      stageBadge: '엔진 준비',
+      percent: highWaterFloor,
+      stageKey: 'prep',
+      step: 0,
+      totalSteps: 0,
+    };
+  }
+
+  const rawPhase = (progress.phase || '').trim();
+  const stageName = (progress.stage || '').trim().toLowerCase();
+  const isTensorSpeedPhase = isTensorLoadingProgressLine(rawPhase);
+  const elapsedSec =
+    typeof progress.elapsedMs === 'number' && progress.elapsedMs > 0
+      ? progress.elapsedMs / 1000
+      : startedAt !== null
+        ? Math.max(0, (Date.now() - startedAt) / 1000)
+        : 0;
+  const rawPct =
+    typeof progress.percent === 'number' && Number.isFinite(progress.percent)
+      ? progress.percent
+      : undefined;
+
+  const logParsed = options?.rawLogs
+    ? parseSdLogProgressFromRingBuffer(options.rawLogs, {
+        expectedTotal: options.expectedSteps,
+      })
+    : { step: 0, total: 0, stage: null, vaeMs: 0 };
+
+  const isHiresStage =
+    !isTensorSpeedPhase &&
+    (stageName === 'hires_fix' ||
+      stageName === 'hires' ||
+      /Hires\.fix/i.test(rawPhase) ||
+      logParsed.stage === 'hires');
+  const hiresMode = Boolean(options?.hiresFixEnabled || isHiresStage);
+
+  const isDoneStage = stageName === 'done' || (!isTensorSpeedPhase && rawPct === 100 && !isHiresStage);
+  const isUpscaleStage =
+    !isTensorSpeedPhase &&
+    !isHiresStage &&
+    (stageName === 'upscale' ||
+      stageName === 'upscaling' ||
+      /업스케일|upscal/i.test(rawPhase));
+  const isVaeStage =
+    !isTensorSpeedPhase &&
+    !isHiresStage &&
+    !isUpscaleStage &&
+    (stageName === 'vae_decode' ||
+      stageName === 'tiling' ||
+      stageName === 'encoding' ||
+      /vae|타일|png|이미지 복원/i.test(rawPhase));
+  const isTeStage =
+    !isTensorSpeedPhase &&
+    !isHiresStage &&
+    !isVaeStage &&
+    !isUpscaleStage &&
+    (stageName === 'conditioning' ||
+      /TE 인코딩|텍스트 인코더|프롬프트 인코딩|참조 이미지 조건|conditioning/i.test(rawPhase));
+  const isPrepStage =
+    isTensorSpeedPhase ||
+    stageName === 'loading' ||
+    stageName === 'preparing' ||
+    stageName === 'queued' ||
+    stageName === 'waiting' ||
+    /LLM\s*종료|이미지\s*모델\s*로드|SD 엔진 준비|모델 가중치/i.test(rawPhase);
+
+  const canParseStepsFromPhase =
+    !isTensorSpeedPhase && !isTeStage && !isVaeStage && !isUpscaleStage && !isPrepStage;
+  const rawStepMatch = canParseStepsFromPhase ? rawPhase.match(STEP_RATIO_RE) : null;
+  const parsedStepFromPhase = rawStepMatch ? Number(rawStepMatch[1]) : 0;
+  const parsedTotalFromPhase = rawStepMatch ? Number(rawStepMatch[2]) : 0;
+
+  const effectiveTotalSteps =
+    typeof progress.totalSteps === 'number' && progress.totalSteps > 0
+      ? Math.round(progress.totalSteps)
+      : parsedTotalFromPhase > 0 && parsedTotalFromPhase <= 250
+        ? Math.round(parsedTotalFromPhase)
+        : logParsed.total > 0
+          ? logParsed.total
+          : 0;
+
+  const rawCandidateStep = isTensorSpeedPhase
+    ? 0
+    : typeof progress.step === 'number' && progress.step > 0
+      ? Math.round(progress.step)
+      : parsedStepFromPhase > 0
+        ? Math.round(parsedStepFromPhase)
+        : logParsed.step > 0
+          ? logParsed.step
+          : typeof progress.step === 'number'
+            ? Math.max(0, Math.round(progress.step))
+            : 0;
+
+  const effectiveStep =
+    effectiveTotalSteps > 0
+      ? Math.min(Math.max(0, rawCandidateStep), effectiveTotalSteps)
+      : Math.max(0, rawCandidateStep);
+  const hasSteps = effectiveTotalSteps > 0;
+
+  if (isDoneStage) {
+    return {
+      phaseLabel: rawPhase || '이미지 생성 완료',
+      stageBadge: '완료',
+      percent: 100,
+      stageKey: 'done',
+      step: effectiveStep,
+      totalSteps: effectiveTotalSteps,
+    };
+  }
+
+  if (isTensorSpeedPhase) {
+    const loadPct = hiresMode
+      ? Math.min(4, Math.max(0, rawPct !== undefined ? Math.round(rawPct * 0.04) : 2))
+      : Math.min(8, Math.max(0, rawPct !== undefined ? Math.min(8, rawPct) : 4));
+    return {
+      phaseLabel: '모델 가중치 로드 중...',
+      stageBadge: '모델 로드',
+      percent: applyHighWater(loadPct),
+      stageKey: 'prep',
+      step: 0,
+      totalSteps: effectiveTotalSteps,
+    };
+  }
+
+  if (/메모리\s*정리/.test(rawPhase)) {
+    return {
+      phaseLabel: rawPhase,
+      stageBadge: '메모리 정리',
+      percent: applyHighWater(rawPct ?? 97),
+      stageKey: 'vae',
+      step: effectiveStep,
+      totalSteps: effectiveTotalSteps,
+    };
+  }
+
+  // Hires.fix stage (45~90%)
+  if (isHiresStage) {
+    const cleanPhase = sanitizeClampedPhaseRatio(rawPhase, effectiveStep, effectiveTotalSteps);
+    if (/Hires\.fix\s*확대/i.test(cleanPhase) && effectiveStep === 0) {
+      return {
+        phaseLabel: cleanPhase,
+        stageBadge: 'Hires.fix 확대',
+        percent: applyHighWater(
+          rawPct !== undefined && rawPct >= 45 && rawPct <= 52 ? rawPct : 46
+        ),
+        stageKey: 'hires',
+        step: 0,
+        totalSteps: effectiveTotalSteps,
+      };
+    }
+    const hiresPct = hasSteps
+      ? computeBoundedStepPercent(effectiveStep, effectiveTotalSteps, 45, 90, rawPct)
+      : Math.min(90, Math.max(45, rawPct !== undefined && rawPct >= 45 && rawPct <= 90 ? rawPct : 55));
+    return {
+      phaseLabel:
+        cleanPhase ||
+        (hasSteps
+          ? `Hires.fix 2단계 디퓨전 중 (${effectiveStep}/${effectiveTotalSteps})`
+          : 'Hires.fix 2단계 디퓨전 중...'),
+      stageBadge: hasSteps ? `Hires.fix ${effectiveStep}/${effectiveTotalSteps}` : 'Hires.fix',
+      percent: applyHighWater(hiresPct),
+      stageKey: 'hires',
+      step: effectiveStep,
+      totalSteps: effectiveTotalSteps,
+    };
+  }
+
+  // VAE / Upscale stage (Hires mode: 90~100%, Single mode: 86~99%)
+  if (isVaeStage || isUpscaleStage) {
+    const vaeMin = hiresMode ? 90 : 86;
+    const tileMatch = rawPhase.match(STEP_RATIO_RE);
+    const tileCur = tileMatch ? Number(tileMatch[1]) : 0;
+    const tileTot = tileMatch ? Number(tileMatch[2]) : 0;
+    const clampedTileCur = tileTot > 0 ? Math.min(tileCur, tileTot) : 0;
+    const tileRatio = tileTot > 0 ? Math.min(1, clampedTileCur / tileTot) : null;
+    const vaeSpan = 99 - vaeMin;
+    const computedVaePct =
+      rawPct !== undefined && rawPct >= vaeMin && rawPct <= 100
+        ? rawPct
+        : tileRatio !== null
+          ? vaeMin + Math.round(tileRatio * vaeSpan)
+          : vaeMin + Math.min(vaeSpan, Math.round(vaeSpan * (1 - Math.exp(-elapsedSec / 16))));
+    const allowDone = rawPct === 100;
+    return {
+      phaseLabel:
+        rawPhase || (isUpscaleStage ? 'Auto Upscale 적용 중...' : 'VAE 디코딩 중 · 이미지 복원...'),
+      stageBadge: isUpscaleStage
+        ? 'Upscale'
+        : tileTot > 0
+          ? `VAE ${clampedTileCur}/${tileTot}`
+          : 'VAE 디코딩',
+      percent: applyHighWater(Math.max(vaeMin, computedVaePct), allowDone),
+      stageKey: isUpscaleStage ? 'upscale' : 'vae',
+      step: effectiveStep,
+      totalSteps: effectiveTotalSteps,
+    };
+  }
+
+  // TE stage (Hires mode: 0~10%, Single mode: 10~24%)
+  if (isTeStage) {
+    if (hiresMode) {
+      const tePct =
+        rawPct !== undefined && rawPct >= 0 && rawPct <= 10
+          ? rawPct
+          : Math.min(10, Math.max(2, 2 + Math.round(8 * (1 - Math.exp(-elapsedSec / 25)))));
+      return {
+        phaseLabel: rawPhase || 'TE 인코딩 중 · 텍스트 인코더 연산...',
+        stageBadge: 'TE 인코딩',
+        percent: applyHighWater(tePct),
+        stageKey: 'te',
+        step: 0,
+        totalSteps: effectiveTotalSteps,
+      };
+    }
+    const tePct =
+      rawPct !== undefined && rawPct >= 10 && rawPct <= 24
+        ? rawPct
+        : 10 + Math.min(14, Math.round(14 * (1 - Math.exp(-elapsedSec / 35))));
+    return {
+      phaseLabel: rawPhase || 'TE 인코딩 중 · 텍스트 인코더 연산...',
+      stageBadge: 'TE 인코딩',
+      percent: applyHighWater(tePct),
+      stageKey: 'te',
+      step: 0,
+      totalSteps: effectiveTotalSteps,
+    };
+  }
+
+  // DiT sampling stage (Hires mode: 10~45%, Single mode: 25~85%)
+  const isDitStage =
+    !isPrepStage &&
+    (stageName === 'sampling' ||
+      stageName === 'generating' ||
+      /샘플링|sampling/i.test(rawPhase) ||
+      (hasSteps && effectiveStep > 0) ||
+      Boolean(progress.previewDataUrl));
+
+  if (isDitStage) {
+    const cleanPhase = sanitizeClampedPhaseRatio(rawPhase, effectiveStep, effectiveTotalSteps);
+    const ditMin = hiresMode ? 10 : 25;
+    const ditMax = hiresMode ? 45 : 85;
+    const pct = hasSteps
+      ? computeBoundedStepPercent(effectiveStep, effectiveTotalSteps, ditMin, ditMax, rawPct)
+      : Math.min(
+          ditMax,
+          Math.max(ditMin, rawPct !== undefined && rawPct >= ditMin && rawPct <= ditMax ? rawPct : ditMin)
+        );
+    return {
+      phaseLabel:
+        cleanPhase ||
+        (hasSteps
+          ? `DiT 샘플링 중 (${effectiveStep}/${effectiveTotalSteps})`
+          : 'DiT 샘플링 중...'),
+      stageBadge: hasSteps ? `DiT ${effectiveStep}/${effectiveTotalSteps}` : 'DiT 샘플링',
+      percent: applyHighWater(pct),
+      stageKey: 'dit',
+      step: effectiveStep,
+      totalSteps: effectiveTotalSteps,
+    };
+  }
+
+  if (/LLM\s*종료/.test(rawPhase)) {
+    return {
+      phaseLabel: rawPhase,
+      stageBadge: 'LLM 종료',
+      percent: applyHighWater(hiresMode ? Math.min(4, rawPct ?? 3) : (rawPct ?? 6)),
+      stageKey: 'prep',
+      step: 0,
+      totalSteps: effectiveTotalSteps,
+    };
+  }
+  if (/이미지\s*모델\s*로드/.test(rawPhase)) {
+    return {
+      phaseLabel: rawPhase,
+      stageBadge: '모델 로드',
+      percent: applyHighWater(
+        rawPct === 0 ? 0 : hiresMode ? Math.min(5, rawPct ?? 4) : Math.min(9, rawPct ?? 6)
+      ),
+      stageKey: 'prep',
+      step: 0,
+      totalSteps: effectiveTotalSteps,
+    };
+  }
+
+  const prepCap = hiresMode ? 5 : 9;
+  const prepPct =
+    rawPct === 0
+      ? 0
+      : rawPct !== undefined && rawPct > 0 && rawPct < 100
+        ? Math.min(prepCap, rawPct)
+        : elapsedSec < 1
+          ? 0
+          : Math.min(prepCap, Math.floor(elapsedSec / 3));
+  return {
+    phaseLabel: rawPhase || 'SD 엔진 준비 중...',
+    stageBadge: '엔진 준비',
+    percent: applyHighWater(prepPct),
+    stageKey: 'prep',
+    step: 0,
+    totalSteps: effectiveTotalSteps,
+  };
 }
 
 export interface SdLogFrozenTimings {
@@ -361,32 +930,36 @@ export function resolveSdLogDiagnosticsView(input: {
   const snapHiresMs = readStageMetricMs(snap?.stageHiresMs, snap?.hiresMs);
   const progUpscaleMs = readStageMetricMs(prog?.stageUpscaleMs, prog?.upscaleMs);
   const snapUpscaleMs = readStageMetricMs(snap?.stageUpscaleMs, snap?.upscaleMs);
+  const snapRawLogs = snap?.fullLogs || snap?.recentLogs || snap?.logTail || '';
+  const logDerivedVaeMs =
+    input.runStatus === 'idle' ? 0 : parseSdLogProgressFromRingBuffer(snapRawLogs).vaeMs;
 
-  const rawTeMs = isRunning
-    ? prog?.stageTeMs || snap?.stageTeMs || 0
-    : input.runStatus === 'idle'
+  const rawTeMs =
+    input.runStatus === 'idle' && !isRunning
       ? 0
-      : frozen?.stageTeMs || prog?.stageTeMs || snap?.stageTeMs || 0;
-  const rawDitMs = isRunning
-    ? prog?.stageDitMs || snap?.stageDitMs || 0
-    : input.runStatus === 'idle'
+      : Math.max(frozen?.stageTeMs || 0, prog?.stageTeMs || 0, snap?.stageTeMs || 0);
+  const rawDitMs =
+    input.runStatus === 'idle' && !isRunning
       ? 0
-      : frozen?.stageDitMs || prog?.stageDitMs || snap?.stageDitMs || 0;
-  const rawHiresMs = isRunning
-    ? progHiresMs || snapHiresMs || 0
-    : input.runStatus === 'idle'
+      : Math.max(frozen?.stageDitMs || 0, prog?.stageDitMs || 0, snap?.stageDitMs || 0);
+  const rawHiresMs =
+    input.runStatus === 'idle' && !isRunning
       ? 0
-      : frozen?.stageHiresMs || progHiresMs || snapHiresMs || 0;
-  const rawVaeMs = isRunning
-    ? prog?.stageVaeMs || snap?.stageVaeMs || 0
-    : input.runStatus === 'idle'
+      : Math.max(frozen?.stageHiresMs || 0, progHiresMs, snapHiresMs);
+  // Preserve completed VAE duration even when Auto Upscale runs afterward and reports 0ms
+  const rawVaeMs =
+    input.runStatus === 'idle' && !isRunning
       ? 0
-      : frozen?.stageVaeMs || prog?.stageVaeMs || snap?.stageVaeMs || 0;
-  const rawUpscaleMs = isRunning
-    ? progUpscaleMs || snapUpscaleMs || 0
-    : input.runStatus === 'idle'
+      : Math.max(
+          frozen?.stageVaeMs || 0,
+          prog?.stageVaeMs || 0,
+          snap?.stageVaeMs || 0,
+          logDerivedVaeMs
+        );
+  const rawUpscaleMs =
+    input.runStatus === 'idle' && !isRunning
       ? 0
-      : frozen?.stageUpscaleMs || progUpscaleMs || snapUpscaleMs || 0;
+      : Math.max(frozen?.stageUpscaleMs || 0, progUpscaleMs, snapUpscaleMs);
 
   const clamped = isRunning
     ? {

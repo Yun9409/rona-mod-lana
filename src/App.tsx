@@ -93,6 +93,9 @@ import { LanaSamplingCard } from './components/LanaSamplingCard';
 import {
   generateBatchSeeds,
   normalizeHiresFixStepsInput,
+  normalizeMutuallyExclusiveEnhancement,
+  resolveExclusiveEnhancementToggle,
+  resolveLanaProgressPresentation,
   resolvePreviewAspectRatio,
   resolveSdLogDiagnosticsView,
   shouldPollSdLogsLive,
@@ -384,131 +387,6 @@ const LanaRibbonMark: React.FC<{ className?: string }> = ({ className = 'w-8 h-8
   />
 );
 
-function resolveLanaProgressPresentation(
-  progress: RonaImageProgress | null,
-  startedAt: number | null
-): {
-  phaseLabel: string;
-  stageBadge: string;
-  percent: number;
-} {
-  const rawPhase = (progress?.phase || '').trim();
-  const elapsedSec =
-    typeof progress?.elapsedMs === 'number' && progress.elapsedMs > 0
-      ? progress.elapsedMs / 1000
-      : startedAt !== null
-        ? Math.max(0, (Date.now() - startedAt) / 1000)
-        : 0;
-  const isTeStage = /TE 인코딩|텍스트 인코더|프롬프트 인코딩|참조 이미지 조건|conditioning/i.test(rawPhase);
-  const isVaeStage =
-    !isTeStage && /vae|타일|png|이미지 복원|업스케일/i.test(rawPhase);
-  const rawStepMatch = !isTeStage && !isVaeStage ? rawPhase.match(/(\d+)\s*\/\s*(\d+)/) : null;
-  const parsedStepFromPhase = rawStepMatch ? Number(rawStepMatch[1]) : 0;
-  const parsedTotalFromPhase = rawStepMatch ? Number(rawStepMatch[2]) : 0;
-  const effectiveStep =
-    typeof progress?.step === 'number' && progress.step > 0
-      ? progress.step
-      : parsedStepFromPhase > 0
-        ? parsedStepFromPhase
-        : typeof progress?.step === 'number'
-          ? progress.step
-          : 0;
-  const effectiveTotalSteps =
-    typeof progress?.totalSteps === 'number' && progress.totalSteps > 0
-      ? progress.totalSteps
-      : parsedTotalFromPhase;
-  const hasSteps = effectiveTotalSteps > 0 && effectiveStep >= 0;
-  const isDitStage =
-    !isTeStage &&
-    !isVaeStage &&
-    (/샘플링|sampling/i.test(rawPhase) || (hasSteps && effectiveStep > 0) || Boolean(progress?.previewDataUrl));
-
-  const rawPct = typeof progress?.percent === 'number' ? progress.percent : undefined;
-
-  if (/Hires\.fix\s*2단계/i.test(rawPhase)) {
-    return {
-      phaseLabel: rawPhase,
-      stageBadge: hasSteps ? `Hires ${effectiveStep}/${effectiveTotalSteps}` : 'Hires.fix 2단계',
-      percent: rawPct ?? 72,
-    };
-  }
-  if (/Hires\.fix\s*확대/i.test(rawPhase)) {
-    return { phaseLabel: rawPhase, stageBadge: 'Hires.fix 확대', percent: rawPct ?? 54 };
-  }
-  if (/LLM\s*종료/.test(rawPhase)) {
-    return { phaseLabel: rawPhase, stageBadge: 'LLM 종료', percent: rawPct ?? 6 };
-  }
-  if (/이미지\s*모델\s*로드/.test(rawPhase)) {
-    return { phaseLabel: rawPhase, stageBadge: '모델 로드', percent: rawPct ?? 14 };
-  }
-  if (/메모리\s*정리/.test(rawPhase)) {
-    return { phaseLabel: rawPhase, stageBadge: '메모리 정리', percent: rawPct ?? 97 };
-  }
-  if (!isDitStage && !isVaeStage && !isTeStage && /생성\s*중/.test(rawPhase)) {
-    return {
-      phaseLabel: rawPhase,
-      stageBadge: hasSteps ? `생성 ${effectiveStep}/${effectiveTotalSteps}` : '생성 중',
-      percent: rawPct ?? 45,
-    };
-  }
-
-  if (isVaeStage) {
-    const tileMatch = rawPhase.match(/(\d+)\s*\/\s*(\d+)/);
-    const tileRatio =
-      tileMatch && Number(tileMatch[2]) > 0
-        ? Math.min(1, Number(tileMatch[1]) / Number(tileMatch[2]))
-        : null;
-    const computedVaePct =
-      rawPct !== undefined && rawPct >= 85 && rawPct < 100
-        ? rawPct
-        : tileRatio !== null
-          ? 86 + Math.round(tileRatio * 12)
-          : 86 + Math.min(12, Math.round(12 * (1 - Math.exp(-elapsedSec / 18))));
-    return {
-      phaseLabel: rawPhase || 'VAE 디코딩 중 · 이미지 복원...',
-      stageBadge: tileMatch ? `VAE ${tileMatch[1]}/${tileMatch[2]}` : 'VAE 디코딩',
-      percent: Math.min(99, Math.max(86, computedVaePct)),
-    };
-  }
-
-  if (isDitStage) {
-    const step = effectiveStep;
-    const total = Math.max(1, effectiveTotalSteps || 1);
-    const mappedStepPct = 25 + Math.round((Math.min(step, total) / total) * 60);
-    const pct =
-      rawPct !== undefined && rawPct >= 25 && rawPct <= 85
-        ? rawPct
-        : mappedStepPct;
-    return {
-      phaseLabel: rawPhase || `DiT 샘플링 중 (${step}/${total})`,
-      stageBadge: hasSteps ? `DiT ${step}/${total}` : 'DiT 샘플링',
-      percent: Math.min(85, Math.max(25, pct)),
-    };
-  }
-
-  if (isTeStage) {
-    const tePct =
-      rawPct !== undefined && rawPct >= 10 && rawPct <= 24
-        ? rawPct
-        : 10 + Math.min(14, Math.round(14 * (1 - Math.exp(-elapsedSec / 35))));
-    return {
-      phaseLabel: rawPhase || 'TE 인코딩 중 · 텍스트 인코더 연산...',
-      stageBadge: 'TE 인코딩',
-      percent: Math.min(24, Math.max(10, tePct)),
-    };
-  }
-
-  const prepPct =
-    rawPct !== undefined && rawPct > 0 && rawPct < 100
-      ? Math.min(9, rawPct)
-      : Math.min(9, 3 + Math.floor(elapsedSec / 3));
-  return {
-    phaseLabel: rawPhase || 'SD 엔진 준비 중...',
-    stageBadge: '엔진 준비',
-    percent: Math.max(3, prepPct),
-  };
-}
-
 const LanaSdLogViewer: React.FC<{
   progress: (RonaImageProgress | RonaVideoProgress) | null;
   generating: boolean;
@@ -523,6 +401,7 @@ const LanaSdLogViewer: React.FC<{
     const [snap, setSnap] = useState<RonaSdLogsSnapshot | null>(null);
     const [lastRun, setLastRun] = useState<RonaSdLastRunLog | null>(null);
     const [copied, setCopied] = useState(false);
+    const [capturedTimings, setCapturedTimings] = useState<SdLogFrozenTimings | null>(null);
     const [frozenTimings, setFrozenTimings] = useState<SdLogFrozenTimings | null>(null);
     const prevRunIdRef = useRef(runId);
     const prevGeneratingRef = useRef(generating);
@@ -551,12 +430,13 @@ const LanaSdLogViewer: React.FC<{
           stageVaeMs: 0,
           stageUpscaleMs: 0,
         };
+        setCapturedTimings(null);
         setFrozenTimings(null);
         setSnap(null);
       }
     }, [runId]);
 
-    // Capture live stage timings during an active run
+    // Capture live stage timings monotonically during an active run (never let Auto Upscale zero out VAE)
     useEffect(() => {
       if (!isActivelyRunning) return;
       const p = progress as (RonaImageProgress | RonaVideoProgress) & {
@@ -565,20 +445,31 @@ const LanaSdLogViewer: React.FC<{
         stageUpscaleMs?: number;
         upscaleMs?: number;
       } | null;
-      const te = typeof p?.stageTeMs === 'number' && p.stageTeMs > 0 ? p.stageTeMs : latestRunTimingsRef.current.stageTeMs;
-      const dit = typeof p?.stageDitMs === 'number' && p.stageDitMs > 0 ? p.stageDitMs : latestRunTimingsRef.current.stageDitMs;
-      const rawHires = typeof p?.stageHiresMs === 'number' && p.stageHiresMs > 0 ? p.stageHiresMs : p?.hiresMs;
-      const hires = typeof rawHires === 'number' && rawHires > 0 ? rawHires : (latestRunTimingsRef.current.stageHiresMs || 0);
-      const vae = typeof p?.stageVaeMs === 'number' && p.stageVaeMs > 0 ? p.stageVaeMs : latestRunTimingsRef.current.stageVaeMs;
-      const rawUpscale = typeof p?.stageUpscaleMs === 'number' && p.stageUpscaleMs > 0 ? p.stageUpscaleMs : p?.upscaleMs;
-      const upscale = typeof rawUpscale === 'number' && rawUpscale > 0 ? rawUpscale : (latestRunTimingsRef.current.stageUpscaleMs || 0);
-      latestRunTimingsRef.current = {
-        stageTeMs: te,
-        stageDitMs: dit,
-        stageHiresMs: hires,
-        stageVaeMs: vae,
-        stageUpscaleMs: upscale,
-      };
+      const prev = latestRunTimingsRef.current;
+      const te = Math.max(prev.stageTeMs || 0, typeof p?.stageTeMs === 'number' && p.stageTeMs > 0 ? p.stageTeMs : 0);
+      const dit = Math.max(prev.stageDitMs || 0, typeof p?.stageDitMs === 'number' && p.stageDitMs > 0 ? p.stageDitMs : 0);
+      const rawHires = typeof p?.stageHiresMs === 'number' && p.stageHiresMs > 0 ? p.stageHiresMs : (typeof p?.hiresMs === 'number' && p.hiresMs > 0 ? p.hiresMs : 0);
+      const hires = Math.max(prev.stageHiresMs || 0, rawHires);
+      const vae = Math.max(prev.stageVaeMs || 0, typeof p?.stageVaeMs === 'number' && p.stageVaeMs > 0 ? p.stageVaeMs : 0);
+      const rawUpscale = typeof p?.stageUpscaleMs === 'number' && p.stageUpscaleMs > 0 ? p.stageUpscaleMs : (typeof p?.upscaleMs === 'number' && p.upscaleMs > 0 ? p.upscaleMs : 0);
+      const upscale = Math.max(prev.stageUpscaleMs || 0, rawUpscale);
+      if (
+        te !== prev.stageTeMs ||
+        dit !== prev.stageDitMs ||
+        hires !== (prev.stageHiresMs || 0) ||
+        vae !== prev.stageVaeMs ||
+        upscale !== (prev.stageUpscaleMs || 0)
+      ) {
+        const nextCaptured: SdLogFrozenTimings = {
+          stageTeMs: te,
+          stageDitMs: dit,
+          stageHiresMs: hires,
+          stageVaeMs: vae,
+          stageUpscaleMs: upscale,
+        };
+        latestRunTimingsRef.current = nextCaptured;
+        setCapturedTimings(nextCaptured);
+      }
     }, [isActivelyRunning, progress]);
 
     // Freeze timings immediately upon transition from running -> done / error / cancelled
@@ -597,11 +488,11 @@ const LanaSdLogViewer: React.FC<{
               const sHires = s.stageHiresMs || s.hiresMs || 0;
               const sUpscale = s.stageUpscaleMs || s.upscaleMs || 0;
               setFrozenTimings((prev) => ({
-                stageTeMs: prev?.stageTeMs || s.stageTeMs || 0,
-                stageDitMs: prev?.stageDitMs || s.stageDitMs || 0,
-                stageHiresMs: prev?.stageHiresMs || sHires,
-                stageVaeMs: prev?.stageVaeMs || s.stageVaeMs || 0,
-                stageUpscaleMs: prev?.stageUpscaleMs || sUpscale,
+                stageTeMs: Math.max(prev?.stageTeMs || 0, latestRunTimingsRef.current.stageTeMs || 0, s.stageTeMs || 0),
+                stageDitMs: Math.max(prev?.stageDitMs || 0, latestRunTimingsRef.current.stageDitMs || 0, s.stageDitMs || 0),
+                stageHiresMs: Math.max(prev?.stageHiresMs || 0, latestRunTimingsRef.current.stageHiresMs || 0, sHires),
+                stageVaeMs: Math.max(prev?.stageVaeMs || 0, latestRunTimingsRef.current.stageVaeMs || 0, s.stageVaeMs || 0),
+                stageUpscaleMs: Math.max(prev?.stageUpscaleMs || 0, latestRunTimingsRef.current.stageUpscaleMs || 0, sUpscale),
               }));
             })
             .catch(() => undefined);
@@ -637,13 +528,15 @@ const LanaSdLogViewer: React.FC<{
             if (!terminalRef.current) {
               const sHires = s.stageHiresMs || s.hiresMs || 0;
               const sUpscale = s.stageUpscaleMs || s.upscaleMs || 0;
-              latestRunTimingsRef.current = {
+              const nextMerged: SdLogFrozenTimings = {
                 stageTeMs: Math.max(latestRunTimingsRef.current.stageTeMs, s.stageTeMs || 0),
                 stageDitMs: Math.max(latestRunTimingsRef.current.stageDitMs, s.stageDitMs || 0),
                 stageHiresMs: Math.max(latestRunTimingsRef.current.stageHiresMs || 0, sHires),
                 stageVaeMs: Math.max(latestRunTimingsRef.current.stageVaeMs, s.stageVaeMs || 0),
                 stageUpscaleMs: Math.max(latestRunTimingsRef.current.stageUpscaleMs || 0, sUpscale),
               };
+              latestRunTimingsRef.current = nextMerged;
+              setCapturedTimings(nextMerged);
             }
           })
           .catch(() => undefined);
@@ -703,13 +596,16 @@ const LanaSdLogViewer: React.FC<{
     const buildText = (s: RonaSdLogsSnapshot | null, lr: RonaSdLastRunLog | null, m: 'live' | 'last') => {
       const out: string[] = [];
       if (s) {
-        const sHires = s.stageHiresMs || s.hiresMs || 0;
-        const sUpscale = s.stageUpscaleMs || s.upscaleMs || 0;
+        const sTe = Math.max(s.stageTeMs || 0, frozenTimings?.stageTeMs || 0, latestRunTimingsRef.current.stageTeMs || 0);
+        const sDit = Math.max(s.stageDitMs || 0, frozenTimings?.stageDitMs || 0, latestRunTimingsRef.current.stageDitMs || 0);
+        const sHires = Math.max(s.stageHiresMs || s.hiresMs || 0, frozenTimings?.stageHiresMs || 0, latestRunTimingsRef.current.stageHiresMs || 0);
+        const sVae = Math.max(s.stageVaeMs || 0, frozenTimings?.stageVaeMs || 0, latestRunTimingsRef.current.stageVaeMs || 0);
+        const sUpscale = Math.max(s.stageUpscaleMs || s.upscaleMs || 0, frozenTimings?.stageUpscaleMs || 0, latestRunTimingsRef.current.stageUpscaleMs || 0);
         const timingFields = [
-          `TE=${s.stageTeMs}ms`,
-          `DiT=${s.stageDitMs}ms`,
+          `TE=${sTe}ms`,
+          `DiT=${sDit}ms`,
           ...(sHires > 0 ? [`Hires=${sHires}ms`] : []),
-          `VAE=${s.stageVaeMs}ms`,
+          `VAE=${sVae}ms`,
           ...(sUpscale > 0 ? [`Upscale=${sUpscale}ms`] : []),
         ].join(' ');
         out.push(
@@ -797,7 +693,7 @@ const LanaSdLogViewer: React.FC<{
       generating,
       progress,
       snap,
-      frozenTimings,
+      frozenTimings: frozenTimings ?? capturedTimings,
       liveTickMs,
       completedElapsedMs,
       hasCompletedResult,
@@ -1041,6 +937,9 @@ export const App: React.FC = () => {
   const [videoRunId, setVideoRunId] = useState<number>(0);
   const [genStartedAt, setGenStartedAt] = useState<number | null>(null);
   const [progress, setProgress] = useState<RonaImageProgress | null>(null);
+  const highWaterPercentRef = useRef<number>(0);
+  const activeRunHiresFixRef = useRef<boolean>(false);
+  const activeGenStartTsRef = useRef<number>(0);
   const [batchCount, setBatchCount] = useState<number>(1);
   const [batchProgress, setBatchProgress] = useState<{
     current: number;
@@ -1321,9 +1220,13 @@ export const App: React.FC = () => {
         ? snap.vaeTileSize
         : 0
     );
-    setAutoUpscale(Boolean(snap.autoUpscale));
+    const normEnh = normalizeMutuallyExclusiveEnhancement(
+      Boolean(snap.hiresFixEnabled),
+      Boolean(snap.autoUpscale)
+    );
+    setAutoUpscale(normEnh.autoUpscale);
     setAutoUpscaleScale(snap.autoUpscaleScale === 4 ? 4 : 2);
-    setHiresFixEnabled(Boolean(snap.hiresFixEnabled));
+    setHiresFixEnabled(normEnh.hiresFixEnabled);
     setHiresFixScale(snap.hiresFixScale === 2 ? 2 : 1.5);
     setHiresFixDenoise(
       typeof snap.hiresFixDenoise === 'number' && Number.isFinite(snap.hiresFixDenoise)
@@ -1470,9 +1373,11 @@ export const App: React.FC = () => {
             localUpscalerModel:
               typeof nextSnap.hiresUpscalerModel === 'string' ? nextSnap.hiresUpscalerModel : '',
           }),
-      autoUpscale: Boolean(nextSnap.autoUpscale),
+      ...normalizeMutuallyExclusiveEnhancement(
+        Boolean(nextSnap.hiresFixEnabled),
+        Boolean(nextSnap.autoUpscale)
+      ),
       autoUpscaleScale: nextSnap.autoUpscaleScale === 4 ? 4 : 2,
-      hiresFixEnabled: Boolean(nextSnap.hiresFixEnabled),
       hiresFixScale: nextSnap.hiresFixScale === 2 ? 2 : 1.5,
       hiresFixDenoise:
         typeof nextSnap.hiresFixDenoise === 'number' && Number.isFinite(nextSnap.hiresFixDenoise)
@@ -1597,9 +1502,13 @@ export const App: React.FC = () => {
         }
         setStudio(snap);
         if (snap) {
-          setAutoUpscale(Boolean(snap.autoUpscale));
+          const normInitEnh = normalizeMutuallyExclusiveEnhancement(
+            Boolean(snap.hiresFixEnabled),
+            Boolean(snap.autoUpscale)
+          );
+          setAutoUpscale(normInitEnh.autoUpscale);
           setAutoUpscaleScale(snap.autoUpscaleScale === 4 ? 4 : 2);
-          setHiresFixEnabled(Boolean(snap.hiresFixEnabled));
+          setHiresFixEnabled(normInitEnh.hiresFixEnabled);
           setHiresFixScale(snap.hiresFixScale === 2 ? 2 : 1.5);
           setHiresFixDenoise(
             typeof snap.hiresFixDenoise === 'number' && Number.isFinite(snap.hiresFixDenoise)
@@ -2125,10 +2034,21 @@ export const App: React.FC = () => {
 
   const handleChangeAutoUpscale = useCallback(
     (next: boolean) => {
-      setAutoUpscale(next);
-      void commitParamPatch({ autoUpscale: next });
+      const resolved = resolveExclusiveEnhancementToggle('upscale', next, {
+        hiresFixEnabled,
+        autoUpscale,
+      });
+      setAutoUpscale(resolved.autoUpscale);
+      setHiresFixEnabled(resolved.hiresFixEnabled);
+      void commitParamPatch({
+        autoUpscale: resolved.autoUpscale,
+        hiresFixEnabled: resolved.hiresFixEnabled,
+      });
+      if (resolved.notice) {
+        void window.rona?.ui.toast(resolved.notice).catch(() => undefined);
+      }
     },
-    [commitParamPatch]
+    [commitParamPatch, hiresFixEnabled, autoUpscale]
   );
 
   const handleChangeAutoUpscaleScale = useCallback(
@@ -2141,10 +2061,21 @@ export const App: React.FC = () => {
 
   const handleChangeHiresFixEnabled = useCallback(
     (next: boolean) => {
-      setHiresFixEnabled(next);
-      void commitParamPatch({ hiresFixEnabled: next });
+      const resolved = resolveExclusiveEnhancementToggle('hires', next, {
+        hiresFixEnabled,
+        autoUpscale,
+      });
+      setHiresFixEnabled(resolved.hiresFixEnabled);
+      setAutoUpscale(resolved.autoUpscale);
+      void commitParamPatch({
+        hiresFixEnabled: resolved.hiresFixEnabled,
+        autoUpscale: resolved.autoUpscale,
+      });
+      if (resolved.notice) {
+        void window.rona?.ui.toast(resolved.notice).catch(() => undefined);
+      }
     },
-    [commitParamPatch]
+    [commitParamPatch, hiresFixEnabled, autoUpscale]
   );
 
   const handleChangeHiresFixScale = useCallback(
@@ -2847,6 +2778,9 @@ export const App: React.FC = () => {
       lastGeneratedSeedRef.current = explicitBatchSeeds[explicitBatchSeeds.length - 1];
     }
     setNotice(null);
+    highWaterPercentRef.current = 0;
+    activeRunHiresFixRef.current = Boolean(workState.hiresFixEnabled);
+    activeGenStartTsRef.current = startTs;
     setGenStartedAt(startTs);
     setGenRunId((prev) => prev + 1);
     setGenRunStatus('running');
@@ -2856,7 +2790,7 @@ export const App: React.FC = () => {
     );
     setProgress({
       phase: studio?.imageBackend === 'server' ? '이미지 모델 로드 중...' : 'SD 엔진 준비 중...',
-      percent: studio?.imageBackend === 'server' ? 5 : 3,
+      percent: 0,
       ...(effectiveBatchCount > 1 ? { batchIndex: 1, batchTotal: effectiveBatchCount } : {}),
     });
 
@@ -2951,7 +2885,9 @@ export const App: React.FC = () => {
           const batchAdvanced = nextBatchIdx !== activeBatchIdx;
           if (batchAdvanced) {
             activeBatchIdx = nextBatchIdx;
-            setGenStartedAt(Date.now());
+            highWaterPercentRef.current = 0;
+            activeGenStartTsRef.current = Date.now();
+            setGenStartedAt(activeGenStartTsRef.current);
           }
           if (nextBatchTotal > 1) {
             setBatchProgress((prev) => ({
@@ -2975,12 +2911,45 @@ export const App: React.FC = () => {
               timingSummary: p.completedImage.timingSummary,
             });
           }
-          setProgress((prev) => ({
-            ...p,
-            previewDataUrl: batchAdvanced
-              ? p.previewDataUrl
-              : p.previewDataUrl ?? prev?.previewDataUrl,
-          }));
+          const resolvedProg = resolveLanaProgressPresentation(p, activeGenStartTsRef.current, {
+            hiresFixEnabled: activeRunHiresFixRef.current,
+            highWaterPercent: highWaterPercentRef.current,
+            expectedSteps: workState.steps,
+          });
+          highWaterPercentRef.current = resolvedProg.percent;
+          setProgress((prev) => {
+            const basePrev = batchAdvanced ? null : prev;
+            const mergedTeMs = Math.max(basePrev?.stageTeMs || 0, p.stageTeMs || 0);
+            const mergedDitMs = Math.max(basePrev?.stageDitMs || 0, p.stageDitMs || 0);
+            const mergedHiresMs = Math.max(
+              basePrev?.stageHiresMs || basePrev?.hiresMs || 0,
+              p.stageHiresMs || p.hiresMs || 0
+            );
+            const mergedVaeMs = Math.max(basePrev?.stageVaeMs || 0, p.stageVaeMs || 0);
+            const mergedUpscaleMs = Math.max(
+              basePrev?.stageUpscaleMs || basePrev?.upscaleMs || 0,
+              p.stageUpscaleMs || p.upscaleMs || 0
+            );
+            return {
+              ...p,
+              phase: resolvedProg.phaseLabel,
+              step: resolvedProg.step,
+              totalSteps: resolvedProg.totalSteps || p.totalSteps,
+              percent: resolvedProg.percent,
+              ...(mergedTeMs > 0 ? { stageTeMs: mergedTeMs } : {}),
+              ...(mergedDitMs > 0 ? { stageDitMs: mergedDitMs } : {}),
+              ...(mergedHiresMs > 0
+                ? { stageHiresMs: mergedHiresMs, hiresMs: mergedHiresMs }
+                : {}),
+              ...(mergedVaeMs > 0 ? { stageVaeMs: mergedVaeMs } : {}),
+              ...(mergedUpscaleMs > 0
+                ? { stageUpscaleMs: mergedUpscaleMs, upscaleMs: mergedUpscaleMs }
+                : {}),
+              previewDataUrl: batchAdvanced
+                ? p.previewDataUrl
+                : p.previewDataUrl ?? prev?.previewDataUrl,
+            };
+          });
         },
       });
       const finalElapsed = res.elapsedMs || Date.now() - startTs;
@@ -3028,6 +2997,8 @@ export const App: React.FC = () => {
       }
     } finally {
       cancelRequestedRef.current = false;
+      highWaterPercentRef.current = 0;
+      activeRunHiresFixRef.current = false;
       setGenRunStatus(terminalRunStatus);
       setGenerating(false);
       setGenStartedAt(null);
@@ -5403,7 +5374,10 @@ export const App: React.FC = () => {
                     )}
 
                     {generating && (() => {
-                      const liveProg = resolveLanaProgressPresentation(progress, genStartedAt);
+                      const liveProg = resolveLanaProgressPresentation(progress, genStartedAt, {
+                        hiresFixEnabled: activeRunHiresFixRef.current,
+                        highWaterPercent: highWaterPercentRef.current,
+                      });
                       return (
                         <div className="absolute inset-x-3 bottom-3 rounded-xl bg-[#0F1117]/95 border border-white/15 p-3 text-[#F1F5F9] space-y-1.5">
                           <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
@@ -5429,7 +5403,7 @@ export const App: React.FC = () => {
                           <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
                             <div
                               className="h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-200"
-                              style={{ width: `${Math.min(99, Math.max(4, liveProg.percent))}%` }}
+                              style={{ width: `${Math.min(100, Math.max(0, liveProg.percent))}%` }}
                             />
                           </div>
                         </div>
@@ -5473,7 +5447,10 @@ export const App: React.FC = () => {
                     </button>
 
                     {generating && (() => {
-                      const liveProg = resolveLanaProgressPresentation(progress, genStartedAt);
+                      const liveProg = resolveLanaProgressPresentation(progress, genStartedAt, {
+                        hiresFixEnabled: activeRunHiresFixRef.current,
+                        highWaterPercent: highWaterPercentRef.current,
+                      });
                       return (
                         <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
                           <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
@@ -5499,7 +5476,7 @@ export const App: React.FC = () => {
                           <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                             <div
                               className="h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-200"
-                              style={{ width: `${Math.min(99, Math.max(4, liveProg.percent))}%` }}
+                              style={{ width: `${Math.min(100, Math.max(0, liveProg.percent))}%` }}
                             />
                           </div>
                         </div>

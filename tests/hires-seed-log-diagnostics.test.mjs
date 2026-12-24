@@ -8,11 +8,17 @@ import {
   clampStageTimingsToTotal,
   computeHiresFixTargetSize,
   generateBatchSeeds,
+  isTensorLoadingProgressLine,
   normalizeHiresFixStepsInput,
+  normalizeMutuallyExclusiveEnhancement,
+  parseSdLogProgressFromRingBuffer,
+  resolveExclusiveEnhancementToggle,
   resolveHiresFixSteps,
+  resolveLanaProgressPresentation,
   resolvePreviewAspectRatio,
   resolveSdLogDiagnosticsView,
   shouldPollSdLogsLive,
+  sliceSdServerCurrentRunLogs,
 } from '../src/utils/sdLogDiagnostics.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -260,6 +266,206 @@ describe('Lana batch seed uniqueness, Hires.fix sizing, SD log diag guards & pre
     assert.equal(nativeErrView.stageLabel, '실패');
     assert.equal(nativeErrView.isRunning, false);
     assert.equal(nativeErrView.stageMs, 0);
+  });
+
+  it('slices sd-server ring buffer strictly after last generate_image / generating image: and excludes MB/s & GB/s tensor bars', () => {
+    const cumulativeRingLog = [
+      '[INFO] generating image: 832x1216',
+      '| 51/54 - 1.12s/it',
+      '| 54/54 - 1.10s/it',
+      '[INFO] decode_first_stage completed, taking 3.10s',
+      '[INFO] generate_image: seed=42 steps=4',
+      '| 426/426 - 2.63GB/s',
+      '| 128/426 - 890 MB/s',
+      '| 1/4 - 2.40s/it',
+    ].join('\n');
+
+    const sliced = sliceSdServerCurrentRunLogs(cumulativeRingLog);
+    assert.ok(!sliced.includes('51/54'), 'previous run 51/54 must be excluded');
+    assert.ok(!sliced.includes('54/54'), 'previous run 54/54 must be excluded');
+    assert.ok(sliced.includes('generate_image: seed=42'));
+
+    assert.equal(isTensorLoadingProgressLine('| 426/426 - 2.63GB/s'), true);
+    assert.equal(isTensorLoadingProgressLine('| 128/426 - 890 MB/s'), true);
+    assert.equal(isTensorLoadingProgressLine('| 1/4 - 2.40s/it'), false);
+
+    const parsed = parseSdLogProgressFromRingBuffer(cumulativeRingLog, { expectedTotal: 4 });
+    assert.equal(parsed.step, 1);
+    assert.equal(parsed.total, 4);
+    assert.equal(parsed.stage, 'dit');
+
+    // Only tensor loading lines after generating image: must yield step=0 (never 426/4)
+    const onlyTensorLoadLog = [
+      '[INFO] generating image: old run',
+      '| 54/54 - 1.05s/it',
+      '[INFO] generating image: new run',
+      '| 426/426 - 2.63GB/s',
+    ].join('\n');
+    const parsedLoading = parseSdLogProgressFromRingBuffer(onlyTensorLoadLog, { expectedTotal: 4 });
+    assert.equal(parsedLoading.step, 0);
+    assert.equal(parsedLoading.total, 0);
+  });
+
+  it('clamps current <= total, rejects 426/4 & 85% jumps, and resets high-water to 0% on new generation start', () => {
+    // New run starts cleanly at 0%
+    const freshStart = resolveLanaProgressPresentation(
+      { phase: 'SD 엔진 준비 중...', percent: 0 },
+      Date.now(),
+      { hiresFixEnabled: false, highWaterPercent: 0 }
+    );
+    assert.equal(freshStart.percent, 0);
+
+    // Tensor speed bar phase must never parse as DiT or jump to 85%
+    const tensorBar = resolveLanaProgressPresentation(
+      { phase: '426/426 - 2.63GB/s', step: 426, totalSteps: 4, percent: 85 },
+      Date.now(),
+      { hiresFixEnabled: false, highWaterPercent: 0 }
+    );
+    assert.equal(tensorBar.stageKey, 'prep');
+    assert.equal(tensorBar.step, 0);
+    assert.ok(tensorBar.percent < 15, `tensor bar jumped to ${tensorBar.percent}%`);
+    assert.ok(!tensorBar.stageBadge.includes('426'), `badge leaked 426: ${tensorBar.stageBadge}`);
+
+    // Unclamped step 426/4 with bogus phase string must clamp step <= total and never show 426/4
+    const clampedDit = resolveLanaProgressPresentation(
+      { phase: 'DiT 샘플링 중 (426/4)', step: 426, totalSteps: 4, stage: 'sampling' },
+      Date.now(),
+      { hiresFixEnabled: false, highWaterPercent: 0 }
+    );
+    assert.equal(clampedDit.step, 4);
+    assert.equal(clampedDit.totalSteps, 4);
+    assert.equal(clampedDit.stageBadge, 'DiT 4/4');
+    assert.ok(!clampedDit.phaseLabel.includes('426/4'));
+
+    // Bogus rawPct=85 while actually on step 1/4 must NOT jump to 85%
+    const noEarly85Jump = resolveLanaProgressPresentation(
+      { phase: 'DiT 샘플링 중 (1/4)', step: 1, totalSteps: 4, percent: 85, stage: 'sampling' },
+      Date.now(),
+      { hiresFixEnabled: false, highWaterPercent: 0 }
+    );
+    assert.equal(noEarly85Jump.stageBadge, 'DiT 1/4');
+    assert.ok(noEarly85Jump.percent <= 50, `step 1/4 jumped prematurely to ${noEarly85Jump.percent}%`);
+  });
+
+  it('splits Hires.fix progress into TE(0~10%) -> DiT(10~45%) -> Hires.fix(45~90%) -> VAE(90~100%)', () => {
+    const te = resolveLanaProgressPresentation(
+      { phase: 'TE 인코딩 중...', stage: 'conditioning', elapsedMs: 4000 },
+      null,
+      { hiresFixEnabled: true, highWaterPercent: 0 }
+    );
+    assert.equal(te.stageBadge, 'TE 인코딩');
+    assert.ok(te.percent >= 0 && te.percent <= 10, `TE percent out of 0~10%: ${te.percent}`);
+
+    const ditMid = resolveLanaProgressPresentation(
+      { phase: 'DiT 샘플링 중 (2/4)', stage: 'sampling', step: 2, totalSteps: 4 },
+      null,
+      { hiresFixEnabled: true, highWaterPercent: te.percent }
+    );
+    assert.equal(ditMid.stageBadge, 'DiT 2/4');
+    assert.ok(ditMid.percent >= 10 && ditMid.percent <= 45, `DiT percent out of 10~45%: ${ditMid.percent}`);
+
+    const ditEnd = resolveLanaProgressPresentation(
+      { phase: 'DiT 샘플링 중 (4/4)', stage: 'sampling', step: 4, totalSteps: 4 },
+      null,
+      { hiresFixEnabled: true, highWaterPercent: ditMid.percent }
+    );
+    assert.equal(ditEnd.stageBadge, 'DiT 4/4');
+    assert.equal(ditEnd.percent, 45);
+
+    const hiresMid = resolveLanaProgressPresentation(
+      { phase: 'Hires.fix 2단계 디퓨전 중 (2/4)', stage: 'hires_fix', step: 2, totalSteps: 4 },
+      null,
+      { hiresFixEnabled: true, highWaterPercent: ditEnd.percent }
+    );
+    assert.equal(hiresMid.stageBadge, 'Hires.fix 2/4');
+    assert.ok(hiresMid.percent >= 45 && hiresMid.percent <= 90, `Hires percent out of 45~90%: ${hiresMid.percent}`);
+
+    const hiresEnd = resolveLanaProgressPresentation(
+      { phase: 'Hires.fix 2단계 디퓨전 중 (4/4)', stage: 'hires_fix', step: 4, totalSteps: 4 },
+      null,
+      { hiresFixEnabled: true, highWaterPercent: hiresMid.percent }
+    );
+    assert.equal(hiresEnd.stageBadge, 'Hires.fix 4/4');
+    assert.equal(hiresEnd.percent, 90);
+
+    const vaeMid = resolveLanaProgressPresentation(
+      { phase: 'VAE 디코딩 중...', stage: 'vae_decode', elapsedMs: 2000 },
+      null,
+      { hiresFixEnabled: true, highWaterPercent: hiresEnd.percent }
+    );
+    assert.equal(vaeMid.stageBadge, 'VAE 디코딩');
+    assert.ok(vaeMid.percent >= 90 && vaeMid.percent <= 100, `VAE percent out of 90~100%: ${vaeMid.percent}`);
+  });
+
+  it('enforces mutual exclusion between Hires.fix and Auto Upscale with short notice', () => {
+    const turnOnHires = resolveExclusiveEnhancementToggle('hires', true, {
+      hiresFixEnabled: false,
+      autoUpscale: true,
+    });
+    assert.equal(turnOnHires.hiresFixEnabled, true);
+    assert.equal(turnOnHires.autoUpscale, false);
+    assert.equal(turnOnHires.turnedOffOther, true);
+    assert.ok(turnOnHires.notice && turnOnHires.notice.includes('Auto Upscale'));
+
+    const turnOnUpscale = resolveExclusiveEnhancementToggle('upscale', true, {
+      hiresFixEnabled: true,
+      autoUpscale: false,
+    });
+    assert.equal(turnOnUpscale.hiresFixEnabled, false);
+    assert.equal(turnOnUpscale.autoUpscale, true);
+    assert.equal(turnOnUpscale.turnedOffOther, true);
+    assert.ok(turnOnUpscale.notice && turnOnUpscale.notice.includes('Hires.fix'));
+
+    assert.deepEqual(normalizeMutuallyExclusiveEnhancement(true, true), {
+      hiresFixEnabled: true,
+      autoUpscale: false,
+    });
+
+    const samplingSrc = readFileSync(
+      path.join(repoRoot, 'src', 'components', 'LanaSamplingCard.tsx'),
+      'utf8'
+    );
+    assert.ok(samplingSrc.includes('data-testid="generate-hires-upscale-exclusive-note"'));
+  });
+
+  it('preserves completed VAE duration badge (e.g. VAE 2.7s) when Auto Upscale runs afterward with 0ms', () => {
+    // During active Auto Upscale where incoming progress/snap reports stageVaeMs=0
+    const duringUpscale = resolveSdLogDiagnosticsView({
+      runStatus: 'running',
+      generating: true,
+      progress: { stage: 'upscale', stageElapsedMs: 1400, stageVaeMs: 0, stageUpscaleMs: 1400 },
+      snap: { alive: true, stage: 'upscale', stageVaeMs: 0, stageUpscaleMs: 1400 },
+      frozenTimings: { stageTeMs: 1200, stageDitMs: 8500, stageVaeMs: 2700, stageUpscaleMs: 0 },
+      liveTickMs: 1400,
+    });
+    assert.equal(duringUpscale.effVaeMs, 2700);
+    assert.ok(
+      duringUpscale.timingBadges.some((b) => b.text === 'VAE 2.7s'),
+      `expected VAE 2.7s badge during upscale, got ${JSON.stringify(duringUpscale.timingBadges)}`
+    );
+
+    // After completion when final snap still reports stageVaeMs=0
+    const afterUpscaleDone = resolveSdLogDiagnosticsView({
+      runStatus: 'done',
+      generating: false,
+      progress: null,
+      snap: {
+        stage: 'ready',
+        stageTeMs: 1200,
+        stageDitMs: 8500,
+        stageVaeMs: 0,
+        stageUpscaleMs: 2100,
+        recentLogs: '[INFO] generate_image\n[INFO] decode_first_stage completed, taking 2.70s\n',
+      },
+      frozenTimings: { stageTeMs: 1200, stageDitMs: 8500, stageVaeMs: 2700, stageUpscaleMs: 2100 },
+      liveTickMs: 0,
+      completedElapsedMs: 15000,
+      hasCompletedResult: true,
+    });
+    assert.equal(afterUpscaleDone.effVaeMs, 2700);
+    assert.ok(afterUpscaleDone.timingBadges.some((b) => b.text === 'VAE 2.7s'));
+    assert.ok(afterUpscaleDone.timingBadges.some((b) => b.text === 'Upscale 2.1s'));
+    assert.ok(afterUpscaleDone.timingQuick.includes('VAE 2.7s'));
   });
 
   it('contains no forbidden UI words in modified Lana components', () => {
