@@ -91,6 +91,14 @@ import {
 } from './components/LanaPromptComposer';
 import { LanaSamplingCard } from './components/LanaSamplingCard';
 import {
+  generateBatchSeeds,
+  resolvePreviewAspectRatio,
+  resolveSdLogDiagnosticsView,
+  shouldPollSdLogsLive,
+  type LanaRunStatus,
+  type SdLogFrozenTimings,
+} from './utils/sdLogDiagnostics';
+import {
   buildLocalLoraMetaKeys,
   computeDynamicLoraSliderBounds,
   evaluateServerOntologyGuidance,
@@ -234,6 +242,10 @@ interface LanaStudioPersistMirror {
   serverUpscalerModel?: string;
   autoUpscale?: boolean;
   autoUpscaleScale?: 2 | 4;
+  hiresFixEnabled?: boolean;
+  hiresFixScale?: 1.5 | 2;
+  hiresFixDenoise?: number;
+  hiresFixSteps?: number;
   updatedAt?: string;
 }
 
@@ -249,6 +261,10 @@ interface LanaPerModelSettingSet {
   sampler: string;
   scheduler: string;
   negativePrompt: string;
+  hiresFixEnabled?: boolean;
+  hiresFixScale?: 1.5 | 2;
+  hiresFixDenoise?: number;
+  hiresFixSteps?: number;
   updatedAt: string;
 }
 
@@ -272,6 +288,16 @@ function buildPerModelSettingSetFromSnap(snap: RonaSdStudioSnapshot): LanaPerMod
     sampler: typeof snap.sampler === 'string' && snap.sampler ? snap.sampler : 'default',
     scheduler: typeof snap.scheduler === 'string' && snap.scheduler ? snap.scheduler : 'default',
     negativePrompt: typeof snap.negativePrompt === 'string' ? snap.negativePrompt : '',
+    hiresFixEnabled: Boolean(snap.hiresFixEnabled),
+    hiresFixScale: snap.hiresFixScale === 2 ? 2 : 1.5,
+    hiresFixDenoise:
+      typeof snap.hiresFixDenoise === 'number' && Number.isFinite(snap.hiresFixDenoise)
+        ? Math.min(0.65, Math.max(0.15, snap.hiresFixDenoise))
+        : 0.35,
+    hiresFixSteps:
+      typeof snap.hiresFixSteps === 'number' && Number.isFinite(snap.hiresFixSteps) && snap.hiresFixSteps >= 0
+        ? Math.round(snap.hiresFixSteps)
+        : 12,
     updatedAt: new Date().toISOString(),
   };
 }
@@ -401,6 +427,16 @@ function resolveLanaProgressPresentation(
 
   const rawPct = typeof progress?.percent === 'number' ? progress.percent : undefined;
 
+  if (/Hires\.fix\s*2단계/i.test(rawPhase)) {
+    return {
+      phaseLabel: rawPhase,
+      stageBadge: hasSteps ? `Hires ${effectiveStep}/${effectiveTotalSteps}` : 'Hires.fix 2단계',
+      percent: rawPct ?? 72,
+    };
+  }
+  if (/Hires\.fix\s*확대/i.test(rawPhase)) {
+    return { phaseLabel: rawPhase, stageBadge: 'Hires.fix 확대', percent: rawPct ?? 54 };
+  }
   if (/LLM\s*종료/.test(rawPhase)) {
     return { phaseLabel: rawPhase, stageBadge: 'LLM 종료', percent: rawPct ?? 6 };
   }
@@ -478,26 +514,76 @@ function resolveLanaProgressPresentation(
 const LanaSdLogViewer: React.FC<{
   progress: (RonaImageProgress | RonaVideoProgress) | null;
   generating: boolean;
+  runStatus: LanaRunStatus;
+  runId: number;
+  completedElapsedMs?: number | null;
+  hasCompletedResult?: boolean;
 }> = React.memo(
-  ({ progress, generating }) => {
+  ({ progress, generating, runStatus, runId, completedElapsedMs, hasCompletedResult }) => {
     const [open, setOpen] = useState(false);
     const [mode, setMode] = useState<'live' | 'last'>('live');
     const [snap, setSnap] = useState<RonaSdLogsSnapshot | null>(null);
     const [lastRun, setLastRun] = useState<RonaSdLastRunLog | null>(null);
     const [copied, setCopied] = useState(false);
+    const [frozenTimings, setFrozenTimings] = useState<SdLogFrozenTimings | null>(null);
+    const prevRunIdRef = useRef(runId);
     const prevGeneratingRef = useRef(generating);
+    const latestRunTimingsRef = useRef<SdLogFrozenTimings>({
+      stageTeMs: 0,
+      stageDitMs: 0,
+      stageVaeMs: 0,
+    });
+    const runEpochRef = useRef(0);
+    const terminalRef = useRef(false);
 
+    const isActivelyRunning = Boolean(generating && runStatus === 'running');
+    terminalRef.current = !isActivelyRunning && runStatus !== 'idle';
+
+    // Reset cached diagnostics & DiT timings immediately when a new run starts
     useEffect(() => {
-      if (prevGeneratingRef.current && !generating) {
-        window.rona?.models
-          .getSdLogs?.({ includeLogs: open, maxLogLines: 140 })
-          .then((s) => {
-            if (s) setSnap(s);
-          })
-          .catch(() => undefined);
+      if (runId !== prevRunIdRef.current) {
+        prevRunIdRef.current = runId;
+        runEpochRef.current += 1;
+        latestRunTimingsRef.current = { stageTeMs: 0, stageDitMs: 0, stageVaeMs: 0 };
+        setFrozenTimings(null);
+        setSnap(null);
       }
-      prevGeneratingRef.current = generating;
-    }, [generating, open]);
+    }, [runId]);
+
+    // Capture live stage timings during an active run
+    useEffect(() => {
+      if (!isActivelyRunning) return;
+      const p = progress as RonaImageProgress | RonaVideoProgress | null;
+      const te = typeof p?.stageTeMs === 'number' && p.stageTeMs > 0 ? p.stageTeMs : latestRunTimingsRef.current.stageTeMs;
+      const dit = typeof p?.stageDitMs === 'number' && p.stageDitMs > 0 ? p.stageDitMs : latestRunTimingsRef.current.stageDitMs;
+      const vae = typeof p?.stageVaeMs === 'number' && p.stageVaeMs > 0 ? p.stageVaeMs : latestRunTimingsRef.current.stageVaeMs;
+      latestRunTimingsRef.current = { stageTeMs: te, stageDitMs: dit, stageVaeMs: vae };
+    }, [isActivelyRunning, progress]);
+
+    // Freeze timings immediately upon transition from running -> done / error / cancelled
+    useEffect(() => {
+      if (prevGeneratingRef.current && !isActivelyRunning) {
+        const snapshotEpoch = runEpochRef.current;
+        const captured = { ...latestRunTimingsRef.current };
+        setFrozenTimings(captured);
+        // One-shot log text refresh ONLY if user has panel open; never let it flip status back to running
+        if (open) {
+          window.rona?.models
+            .getSdLogs?.({ includeLogs: true, maxLogLines: 140 })
+            .then((s) => {
+              if (!s || runEpochRef.current !== snapshotEpoch) return;
+              setSnap(s);
+              setFrozenTimings((prev) => ({
+                stageTeMs: prev?.stageTeMs || s.stageTeMs || 0,
+                stageDitMs: prev?.stageDitMs || s.stageDitMs || 0,
+                stageVaeMs: prev?.stageVaeMs || s.stageVaeMs || 0,
+              }));
+            })
+            .catch(() => undefined);
+        }
+      }
+      prevGeneratingRef.current = isActivelyRunning;
+    }, [isActivelyRunning, open]);
 
     useEffect(() => {
       if (!open) return;
@@ -511,13 +597,25 @@ const LanaSdLogViewer: React.FC<{
 
     useEffect(() => {
       if (!open || mode !== 'live') return;
+      const shouldPoll = shouldPollSdLogsLive(open, mode, generating, runStatus);
+      const snapshotEpoch = runEpochRef.current;
       let active = true;
       let timer: number | null = null;
       const poll = () => {
         window.rona?.models
           .getSdLogs?.({ includeLogs: true, maxLogLines: 140 })
           .then((s) => {
-            if (active && s) setSnap(s);
+            if (!active || !s || runEpochRef.current !== snapshotEpoch) return;
+            // Guard: if client already transitioned to terminal state, ignore late running poll snapshots
+            if (shouldPoll && terminalRef.current) return;
+            setSnap(s);
+            if (!terminalRef.current) {
+              latestRunTimingsRef.current = {
+                stageTeMs: Math.max(latestRunTimingsRef.current.stageTeMs, s.stageTeMs || 0),
+                stageDitMs: Math.max(latestRunTimingsRef.current.stageDitMs, s.stageDitMs || 0),
+                stageVaeMs: Math.max(latestRunTimingsRef.current.stageVaeMs, s.stageVaeMs || 0),
+              };
+            }
           })
           .catch(() => undefined);
       };
@@ -527,6 +625,13 @@ const LanaSdLogViewer: React.FC<{
           timer = null;
         }
       };
+      if (!shouldPoll) {
+        // Single one-shot read when viewing logs after completion (no polling interval!)
+        poll();
+        return () => {
+          active = false;
+        };
+      }
       const start = () => {
         if (document.visibilityState === 'hidden') return;
         poll();
@@ -545,7 +650,7 @@ const LanaSdLogViewer: React.FC<{
         document.removeEventListener('visibilitychange', onVisibility);
         stop();
       };
-    }, [open, mode]);
+    }, [open, mode, generating, runStatus]);
 
     useEffect(() => {
       if (!open) {
@@ -618,7 +723,7 @@ const LanaSdLogViewer: React.FC<{
 
     const [liveTickMs, setLiveTickMs] = useState(0);
     useEffect(() => {
-      if (!generating) {
+      if (!isActivelyRunning) {
         setLiveTickMs(0);
         return;
       }
@@ -647,66 +752,19 @@ const LanaSdLogViewer: React.FC<{
         document.removeEventListener('visibilitychange', onVisibility);
         stop();
       };
-    }, [generating]);
+    }, [isActivelyRunning, runId]);
 
-    const imgProg = progress as RonaImageProgress | null;
-    const vidProg = progress as RonaVideoProgress | null;
-    const alive = snap?.alive ?? imgProg?.alive ?? (generating ? true : undefined);
-    const exitCode = snap?.exitCode ?? imgProg?.exitCode;
-    const ageMs = snap?.lastLogAgeMs ?? imgProg?.lastLogAgeMs;
-    const stageName = (generating && progress?.stage) ? progress.stage : (snap?.stage || progress?.stage || '');
-    const effTeMs = (generating ? imgProg?.stageTeMs : undefined) || snap?.stageTeMs || imgProg?.stageTeMs || vidProg?.stageTeMs || 0;
-    const effDitMs = (generating ? imgProg?.stageDitMs : undefined) || snap?.stageDitMs || imgProg?.stageDitMs || vidProg?.stageDitMs || 0;
-    const effVaeMs = (generating ? imgProg?.stageVaeMs : undefined) || snap?.stageVaeMs || imgProg?.stageVaeMs || vidProg?.stageVaeMs || 0;
-    const rawStageMs =
-      (generating && typeof imgProg?.stageElapsedMs === 'number' && imgProg.stageElapsedMs > 0
-        ? imgProg.stageElapsedMs
-        : undefined) ??
-      (generating && effDitMs > 0 ? effDitMs : undefined) ??
-      (typeof snap?.stageElapsedMs === 'number' && snap.stageElapsedMs > 0
-        ? snap.stageElapsedMs
-        : undefined) ??
-      (generating ? imgProg?.elapsedMs || liveTickMs : 0);
-    const stageMs = rawStageMs || 0;
-    const stageLabel =
-      stageName === 'conditioning'
-        ? 'TE'
-        : stageName === 'sampling' || stageName === 'generating'
-          ? 'DiT'
-          : stageName === 'vae_decode' || stageName === 'tiling'
-            ? 'VAE'
-            : stageName === 'encoding'
-              ? '인코딩'
-              : stageName === 'done'
-                ? '완료'
-                : stageName === 'idle'
-                  ? ''
-                  : stageName;
-    const http = snap?.lastPollHttpStatus ?? imgProg?.httpStatus;
-    const stateText =
-      generating || alive === true
-        ? '실행 중'
-        : stageName === 'done' || (alive === false && exitCode === 0)
-          ? '완료'
-          : stageName === 'cancelled'
-            ? '중단됨'
-            : stageName === 'idle' && (exitCode === undefined || exitCode === -1)
-              ? '대기 중'
-              : alive === undefined
-                ? ''
-                : `종료(exit=${exitCode ?? '?'})`;
-    const timingQuick =
-      !generating && (effTeMs > 0 || effDitMs > 0 || effVaeMs > 0)
-        ? `TE ${(effTeMs / 1000).toFixed(1)}s · DiT ${(effDitMs / 1000).toFixed(1)}s · VAE ${(effVaeMs / 1000).toFixed(1)}s`
-        : '';
-    const statusLine = [
-      stateText,
-      timingQuick || (stageLabel && stageLabel !== '완료' ? `${stageLabel} ${(stageMs / 1000).toFixed(1)}s` : ''),
-      typeof ageMs === 'number' && ageMs >= 0 && generating ? `최근 로그 ${(ageMs / 1000).toFixed(1)}s 전` : '',
-      http ? `HTTP ${http}` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    const diag = resolveSdLogDiagnosticsView({
+      runStatus,
+      generating,
+      progress,
+      snap,
+      frozenTimings,
+      liveTickMs,
+      completedElapsedMs,
+      hasCompletedResult,
+    });
+    const statusLine = diag.statusLine;
     const btnCls =
       'h-8 w-full px-2 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors';
 
@@ -717,7 +775,7 @@ const LanaSdLogViewer: React.FC<{
         onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
         <summary className="cursor-pointer select-none font-semibold flex items-center justify-between gap-2 min-w-0 hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
-          <span className="shrink-0">SD 로그 진단{generating ? ' · 생성 중' : ''}</span>
+          <span className="shrink-0">SD 로그 진단{diag.isRunning ? ' · 생성 중' : ''}</span>
           <span className="min-w-0 truncate text-[10px] opacity-80">{statusLine}</span>
         </summary>
         <div className="mt-2 space-y-2">
@@ -748,8 +806,8 @@ const LanaSdLogViewer: React.FC<{
                   </div>
                   {snap.cliArgsSummary && <div>{snap.cliArgsSummary}</div>}
                   <div>
-                    TE {(snap.stageTeMs / 1000).toFixed(1)}s · DiT {(snap.stageDitMs / 1000).toFixed(1)}s · VAE{' '}
-                    {(snap.stageVaeMs / 1000).toFixed(1)}s
+                    TE {(diag.effTeMs / 1000).toFixed(1)}s · DiT {(diag.effDitMs / 1000).toFixed(1)}s · VAE{' '}
+                    {(diag.effVaeMs / 1000).toFixed(1)}s
                   </div>
                   {(snap.crashReason || snap.fallbackReason || snap.lastPollError) && (
                     <div className="text-amber-600 dark:text-amber-300">
@@ -877,6 +935,10 @@ export const App: React.FC = () => {
   const [vaeTileSize, setVaeTileSize] = useState<number>(0);
   const [autoUpscale, setAutoUpscale] = useState<boolean>(false);
   const [autoUpscaleScale, setAutoUpscaleScale] = useState<2 | 4>(2);
+  const [hiresFixEnabled, setHiresFixEnabled] = useState<boolean>(false);
+  const [hiresFixScale, setHiresFixScale] = useState<1.5 | 2>(1.5);
+  const [hiresFixDenoise, setHiresFixDenoise] = useState<number>(0.35);
+  const [hiresFixSteps, setHiresFixSteps] = useState<number>(12);
   const [hiresUpscalerModel, setHiresUpscalerModel] = useState<string>('');
   const [hiresTileSize, setHiresTileSize] = useState<number>(128);
   const [upscalerActionBusy, setUpscalerActionBusy] = useState<string | null>(null);
@@ -919,6 +981,10 @@ export const App: React.FC = () => {
 
   // Active Generation Progress & Elapsed Timing (isolated in LiveElapsedText to avoid root re-renders)
   const [generating, setGenerating] = useState(false);
+  const [genRunStatus, setGenRunStatus] = useState<LanaRunStatus>('idle');
+  const [genRunId, setGenRunId] = useState<number>(0);
+  const [videoRunStatus, setVideoRunStatus] = useState<LanaRunStatus>('idle');
+  const [videoRunId, setVideoRunId] = useState<number>(0);
   const [genStartedAt, setGenStartedAt] = useState<number | null>(null);
   const [progress, setProgress] = useState<RonaImageProgress | null>(null);
   const [batchCount, setBatchCount] = useState<number>(1);
@@ -927,6 +993,11 @@ export const App: React.FC = () => {
     total: number;
     completed: number;
   } | null>(null);
+  const [previewNaturalSize, setPreviewNaturalSize] = useState<{
+    src: string;
+    width: number;
+    height: number;
+  } | null>(null);
   const [latestResult, setLatestResult] = useState<{
     id?: string;
     dataUrl: string;
@@ -934,6 +1005,8 @@ export const App: React.FC = () => {
     model: string;
     backend: string;
     elapsedMs: number;
+    width?: number;
+    height?: number;
     timingSummary?: string;
   } | null>(null);
   const [recentResults, setRecentResults] = useState<
@@ -944,6 +1017,8 @@ export const App: React.FC = () => {
       model: string;
       backend: string;
       elapsedMs: number;
+      width?: number;
+      height?: number;
       timingSummary?: string;
     }>
   >([]);
@@ -1029,7 +1104,10 @@ export const App: React.FC = () => {
   const stepsCommitRef = useRef<(() => number) | null>(null);
   const cfgCommitRef = useRef<(() => number) | null>(null);
   const seedCommitRef = useRef<(() => number) | null>(null);
+  const hiresStepsCommitRef = useRef<(() => number) | null>(null);
   const batchCountCommitRef = useRef<(() => number) | null>(null);
+  const lastGeneratedSeedRef = useRef<number | null>(null);
+  const cancelRequestedRef = useRef(false);
   const promptSaveTimerRef = useRef<number | null>(null);
   const negativePromptSaveTimerRef = useRef<number | null>(null);
   const prefixSaveTimerRef = useRef<number | null>(null);
@@ -1191,6 +1269,18 @@ export const App: React.FC = () => {
     );
     setAutoUpscale(Boolean(snap.autoUpscale));
     setAutoUpscaleScale(snap.autoUpscaleScale === 4 ? 4 : 2);
+    setHiresFixEnabled(Boolean(snap.hiresFixEnabled));
+    setHiresFixScale(snap.hiresFixScale === 2 ? 2 : 1.5);
+    setHiresFixDenoise(
+      typeof snap.hiresFixDenoise === 'number' && Number.isFinite(snap.hiresFixDenoise)
+        ? Math.min(0.65, Math.max(0.15, snap.hiresFixDenoise))
+        : 0.35
+    );
+    setHiresFixSteps(
+      typeof snap.hiresFixSteps === 'number' && Number.isFinite(snap.hiresFixSteps) && snap.hiresFixSteps >= 0
+        ? Math.round(snap.hiresFixSteps)
+        : 12
+    );
     setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
     setHiresTileSize(
       typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
@@ -1332,6 +1422,16 @@ export const App: React.FC = () => {
           }),
       autoUpscale: Boolean(nextSnap.autoUpscale),
       autoUpscaleScale: nextSnap.autoUpscaleScale === 4 ? 4 : 2,
+      hiresFixEnabled: Boolean(nextSnap.hiresFixEnabled),
+      hiresFixScale: nextSnap.hiresFixScale === 2 ? 2 : 1.5,
+      hiresFixDenoise:
+        typeof nextSnap.hiresFixDenoise === 'number' && Number.isFinite(nextSnap.hiresFixDenoise)
+          ? Math.min(0.65, Math.max(0.15, nextSnap.hiresFixDenoise))
+          : 0.35,
+      hiresFixSteps:
+        typeof nextSnap.hiresFixSteps === 'number' && Number.isFinite(nextSnap.hiresFixSteps) && nextSnap.hiresFixSteps >= 0
+          ? Math.round(nextSnap.hiresFixSteps)
+          : 12,
       updatedAt: new Date().toISOString(),
     };
     studioPersistRef.current = next;
@@ -1452,6 +1552,18 @@ export const App: React.FC = () => {
         if (snap) {
           setAutoUpscale(Boolean(snap.autoUpscale));
           setAutoUpscaleScale(snap.autoUpscaleScale === 4 ? 4 : 2);
+          setHiresFixEnabled(Boolean(snap.hiresFixEnabled));
+          setHiresFixScale(snap.hiresFixScale === 2 ? 2 : 1.5);
+          setHiresFixDenoise(
+            typeof snap.hiresFixDenoise === 'number' && Number.isFinite(snap.hiresFixDenoise)
+              ? Math.min(0.65, Math.max(0.15, snap.hiresFixDenoise))
+              : 0.35
+          );
+          setHiresFixSteps(
+            typeof snap.hiresFixSteps === 'number' && Number.isFinite(snap.hiresFixSteps) && snap.hiresFixSteps >= 0
+              ? Math.round(snap.hiresFixSteps)
+              : 12
+          );
           setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
           setHiresTileSize(
             typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
@@ -1984,6 +2096,40 @@ export const App: React.FC = () => {
     [commitParamPatch]
   );
 
+  const handleChangeHiresFixEnabled = useCallback(
+    (next: boolean) => {
+      setHiresFixEnabled(next);
+      void commitParamPatch({ hiresFixEnabled: next });
+    },
+    [commitParamPatch]
+  );
+
+  const handleChangeHiresFixScale = useCallback(
+    (next: 1.5 | 2) => {
+      setHiresFixScale(next);
+      void commitParamPatch({ hiresFixScale: next });
+    },
+    [commitParamPatch]
+  );
+
+  const handleChangeHiresFixDenoise = useCallback(
+    (next: number) => {
+      const clamped = Math.round(Math.min(0.65, Math.max(0.15, next)) * 100) / 100;
+      setHiresFixDenoise(clamped);
+      void commitParamPatch({ hiresFixDenoise: clamped });
+    },
+    [commitParamPatch]
+  );
+
+  const handleChangeHiresFixSteps = useCallback(
+    (next: number) => {
+      const norm = Number.isFinite(next) ? (next <= 0 ? 0 : Math.min(60, Math.round(next))) : 12;
+      setHiresFixSteps(norm);
+      void commitParamPatch({ hiresFixSteps: norm });
+    },
+    [commitParamPatch]
+  );
+
   const handlePickInitImage = useCallback(() => {
     void window.rona?.gallery
       .pick({ title: 'img2img 원본 이미지 선택' })
@@ -2142,6 +2288,7 @@ export const App: React.FC = () => {
     const committedSteps = stepsCommitRef.current ? stepsCommitRef.current() : steps;
     const committedCfg = cfgCommitRef.current ? cfgCommitRef.current() : cfgScale;
     const committedSeed = seedCommitRef.current ? seedCommitRef.current() : seed;
+    const committedHiresSteps = hiresStepsCommitRef.current ? hiresStepsCommitRef.current() : hiresFixSteps;
     const flushedLoras = flushLoraWeightDraft();
     const effectiveLoras = flushedLoras ?? studioRef.current?.activeLoras ?? [];
     const livePrompts = latestPromptValuesRef.current;
@@ -2160,6 +2307,10 @@ export const App: React.FC = () => {
       clipSkip,
       vaeTileSize: vaeTileSize >= 64 ? vaeTileSize : 0,
       denoisingStrength: denoise,
+      hiresFixEnabled,
+      hiresFixScale,
+      hiresFixDenoise,
+      hiresFixSteps: committedHiresSteps,
       activeLoras: effectiveLoras,
     };
   }, [
@@ -2170,6 +2321,10 @@ export const App: React.FC = () => {
     steps,
     cfgScale,
     seed,
+    hiresFixEnabled,
+    hiresFixScale,
+    hiresFixDenoise,
+    hiresFixSteps,
     flushLoraWeightDraft,
     sampler,
     scheduler,
@@ -2206,6 +2361,10 @@ export const App: React.FC = () => {
             sampler: workState.sampler,
             scheduler: workState.scheduler,
             negativePrompt: workState.negativePrompt,
+            hiresFixEnabled: workState.hiresFixEnabled,
+            hiresFixScale: workState.hiresFixScale,
+            hiresFixDenoise: workState.hiresFixDenoise,
+            hiresFixSteps: workState.hiresFixSteps,
             updatedAt: new Date().toISOString(),
           });
         }
@@ -2239,6 +2398,18 @@ export const App: React.FC = () => {
                   cfgScale: savedTarget.cfgScale,
                   sampler: savedTarget.sampler,
                   scheduler: savedTarget.scheduler,
+                  ...(typeof savedTarget.hiresFixEnabled === 'boolean'
+                    ? { hiresFixEnabled: savedTarget.hiresFixEnabled }
+                    : {}),
+                  ...(savedTarget.hiresFixScale !== undefined
+                    ? { hiresFixScale: savedTarget.hiresFixScale }
+                    : {}),
+                  ...(typeof savedTarget.hiresFixDenoise === 'number'
+                    ? { hiresFixDenoise: savedTarget.hiresFixDenoise }
+                    : {}),
+                  ...(typeof savedTarget.hiresFixSteps === 'number'
+                    ? { hiresFixSteps: savedTarget.hiresFixSteps }
+                    : {}),
                 }
               : {}),
           };
@@ -2255,6 +2426,18 @@ export const App: React.FC = () => {
                     cfgScale: savedTarget.cfgScale,
                     sampler: savedTarget.sampler,
                     scheduler: savedTarget.scheduler,
+                    ...(typeof savedTarget.hiresFixEnabled === 'boolean'
+                      ? { hiresFixEnabled: savedTarget.hiresFixEnabled }
+                      : {}),
+                    ...(savedTarget.hiresFixScale !== undefined
+                      ? { hiresFixScale: savedTarget.hiresFixScale }
+                      : {}),
+                    ...(typeof savedTarget.hiresFixDenoise === 'number'
+                      ? { hiresFixDenoise: savedTarget.hiresFixDenoise }
+                      : {}),
+                    ...(typeof savedTarget.hiresFixSteps === 'number'
+                      ? { hiresFixSteps: savedTarget.hiresFixSteps }
+                      : {}),
                   }
                 : {}),
               prompt: nextPromptVal,
@@ -2319,6 +2502,10 @@ export const App: React.FC = () => {
           sampler: workState.sampler,
           scheduler: workState.scheduler,
           negativePrompt: workState.negativePrompt,
+          hiresFixEnabled: workState.hiresFixEnabled,
+          hiresFixScale: workState.hiresFixScale,
+          hiresFixDenoise: workState.hiresFixDenoise,
+          hiresFixSteps: workState.hiresFixSteps,
           updatedAt: new Date().toISOString(),
         });
       }
@@ -2338,6 +2525,18 @@ export const App: React.FC = () => {
                 cfgScale: savedTarget.cfgScale,
                 sampler: savedTarget.sampler,
                 scheduler: savedTarget.scheduler,
+                ...(typeof savedTarget.hiresFixEnabled === 'boolean'
+                  ? { hiresFixEnabled: savedTarget.hiresFixEnabled }
+                  : {}),
+                ...(savedTarget.hiresFixScale !== undefined
+                  ? { hiresFixScale: savedTarget.hiresFixScale }
+                  : {}),
+                ...(typeof savedTarget.hiresFixDenoise === 'number'
+                  ? { hiresFixDenoise: savedTarget.hiresFixDenoise }
+                  : {}),
+                ...(typeof savedTarget.hiresFixSteps === 'number'
+                  ? { hiresFixSteps: savedTarget.hiresFixSteps }
+                  : {}),
               }
             : {}),
           ...(savedTargetPrompt || savedTarget
@@ -2540,6 +2739,24 @@ export const App: React.FC = () => {
     return '기본 내장 · 설정에서 ESRGAN 추가 가능';
   }, [hiresUpscalerModel, localUpscalers, remoteUpscalers, studio?.imageBackend]);
 
+  const hiresUpscaleMethodSummary = useMemo(() => {
+    const stripExt = (raw: string) => raw.replace(/\.(pth|safetensors|gguf|pt|bin)$/i, '');
+    const selectedRaw = hiresUpscalerModel.trim();
+    if (selectedRaw && selectedRaw.toLowerCase() !== 'default') {
+      const matchedLocal = localUpscalers.find(
+        (u) =>
+          u.name.toLowerCase() === selectedRaw.toLowerCase() ||
+          u.path.toLowerCase() === selectedRaw.toLowerCase() ||
+          stripExt(u.name).toLowerCase() === stripExt(selectedRaw).toLowerCase()
+      );
+      const label = matchedLocal
+        ? matchedLocal.displayName || stripExt(matchedLocal.name)
+        : stripExt(selectedRaw);
+      return `ESRGAN 우선 (${label})`;
+    }
+    return '고품질 리사이즈 (업스케일러 미선택)';
+  }, [hiresUpscalerModel, localUpscalers]);
+
   const RECOMMENDED_LANA_UPSCALERS: ReadonlyArray<{
     id: 'realesrgan-x4plus' | 'realesrgan-x4plus-anime-6b';
     name: string;
@@ -2577,8 +2794,19 @@ export const App: React.FC = () => {
     void commitParamPatch(workState);
     const startTs = Date.now();
     let activeBatchIdx = 1;
+    cancelRequestedRef.current = false;
+    const explicitBatchSeeds = generateBatchSeeds(
+      workState.seed,
+      effectiveBatchCount,
+      lastGeneratedSeedRef.current
+    );
+    if (explicitBatchSeeds.length > 0) {
+      lastGeneratedSeedRef.current = explicitBatchSeeds[explicitBatchSeeds.length - 1];
+    }
     setNotice(null);
     setGenStartedAt(startTs);
+    setGenRunId((prev) => prev + 1);
+    setGenRunStatus('running');
     setGenerating(true);
     setBatchProgress(
       effectiveBatchCount > 1 ? { current: 1, total: effectiveBatchCount, completed: 0 } : null
@@ -2607,9 +2835,14 @@ export const App: React.FC = () => {
       model: string;
       backend: string;
       elapsedMs: number;
+      width?: number;
+      height?: number;
       timingSummary?: string;
     }) => {
       if (!item.dataUrl) return;
+      if (typeof item.seed === 'number' && Number.isFinite(item.seed) && item.seed > 0) {
+        lastGeneratedSeedRef.current = Math.floor(item.seed);
+      }
       const entryId = item.id || `lana-res-${Date.now()}-${item.seed}`;
       const normalized = { ...item, id: entryId };
       setLatestResult(normalized);
@@ -2621,6 +2854,7 @@ export const App: React.FC = () => {
       });
     };
 
+    let terminalRunStatus: LanaRunStatus = 'done';
     try {
       const res = await window.rona.images.generate({
         prompt: workState.prompt,
@@ -2644,6 +2878,7 @@ export const App: React.FC = () => {
         steps: workState.steps,
         cfgScale: workState.cfgScale,
         seed: workState.seed,
+        batchSeeds: explicitBatchSeeds,
         sampler: workState.sampler,
         scheduler: workState.scheduler,
         clipSkip: workState.clipSkip,
@@ -2654,6 +2889,10 @@ export const App: React.FC = () => {
           ? { distilledGuidance: appliedDistilledGuidance }
           : {}),
         vaeTileSize: workState.vaeTileSize >= 64 ? workState.vaeTileSize : undefined,
+        hiresFixEnabled: workState.hiresFixEnabled,
+        hiresFixScale: workState.hiresFixScale,
+        hiresFixDenoise: workState.hiresFixDenoise,
+        hiresFixSteps: workState.hiresFixSteps,
         loras: payloadLoras,
         initImageDataUrl: initImage || undefined,
         denoisingStrength: initImage ? denoise : undefined,
@@ -2688,6 +2927,8 @@ export const App: React.FC = () => {
               model: p.completedImage.model,
               backend: p.completedImage.backend,
               elapsedMs: p.completedImage.elapsedMs,
+              width: p.completedImage.width,
+              height: p.completedImage.height,
               timingSummary: p.completedImage.timingSummary,
             });
           }
@@ -2707,29 +2948,44 @@ export const App: React.FC = () => {
         model: res.model,
         backend: res.backend,
         elapsedMs: finalElapsed,
+        width: res.width ?? workState.width,
+        height: res.height ?? workState.height,
         timingSummary: res.timingSummary,
       });
       const resolvedTotal = res.batchTotal ?? effectiveBatchCount;
       const resolvedDone = res.batchCompleted ?? 1;
-      if (res.cancelled && resolvedDone > 0) {
-        setNotice({
-          kind: 'info',
-          text: `${resolvedDone} / ${resolvedTotal}장 갤러리 저장 후 남은 생성을 중단했습니다.`,
-        });
-      } else if (resolvedTotal > 1) {
-        setNotice({
-          kind: 'info',
-          text: `${resolvedDone}장 연속 생성이 완료되었습니다.`,
-        });
+      if (res.cancelled || cancelRequestedRef.current) {
+        terminalRunStatus = 'cancelled';
+        if (resolvedDone > 0) {
+          setNotice({
+            kind: 'info',
+            text: `${resolvedDone} / ${resolvedTotal}장 갤러리 저장 후 남은 생성을 중단했습니다.`,
+          });
+        }
+      } else {
+        terminalRunStatus = 'done';
+        if (resolvedTotal > 1) {
+          setNotice({
+            kind: 'info',
+            text: `${resolvedDone}장 연속 생성이 완료되었습니다.`,
+          });
+        }
       }
       const st = await window.rona.models.getStatus();
       setEngineStatus(st);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (!msg.includes('Abort')) {
+      const isAbort =
+        cancelRequestedRef.current ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        /abort|중단/i.test(msg);
+      terminalRunStatus = isAbort ? 'cancelled' : 'error';
+      if (!isAbort) {
         setNotice({ kind: 'error', text: msg });
       }
     } finally {
+      cancelRequestedRef.current = false;
+      setGenRunStatus(terminalRunStatus);
       setGenerating(false);
       setGenStartedAt(null);
       setProgress(null);
@@ -2738,6 +2994,7 @@ export const App: React.FC = () => {
   };
 
   const handleCancelGenerate = async () => {
+    cancelRequestedRef.current = true;
     setProgress((prev) => (prev ? { ...prev, phase: '생성 중단 중...' } : prev));
     await window.rona?.images.cancel();
   };
@@ -3645,9 +3902,12 @@ export const App: React.FC = () => {
     videoAbortRef.current = controller;
     const startedAt = Date.now();
     setVideoGenStartedAt(startedAt);
+    setVideoRunId((prev) => prev + 1);
+    setVideoRunStatus('running');
     setVideoSubmitting(true);
     setVideoProgress({ phase: '영상 엔진 준비 중…', percent: 2, elapsedMs: 0 });
     setVideoStatusNotice(null);
+    let nextVideoRunStatus: LanaRunStatus = 'done';
     try {
       let effectiveInitImage = videoInitImage;
       let effectiveWidth = committedWidth;
@@ -3739,6 +3999,7 @@ export const App: React.FC = () => {
           : {}),
       });
       if (!res) {
+        nextVideoRunStatus = 'error';
         setVideoStatusNotice({
           tone: 'warning',
           text: activeVideoCapability.message,
@@ -3746,6 +4007,7 @@ export const App: React.FC = () => {
         return;
       }
       if (res.ok && res.videoUrl) {
+        nextVideoRunStatus = 'done';
         setVideoResult(res);
         const metaSummary = formatVideoMetadataSummary(res);
         const doneText = metaSummary
@@ -3757,6 +4019,7 @@ export const App: React.FC = () => {
         });
         void window.rona?.ui.toast(doneText, { tone: 'success' });
       } else {
+        nextVideoRunStatus = res.status === 'cancelled' ? 'cancelled' : res.ok ? 'done' : 'error';
         setVideoStatusNotice({
           tone: res.ok ? 'info' : 'warning',
           text: sanitizeVideoBannerError(res.message || activeVideoCapability.message),
@@ -3766,6 +4029,7 @@ export const App: React.FC = () => {
       const isAbort =
         controller.signal.aborted ||
         (err instanceof DOMException && err.name === 'AbortError');
+      nextVideoRunStatus = isAbort ? 'cancelled' : 'error';
       setVideoStatusNotice({
         tone: isAbort ? 'info' : 'warning',
         text: isAbort
@@ -3775,6 +4039,7 @@ export const App: React.FC = () => {
             ),
       });
     } finally {
+      setVideoRunStatus(nextVideoRunStatus);
       if (videoAbortRef.current === controller) {
         videoAbortRef.current = null;
       }
@@ -5014,6 +5279,23 @@ export const App: React.FC = () => {
                     </div>
                   )
                 ) : (generating && progress?.previewDataUrl) || latestResult?.dataUrl ? (
+                  (() => {
+                    const activePreviewSrc =
+                      generating && progress?.previewDataUrl
+                        ? progress.previewDataUrl
+                        : latestResult?.dataUrl || '';
+                    const matchedNatural =
+                      previewNaturalSize && previewNaturalSize.src === activePreviewSrc
+                        ? previewNaturalSize
+                        : null;
+                    const previewRatio = resolvePreviewAspectRatio(
+                      matchedNatural,
+                      !generating && latestResult
+                        ? { width: latestResult.width, height: latestResult.height }
+                        : null,
+                      { width, height }
+                    );
+                    return (
                   <div
                     role={!generating ? 'button' : undefined}
                     tabIndex={!generating ? 0 : undefined}
@@ -5025,7 +5307,10 @@ export const App: React.FC = () => {
                       }
                     }}
                     title={!generating ? '탭하여 통합 갤러리 열기' : undefined}
-                    className={`aspect-[3/4] w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 overflow-hidden flex flex-col items-center justify-center relative ${
+                    style={{ aspectRatio: `${previewRatio.ratioW} / ${previewRatio.ratioH}` }}
+                    className={`w-full max-h-[72vh] ${
+                      generating ? 'min-h-[180px]' : ''
+                    } rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 overflow-hidden flex flex-col items-center justify-center relative ${
                       !generating ? 'cursor-pointer group' : ''
                     }`}
                   >
@@ -5033,12 +5318,34 @@ export const App: React.FC = () => {
                       <img
                         src={progress.previewDataUrl}
                         alt="Diffusion Preview"
+                        onLoad={(e) => {
+                          const nw = e.currentTarget.naturalWidth;
+                          const nh = e.currentTarget.naturalHeight;
+                          if (nw > 0 && nh > 0) {
+                            setPreviewNaturalSize((prev) =>
+                              prev?.src === activePreviewSrc && prev.width === nw && prev.height === nh
+                                ? prev
+                                : { src: activePreviewSrc, width: nw, height: nh }
+                            );
+                          }
+                        }}
                         className="w-full h-full object-contain opacity-90"
                       />
                     ) : (
                       <img
                         src={latestResult?.dataUrl}
                         alt="Generated Result"
+                        onLoad={(e) => {
+                          const nw = e.currentTarget.naturalWidth;
+                          const nh = e.currentTarget.naturalHeight;
+                          if (nw > 0 && nh > 0) {
+                            setPreviewNaturalSize((prev) =>
+                              prev?.src === activePreviewSrc && prev.width === nw && prev.height === nh
+                                ? prev
+                                : { src: activePreviewSrc, width: nw, height: nh }
+                            );
+                          }
+                        }}
                         className="w-full h-full object-contain"
                       />
                     )}
@@ -5084,6 +5391,8 @@ export const App: React.FC = () => {
                       );
                     })()}
                   </div>
+                    );
+                  })()
                 ) : (
                   <div className="flex flex-col items-center gap-3 py-2">
                     <button
@@ -5199,10 +5508,20 @@ export const App: React.FC = () => {
                   </div>
                 )}
 
-                {/* SD / Video engine diagnostics viewer (collapsed by default; polls while opened and refreshes on completion) */}
+                {/* SD / Video engine diagnostics viewer (collapsed by default; polls while actively generating and freezes immediately on completion) */}
                 <LanaSdLogViewer
                   progress={activeStudioMode === 'video' ? videoProgress : progress}
                   generating={activeStudioMode === 'video' ? videoSubmitting : generating}
+                  runStatus={activeStudioMode === 'video' ? videoRunStatus : genRunStatus}
+                  runId={activeStudioMode === 'video' ? videoRunId : genRunId}
+                  completedElapsedMs={
+                    activeStudioMode === 'video'
+                      ? videoResult?.elapsedMs ?? null
+                      : latestResult?.elapsedMs ?? null
+                  }
+                  hasCompletedResult={
+                    activeStudioMode === 'video' ? Boolean(videoResult?.videoUrl) : Boolean(latestResult?.dataUrl)
+                  }
                 />
 
                 {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
@@ -6171,6 +6490,11 @@ export const App: React.FC = () => {
                     autoUpscale={autoUpscale}
                     autoUpscaleScale={autoUpscaleScale}
                     activeUpscalerSummary={activeUpscalerSummary}
+                    hiresFixEnabled={hiresFixEnabled}
+                    hiresFixScale={hiresFixScale}
+                    hiresFixDenoise={hiresFixDenoise}
+                    hiresFixSteps={hiresFixSteps}
+                    hiresUpscaleMethodSummary={hiresUpscaleMethodSummary}
                     initImage={initImage}
                     denoise={denoise}
                     widthCommitRef={widthCommitRef}
@@ -6178,6 +6502,7 @@ export const App: React.FC = () => {
                     stepsCommitRef={stepsCommitRef}
                     cfgCommitRef={cfgCommitRef}
                     seedCommitRef={seedCommitRef}
+                    hiresStepsCommitRef={hiresStepsCommitRef}
                     onRestoreDefaults={handleRestoreImageDefaults}
                     onSelectAspectRatio={handleSelectAspectRatio}
                     onCommitWidth={handleCommitWidth}
@@ -6189,6 +6514,10 @@ export const App: React.FC = () => {
                     onChangeSeed={handleChangeSeed}
                     onChangeAutoUpscale={handleChangeAutoUpscale}
                     onChangeAutoUpscaleScale={handleChangeAutoUpscaleScale}
+                    onChangeHiresFixEnabled={handleChangeHiresFixEnabled}
+                    onChangeHiresFixScale={handleChangeHiresFixScale}
+                    onChangeHiresFixDenoise={handleChangeHiresFixDenoise}
+                    onChangeHiresFixSteps={handleChangeHiresFixSteps}
                     onPickInitImage={handlePickInitImage}
                     onChangeDenoise={setDenoise}
                     onClearInitImage={handleClearInitImage}
@@ -7343,7 +7672,14 @@ export const App: React.FC = () => {
               })}
             </div>
 
-            <LanaSdLogViewer progress={progress} generating={generating} />
+            <LanaSdLogViewer
+              progress={progress}
+              generating={generating}
+              runStatus={genRunStatus}
+              runId={genRunId}
+              completedElapsedMs={latestResult?.elapsedMs ?? null}
+              hasCompletedResult={Boolean(latestResult?.dataUrl)}
+            />
           </section>
 
           {/* Upscaler Section Card */}

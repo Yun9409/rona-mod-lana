@@ -1,11 +1,12 @@
 import React from 'react';
-import { Dices, Image as ImageIcon, RotateCcw, Sparkles } from 'lucide-react';
+import { Dices, Image as ImageIcon, Layers, RotateCcw, Sparkles } from 'lucide-react';
 import { NumericInput } from './NumericInput';
 import {
   ASPECT_RATIO_PRESETS,
   SD_DIM_STEP,
   type AspectRatioPresetId,
 } from '../utils/aspectRatio';
+import { computeHiresFixTargetSize } from '../utils/sdLogDiagnostics';
 
 export interface LanaSamplingOption {
   value: string;
@@ -30,6 +31,11 @@ export interface LanaSamplingCardProps {
   autoUpscale: boolean;
   autoUpscaleScale: 2 | 4;
   activeUpscalerSummary: string;
+  hiresFixEnabled: boolean;
+  hiresFixScale: 1.5 | 2;
+  hiresFixDenoise: number;
+  hiresFixSteps: number;
+  hiresUpscaleMethodSummary: string;
   initImage: string;
   denoise: number;
   widthCommitRef: React.MutableRefObject<(() => number) | null>;
@@ -37,6 +43,7 @@ export interface LanaSamplingCardProps {
   stepsCommitRef: React.MutableRefObject<(() => number) | null>;
   cfgCommitRef: React.MutableRefObject<(() => number) | null>;
   seedCommitRef: React.MutableRefObject<(() => number) | null>;
+  hiresStepsCommitRef: React.MutableRefObject<(() => number) | null>;
   onRestoreDefaults: () => void | Promise<void>;
   onSelectAspectRatio: (ratio: AspectRatioPresetId) => void;
   onCommitWidth: (next: number) => void;
@@ -48,6 +55,10 @@ export interface LanaSamplingCardProps {
   onChangeSeed: (next: number) => void;
   onChangeAutoUpscale: (next: boolean) => void;
   onChangeAutoUpscaleScale: (next: 2 | 4) => void;
+  onChangeHiresFixEnabled: (next: boolean) => void;
+  onChangeHiresFixScale: (next: 1.5 | 2) => void;
+  onChangeHiresFixDenoise: (next: number) => void;
+  onChangeHiresFixSteps: (next: number) => void;
   onPickInitImage: () => void;
   onChangeDenoise: (next: number) => void;
   onClearInitImage: () => void;
@@ -56,6 +67,12 @@ export interface LanaSamplingCardProps {
 function buildDenoiseSliderStyle(value: number): React.CSSProperties {
   const clamped = Math.min(1, Math.max(0.1, Number.isFinite(value) ? value : 0.1));
   const pct = ((clamped - 0.1) / 0.9) * 100;
+  return { '--lana-slider-progress': `${pct.toFixed(2)}%` } as React.CSSProperties;
+}
+
+function buildHiresDenoiseSliderStyle(value: number): React.CSSProperties {
+  const clamped = Math.min(0.65, Math.max(0.15, Number.isFinite(value) ? value : 0.35));
+  const pct = ((clamped - 0.15) / 0.5) * 100;
   return { '--lana-slider-progress': `${pct.toFixed(2)}%` } as React.CSSProperties;
 }
 
@@ -78,6 +95,11 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
     autoUpscale,
     autoUpscaleScale,
     activeUpscalerSummary,
+    hiresFixEnabled,
+    hiresFixScale,
+    hiresFixDenoise,
+    hiresFixSteps,
+    hiresUpscaleMethodSummary,
     initImage,
     denoise,
     widthCommitRef,
@@ -85,6 +107,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
     stepsCommitRef,
     cfgCommitRef,
     seedCommitRef,
+    hiresStepsCommitRef,
     onRestoreDefaults,
     onSelectAspectRatio,
     onCommitWidth,
@@ -96,10 +119,17 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
     onChangeSeed,
     onChangeAutoUpscale,
     onChangeAutoUpscaleScale,
+    onChangeHiresFixEnabled,
+    onChangeHiresFixScale,
+    onChangeHiresFixDenoise,
+    onChangeHiresFixSteps,
     onPickInitImage,
     onChangeDenoise,
     onClearInitImage,
   }) => {
+    const hiresTarget = computeHiresFixTargetSize(width, height, hiresFixScale);
+    const resolvedHiresStepPreview =
+      hiresFixSteps > 0 ? hiresFixSteps : Math.max(1, Math.round((steps || 20) / 2));
     return (
       <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
         <div className="flex items-center justify-between gap-2 min-w-0">
@@ -320,6 +350,117 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
             >
               {activeUpscalerSummary}
             </p>
+          )}
+        </div>
+
+        {/* Hires.fix (2-stage diffusion) Toggle + Options */}
+        <div
+          data-testid="generate-hires-fix-box"
+          className="rounded-xl border border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] px-3 py-2.5 space-y-2.5 min-w-0"
+        >
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Layers className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+              <span className="text-xs font-bold truncate">Hires.fix (2단계 디퓨전)</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {hiresFixEnabled && (
+                <div
+                  data-testid="generate-hires-scale-group"
+                  className="inline-flex rounded-xl p-0.5 bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200/80 dark:border-white/10"
+                >
+                  {([1.5, 2] as const).map((sc) => {
+                    const active = hiresFixScale === sc;
+                    return (
+                      <button
+                        key={sc}
+                        type="button"
+                        data-testid={`generate-hires-scale-${sc}`}
+                        aria-pressed={active}
+                        onClick={() => onChangeHiresFixScale(sc)}
+                        className={`h-6 px-2.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {sc}×
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                type="button"
+                role="switch"
+                data-testid="generate-hires-fix-toggle"
+                aria-checked={hiresFixEnabled}
+                aria-label="Hires.fix (2단계 디퓨전)"
+                onClick={() => onChangeHiresFixEnabled(!hiresFixEnabled)}
+                className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                  hiresFixEnabled
+                    ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                    : 'bg-slate-300 dark:bg-white/20'
+                }`}
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                    hiresFixEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {hiresFixEnabled && (
+            <div className="space-y-2 pt-0.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-slate-500 dark:text-slate-400">Denoise 강도</span>
+                    <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                      {hiresFixDenoise.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={0.65}
+                    step={0.05}
+                    aria-label="Hires.fix Denoise 강도"
+                    value={hiresFixDenoise}
+                    style={buildHiresDenoiseSliderStyle(hiresFixDenoise)}
+                    onChange={(e) => onChangeHiresFixDenoise(Number(e.target.value))}
+                    className="lana-range-slider w-full"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+                    <span className="text-slate-500 dark:text-slate-400">2단계 스텝</span>
+                    <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                      {hiresFixSteps === 0 ? `절반(${resolvedHiresStepPreview})` : '0=절반'}
+                    </span>
+                  </div>
+                  <NumericInput
+                    min={0}
+                    max={60}
+                    fallbackOnEmpty={12}
+                    commitOnBlurOnly
+                    commitRef={hiresStepsCommitRef}
+                    ariaLabel="Hires.fix 2단계 스텝"
+                    value={hiresFixSteps}
+                    onChange={onChangeHiresFixSteps}
+                    className={`w-full h-8 px-2.5 ${inputSurfaceCls}`}
+                  />
+                </div>
+              </div>
+              <p
+                data-testid="generate-hires-fix-summary"
+                className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+              >
+                {`${width}×${height} → ${hiresTarget.width}×${hiresTarget.height} · ${hiresUpscaleMethodSummary}`}
+              </p>
+            </div>
           )}
         </div>
 

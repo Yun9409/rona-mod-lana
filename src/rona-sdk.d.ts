@@ -148,6 +148,8 @@ export interface RonaImageProgress {
     model: string;
     backend: string;
     elapsedMs: number;
+    width?: number;
+    height?: number;
     galleryItemId?: string;
     timingSummary?: string;
     batchIndex: number;
@@ -226,6 +228,11 @@ export interface RonaImageGenerateRequest {
   initImageDataUrl?: string;
   denoisingStrength?: number;
   batchCount?: number;
+  batchSeeds?: number[];
+  hiresFixEnabled?: boolean;
+  hiresFixScale?: 1.5 | 2;
+  hiresFixDenoise?: number;
+  hiresFixSteps?: number;
   saveToGallery?: boolean;
   signal?: AbortSignal;
   onProgress?: (progress: RonaImageProgress) => void;
@@ -236,6 +243,8 @@ export interface RonaImageGenerateResponse {
   seed: number;
   model: string;
   backend: string;
+  width?: number;
+  height?: number;
   galleryItemId?: string;
   timingSummary?: string;
   elapsedMs?: number;
@@ -544,6 +553,10 @@ export interface RonaSdStudioSnapshot {
   vaeTileSize?: number;
   autoUpscale?: boolean;
   autoUpscaleScale?: 2 | 4;
+  hiresFixEnabled?: boolean;
+  hiresFixScale?: 1.5 | 2;
+  hiresFixDenoise?: number;
+  hiresFixSteps?: number;
   hiresUpscalerModel?: string;
   hiresTileSize?: number;
   remoteUpscalers?: string[];
