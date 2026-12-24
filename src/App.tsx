@@ -92,6 +92,7 @@ import {
 import { LanaSamplingCard } from './components/LanaSamplingCard';
 import {
   generateBatchSeeds,
+  normalizeHiresFixStepsInput,
   resolvePreviewAspectRatio,
   resolveSdLogDiagnosticsView,
   shouldPollSdLogsLive,
@@ -294,10 +295,7 @@ function buildPerModelSettingSetFromSnap(snap: RonaSdStudioSnapshot): LanaPerMod
       typeof snap.hiresFixDenoise === 'number' && Number.isFinite(snap.hiresFixDenoise)
         ? Math.min(0.65, Math.max(0.15, snap.hiresFixDenoise))
         : 0.35,
-    hiresFixSteps:
-      typeof snap.hiresFixSteps === 'number' && Number.isFinite(snap.hiresFixSteps) && snap.hiresFixSteps >= 0
-        ? Math.round(snap.hiresFixSteps)
-        : 12,
+    hiresFixSteps: normalizeHiresFixStepsInput(snap.hiresFixSteps),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -531,7 +529,9 @@ const LanaSdLogViewer: React.FC<{
     const latestRunTimingsRef = useRef<SdLogFrozenTimings>({
       stageTeMs: 0,
       stageDitMs: 0,
+      stageHiresMs: 0,
       stageVaeMs: 0,
+      stageUpscaleMs: 0,
     });
     const runEpochRef = useRef(0);
     const terminalRef = useRef(false);
@@ -544,7 +544,13 @@ const LanaSdLogViewer: React.FC<{
       if (runId !== prevRunIdRef.current) {
         prevRunIdRef.current = runId;
         runEpochRef.current += 1;
-        latestRunTimingsRef.current = { stageTeMs: 0, stageDitMs: 0, stageVaeMs: 0 };
+        latestRunTimingsRef.current = {
+          stageTeMs: 0,
+          stageDitMs: 0,
+          stageHiresMs: 0,
+          stageVaeMs: 0,
+          stageUpscaleMs: 0,
+        };
         setFrozenTimings(null);
         setSnap(null);
       }
@@ -553,11 +559,26 @@ const LanaSdLogViewer: React.FC<{
     // Capture live stage timings during an active run
     useEffect(() => {
       if (!isActivelyRunning) return;
-      const p = progress as RonaImageProgress | RonaVideoProgress | null;
+      const p = progress as (RonaImageProgress | RonaVideoProgress) & {
+        stageHiresMs?: number;
+        hiresMs?: number;
+        stageUpscaleMs?: number;
+        upscaleMs?: number;
+      } | null;
       const te = typeof p?.stageTeMs === 'number' && p.stageTeMs > 0 ? p.stageTeMs : latestRunTimingsRef.current.stageTeMs;
       const dit = typeof p?.stageDitMs === 'number' && p.stageDitMs > 0 ? p.stageDitMs : latestRunTimingsRef.current.stageDitMs;
+      const rawHires = typeof p?.stageHiresMs === 'number' && p.stageHiresMs > 0 ? p.stageHiresMs : p?.hiresMs;
+      const hires = typeof rawHires === 'number' && rawHires > 0 ? rawHires : (latestRunTimingsRef.current.stageHiresMs || 0);
       const vae = typeof p?.stageVaeMs === 'number' && p.stageVaeMs > 0 ? p.stageVaeMs : latestRunTimingsRef.current.stageVaeMs;
-      latestRunTimingsRef.current = { stageTeMs: te, stageDitMs: dit, stageVaeMs: vae };
+      const rawUpscale = typeof p?.stageUpscaleMs === 'number' && p.stageUpscaleMs > 0 ? p.stageUpscaleMs : p?.upscaleMs;
+      const upscale = typeof rawUpscale === 'number' && rawUpscale > 0 ? rawUpscale : (latestRunTimingsRef.current.stageUpscaleMs || 0);
+      latestRunTimingsRef.current = {
+        stageTeMs: te,
+        stageDitMs: dit,
+        stageHiresMs: hires,
+        stageVaeMs: vae,
+        stageUpscaleMs: upscale,
+      };
     }, [isActivelyRunning, progress]);
 
     // Freeze timings immediately upon transition from running -> done / error / cancelled
@@ -573,10 +594,14 @@ const LanaSdLogViewer: React.FC<{
             .then((s) => {
               if (!s || runEpochRef.current !== snapshotEpoch) return;
               setSnap(s);
+              const sHires = s.stageHiresMs || s.hiresMs || 0;
+              const sUpscale = s.stageUpscaleMs || s.upscaleMs || 0;
               setFrozenTimings((prev) => ({
                 stageTeMs: prev?.stageTeMs || s.stageTeMs || 0,
                 stageDitMs: prev?.stageDitMs || s.stageDitMs || 0,
+                stageHiresMs: prev?.stageHiresMs || sHires,
                 stageVaeMs: prev?.stageVaeMs || s.stageVaeMs || 0,
+                stageUpscaleMs: prev?.stageUpscaleMs || sUpscale,
               }));
             })
             .catch(() => undefined);
@@ -610,10 +635,14 @@ const LanaSdLogViewer: React.FC<{
             if (shouldPoll && terminalRef.current) return;
             setSnap(s);
             if (!terminalRef.current) {
+              const sHires = s.stageHiresMs || s.hiresMs || 0;
+              const sUpscale = s.stageUpscaleMs || s.upscaleMs || 0;
               latestRunTimingsRef.current = {
                 stageTeMs: Math.max(latestRunTimingsRef.current.stageTeMs, s.stageTeMs || 0),
                 stageDitMs: Math.max(latestRunTimingsRef.current.stageDitMs, s.stageDitMs || 0),
+                stageHiresMs: Math.max(latestRunTimingsRef.current.stageHiresMs || 0, sHires),
                 stageVaeMs: Math.max(latestRunTimingsRef.current.stageVaeMs, s.stageVaeMs || 0),
+                stageUpscaleMs: Math.max(latestRunTimingsRef.current.stageUpscaleMs || 0, sUpscale),
               };
             }
           })
@@ -674,12 +703,21 @@ const LanaSdLogViewer: React.FC<{
     const buildText = (s: RonaSdLogsSnapshot | null, lr: RonaSdLastRunLog | null, m: 'live' | 'last') => {
       const out: string[] = [];
       if (s) {
+        const sHires = s.stageHiresMs || s.hiresMs || 0;
+        const sUpscale = s.stageUpscaleMs || s.upscaleMs || 0;
+        const timingFields = [
+          `TE=${s.stageTeMs}ms`,
+          `DiT=${s.stageDitMs}ms`,
+          ...(sHires > 0 ? [`Hires=${sHires}ms`] : []),
+          `VAE=${s.stageVaeMs}ms`,
+          ...(sUpscale > 0 ? [`Upscale=${sUpscale}ms`] : []),
+        ].join(' ');
         out.push(
           `backend=${s.backendKind} ${s.backend}`.trim(),
           `cli=${s.cliArgsSummary}`,
           `alive=${s.alive} exit=${s.exitCode} stage=${s.stage} stageElapsedMs=${s.stageElapsedMs}`,
           `lastLogAgeMs=${s.lastLogAgeMs} poll=HTTP ${s.lastPollHttpStatus} ${s.lastPollError}`.trim(),
-          `timing TE=${s.stageTeMs}ms DiT=${s.stageDitMs}ms VAE=${s.stageVaeMs}ms`
+          `timing ${timingFields}`
         );
         if (s.fallbackReason) out.push(`fallback=${s.fallbackReason}`);
         if (s.crashReason) out.push(`crash=${s.crashReason}`);
@@ -805,10 +843,26 @@ const LanaSdLogViewer: React.FC<{
                     {snap.backendKind} {snap.backend}
                   </div>
                   {snap.cliArgsSummary && <div>{snap.cliArgsSummary}</div>}
-                  <div>
-                    TE {(diag.effTeMs / 1000).toFixed(1)}s · DiT {(diag.effDitMs / 1000).toFixed(1)}s · VAE{' '}
-                    {(diag.effVaeMs / 1000).toFixed(1)}s
-                  </div>
+                  {(diag.timingBadges.length > 0 || (diag.isRunning && diag.stageLabel)) && (
+                    <div
+                      data-testid="sd-log-timing-badges"
+                      className="flex flex-wrap items-center gap-1 pt-0.5"
+                    >
+                      {diag.isRunning && diag.stageLabel && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0284C7] dark:bg-[#F472B6]/18 dark:text-[#F472B6] font-semibold">
+                          {diag.stageLabel} {(diag.stageMs / 1000).toFixed(1)}s
+                        </span>
+                      )}
+                      {diag.timingBadges.map((badge) => (
+                        <span
+                          key={badge.key}
+                          className="px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-white/10 text-slate-600 dark:text-slate-300"
+                        >
+                          {badge.text}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   {(snap.crashReason || snap.fallbackReason || snap.lastPollError) && (
                     <div className="text-amber-600 dark:text-amber-300">
                       {snap.crashReason || snap.fallbackReason || snap.lastPollError}
@@ -938,7 +992,7 @@ export const App: React.FC = () => {
   const [hiresFixEnabled, setHiresFixEnabled] = useState<boolean>(false);
   const [hiresFixScale, setHiresFixScale] = useState<1.5 | 2>(1.5);
   const [hiresFixDenoise, setHiresFixDenoise] = useState<number>(0.35);
-  const [hiresFixSteps, setHiresFixSteps] = useState<number>(12);
+  const [hiresFixSteps, setHiresFixSteps] = useState<number>(0);
   const [hiresUpscalerModel, setHiresUpscalerModel] = useState<string>('');
   const [hiresTileSize, setHiresTileSize] = useState<number>(128);
   const [upscalerActionBusy, setUpscalerActionBusy] = useState<string | null>(null);
@@ -1276,11 +1330,7 @@ export const App: React.FC = () => {
         ? Math.min(0.65, Math.max(0.15, snap.hiresFixDenoise))
         : 0.35
     );
-    setHiresFixSteps(
-      typeof snap.hiresFixSteps === 'number' && Number.isFinite(snap.hiresFixSteps) && snap.hiresFixSteps >= 0
-        ? Math.round(snap.hiresFixSteps)
-        : 12
-    );
+    setHiresFixSteps(normalizeHiresFixStepsInput(snap.hiresFixSteps));
     setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
     setHiresTileSize(
       typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
@@ -1428,10 +1478,7 @@ export const App: React.FC = () => {
         typeof nextSnap.hiresFixDenoise === 'number' && Number.isFinite(nextSnap.hiresFixDenoise)
           ? Math.min(0.65, Math.max(0.15, nextSnap.hiresFixDenoise))
           : 0.35,
-      hiresFixSteps:
-        typeof nextSnap.hiresFixSteps === 'number' && Number.isFinite(nextSnap.hiresFixSteps) && nextSnap.hiresFixSteps >= 0
-          ? Math.round(nextSnap.hiresFixSteps)
-          : 12,
+      hiresFixSteps: normalizeHiresFixStepsInput(nextSnap.hiresFixSteps),
       updatedAt: new Date().toISOString(),
     };
     studioPersistRef.current = next;
@@ -1559,11 +1606,7 @@ export const App: React.FC = () => {
               ? Math.min(0.65, Math.max(0.15, snap.hiresFixDenoise))
               : 0.35
           );
-          setHiresFixSteps(
-            typeof snap.hiresFixSteps === 'number' && Number.isFinite(snap.hiresFixSteps) && snap.hiresFixSteps >= 0
-              ? Math.round(snap.hiresFixSteps)
-              : 12
-          );
+          setHiresFixSteps(normalizeHiresFixStepsInput(snap.hiresFixSteps));
           setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
           setHiresTileSize(
             typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
@@ -2123,7 +2166,7 @@ export const App: React.FC = () => {
 
   const handleChangeHiresFixSteps = useCallback(
     (next: number) => {
-      const norm = Number.isFinite(next) ? (next <= 0 ? 0 : Math.min(60, Math.round(next))) : 12;
+      const norm = Math.min(60, normalizeHiresFixStepsInput(next));
       setHiresFixSteps(norm);
       void commitParamPatch({ hiresFixSteps: norm });
     },
@@ -2409,9 +2452,9 @@ export const App: React.FC = () => {
                     : {}),
                   ...(typeof savedTarget.hiresFixSteps === 'number'
                     ? { hiresFixSteps: savedTarget.hiresFixSteps }
-                    : {}),
+                    : { hiresFixSteps: 0 }),
                 }
-              : {}),
+              : { hiresFixSteps: 0 }),
           };
           const syncedSnap = await window.rona.images
             .updateStudioState(syncPayload)
@@ -2437,9 +2480,9 @@ export const App: React.FC = () => {
                       : {}),
                     ...(typeof savedTarget.hiresFixSteps === 'number'
                       ? { hiresFixSteps: savedTarget.hiresFixSteps }
-                      : {}),
+                      : { hiresFixSteps: 0 }),
                   }
-                : {}),
+                : { hiresFixSteps: 0 }),
               prompt: nextPromptVal,
               negativePrompt: nextNegVal,
               promptPrefixId: nextPrefixIdVal,
@@ -2536,9 +2579,9 @@ export const App: React.FC = () => {
                   : {}),
                 ...(typeof savedTarget.hiresFixSteps === 'number'
                   ? { hiresFixSteps: savedTarget.hiresFixSteps }
-                  : {}),
+                  : { hiresFixSteps: 0 }),
               }
-            : {}),
+            : { hiresFixSteps: 0 }),
           ...(savedTargetPrompt || savedTarget
             ? {
                 prompt: savedTargetPrompt?.prompt ?? savedTarget?.prompt ?? '',
@@ -3794,6 +3837,7 @@ export const App: React.FC = () => {
     setSampler(nextPreset.sampler);
     setScheduler(nextPreset.scheduler);
     setClipSkip(nextPreset.clipSkip);
+    setHiresFixSteps(0);
     await commitParamPatch({
       width: nextPreset.width,
       height: nextPreset.height,
@@ -3802,6 +3846,7 @@ export const App: React.FC = () => {
       sampler: nextPreset.sampler,
       scheduler: nextPreset.scheduler,
       clipSkip: nextPreset.clipSkip,
+      hiresFixSteps: 0,
     });
     void window.rona?.ui.toast('현재 이미지 모델의 검증 기본값을 복원했습니다.').catch(() => undefined);
   }, [commitParamPatch, selectedModel, serverSelectedMain, studio?.imageBackend]);

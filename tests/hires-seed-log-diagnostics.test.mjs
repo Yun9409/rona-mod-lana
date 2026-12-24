@@ -4,9 +4,12 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  buildStageTimingBadges,
   clampStageTimingsToTotal,
   computeHiresFixTargetSize,
   generateBatchSeeds,
+  normalizeHiresFixStepsInput,
+  resolveHiresFixSteps,
   resolvePreviewAspectRatio,
   resolveSdLogDiagnosticsView,
   shouldPollSdLogsLive,
@@ -150,14 +153,128 @@ describe('Lana batch seed uniqueness, Hires.fix sizing, SD log diag guards & pre
     });
   });
 
-  it('contains no forbidden UI words in modified Lana components', () => {
-    const forbidden = ['공식', '호환판', '완전판', '최종', '완벽', '초고도', '원본 기준'];
+  it('defaults Hires.fix steps to 0 (auto) with turbo/normal split and manual override priority', () => {
+    assert.equal(normalizeHiresFixStepsInput(undefined), 0);
+    assert.equal(normalizeHiresFixStepsInput(null), 0);
+    assert.equal(normalizeHiresFixStepsInput(0), 0);
+    assert.equal(normalizeHiresFixStepsInput(-3), 0);
+
+    // Turbo / lightning models (steps <= 8): keep base steps (min 2)
+    assert.equal(resolveHiresFixSteps(0, 4), 4);
+    assert.equal(resolveHiresFixSteps(undefined, 4), 4);
+    assert.equal(resolveHiresFixSteps(0, 1), 2);
+    assert.equal(resolveHiresFixSteps(0, 8), 8);
+
+    // Normal models (steps > 8): Math.max(4, Math.round(steps * 0.5))
+    assert.equal(resolveHiresFixSteps(0, 9), 5);
+    assert.equal(resolveHiresFixSteps(0, 20), 10);
+    assert.equal(resolveHiresFixSteps(0, 24), 12);
+    assert.equal(resolveHiresFixSteps(0, 30), 15);
+
+    // Manual positive input always takes precedence
+    assert.equal(resolveHiresFixSteps(12, 4), 12);
+    assert.equal(resolveHiresFixSteps(6, 20), 6);
+  });
+
+  it('orders Hires.fix above Auto Upscale and shows auto step preview in LanaSamplingCard', () => {
     const samplingSrc = readFileSync(
       path.join(repoRoot, 'src', 'components', 'LanaSamplingCard.tsx'),
       'utf8'
     );
+    const hiresIdx = samplingSrc.indexOf('data-testid="generate-hires-fix-box"');
+    const upscaleIdx = samplingSrc.indexOf('data-testid="generate-auto-upscale-box"');
+    assert.ok(hiresIdx > 0 && upscaleIdx > 0, 'both Hires.fix and Auto Upscale boxes must exist');
+    assert.ok(hiresIdx < upscaleIdx, 'Hires.fix box must appear above Auto Upscale box');
+    assert.ok(samplingSrc.includes('fallbackOnEmpty={0}'));
+    assert.ok(samplingSrc.includes('자동 (${resolvedHiresStepPreview}스텝 적용)'));
+  });
+
+  it('supports 5-stage SD log labels, executed-only timing badges, and immediate error reflection', () => {
+    const stages = [
+      ['conditioning', 'TE'],
+      ['sampling', 'DiT'],
+      ['hires_fix', 'Hires'],
+      ['vae_decode', 'VAE'],
+      ['upscale', 'Upscale'],
+    ];
+    for (const [stage, expectedLabel] of stages) {
+      const view = resolveSdLogDiagnosticsView({
+        runStatus: 'running',
+        generating: true,
+        progress: { stage, stageElapsedMs: 3200 },
+        snap: null,
+        liveTickMs: 3200,
+      });
+      assert.equal(view.stageLabel, expectedLabel, `stage ${stage} -> ${expectedLabel}`);
+      assert.equal(view.stateText, '실행 중');
+    }
+
+    // Omit unused stages (Hires & Upscale = 0)
+    const threeStageBadges = buildStageTimingBadges({
+      stageTeMs: 1200,
+      stageDitMs: 5000,
+      stageHiresMs: 0,
+      stageVaeMs: 1500,
+      stageUpscaleMs: 0,
+    });
+    assert.deepEqual(
+      threeStageBadges.map((b) => b.text),
+      ['TE 1.2s', 'DiT 5.0s', 'VAE 1.5s']
+    );
+
+    // Include all 5 stages when executed
+    const fiveStageView = resolveSdLogDiagnosticsView({
+      runStatus: 'done',
+      generating: false,
+      progress: null,
+      snap: {
+        stage: 'ready',
+        stageTeMs: 1200,
+        stageDitMs: 5000,
+        stageHiresMs: 3400,
+        stageVaeMs: 1500,
+        stageUpscaleMs: 2100,
+      },
+      liveTickMs: 0,
+      completedElapsedMs: 15000,
+      hasCompletedResult: true,
+    });
+    assert.deepEqual(
+      fiveStageView.timingBadges.map((b) => b.text),
+      ['TE 1.2s', 'DiT 5.0s', 'Hires 3.4s', 'VAE 1.5s', 'Upscale 2.1s']
+    );
+    assert.equal(
+      fiveStageView.timingQuick,
+      'TE 1.2s · DiT 5.0s · Hires 3.4s · VAE 1.5s · Upscale 2.1s'
+    );
+
+    // Native error immediately flips stateText to '실패' and halts elapsed counter
+    const nativeErrView = resolveSdLogDiagnosticsView({
+      runStatus: 'running',
+      generating: true,
+      progress: { stage: 'hires_fix', stageElapsedMs: 4000 },
+      snap: { alive: true, stage: 'error', stageElapsedMs: 0 },
+      liveTickMs: 9000,
+    });
+    assert.equal(nativeErrView.stateText, '실패');
+    assert.equal(nativeErrView.stageLabel, '실패');
+    assert.equal(nativeErrView.isRunning, false);
+    assert.equal(nativeErrView.stageMs, 0);
+  });
+
+  it('contains no forbidden UI words in modified Lana components', () => {
+    const forbidden = ['공식', '호환', '호환판', '완전판', '최종', '완전', '완벽', '초고도', '원본 기준'];
+    const samplingSrc = readFileSync(
+      path.join(repoRoot, 'src', 'components', 'LanaSamplingCard.tsx'),
+      'utf8'
+    );
+    const diagSrc = readFileSync(
+      path.join(repoRoot, 'src', 'utils', 'sdLogDiagnostics.ts'),
+      'utf8'
+    );
     for (const word of forbidden) {
       assert.equal(samplingSrc.includes(word), false, `forbidden word found in LanaSamplingCard.tsx: ${word}`);
+      assert.equal(diagSrc.includes(word), false, `forbidden word found in sdLogDiagnostics.ts: ${word}`);
     }
   });
 });

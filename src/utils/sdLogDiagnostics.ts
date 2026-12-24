@@ -83,6 +83,25 @@ export function computeHiresFixTargetSize(
   };
 }
 
+export function normalizeHiresFixStepsInput(raw: unknown): number {
+  if (raw === undefined || raw === null || raw === '') return 0;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(100, Math.max(1, Math.round(n)));
+}
+
+export function resolveHiresFixSteps(configuredSteps: unknown, baseSteps: number): number {
+  const normalized = normalizeHiresFixStepsInput(configuredSteps);
+  if (normalized > 0) {
+    return normalized;
+  }
+  const safeBase = Number.isFinite(baseSteps) && baseSteps > 0 ? Math.round(baseSteps) : 20;
+  if (safeBase <= 8) {
+    return Math.max(2, safeBase);
+  }
+  return Math.max(4, Math.round(safeBase * 0.5));
+}
+
 export function resolvePreviewAspectRatio(
   naturalSize?: { width: number; height: number } | null,
   resultSize?: { width?: number; height?: number } | null,
@@ -117,7 +136,11 @@ export interface SdLogProgressLike {
   elapsedMs?: number;
   stageTeMs?: number;
   stageDitMs?: number;
+  stageHiresMs?: number;
+  hiresMs?: number;
   stageVaeMs?: number;
+  stageUpscaleMs?: number;
+  upscaleMs?: number;
   lastLogAgeMs?: number;
   httpStatus?: number;
   alive?: boolean;
@@ -131,7 +154,11 @@ export interface SdLogSnapLike {
   stageElapsedMs?: number;
   stageTeMs?: number;
   stageDitMs?: number;
+  stageHiresMs?: number;
+  hiresMs?: number;
   stageVaeMs?: number;
+  stageUpscaleMs?: number;
+  upscaleMs?: number;
   lastLogAgeMs?: number;
   lastPollHttpStatus?: number;
 }
@@ -139,7 +166,42 @@ export interface SdLogSnapLike {
 export interface SdLogFrozenTimings {
   stageTeMs: number;
   stageDitMs: number;
+  stageHiresMs?: number;
   stageVaeMs: number;
+  stageUpscaleMs?: number;
+}
+
+export interface SdStageTimingBadge {
+  key: 'te' | 'dit' | 'hires' | 'vae' | 'upscale';
+  label: 'TE' | 'DiT' | 'Hires' | 'VAE' | 'Upscale';
+  ms: number;
+  text: string;
+}
+
+export function buildStageTimingBadges(timings: {
+  stageTeMs?: number;
+  stageDitMs?: number;
+  stageHiresMs?: number;
+  stageVaeMs?: number;
+  stageUpscaleMs?: number;
+}): SdStageTimingBadge[] {
+  const entries: Array<{
+    key: SdStageTimingBadge['key'];
+    label: SdStageTimingBadge['label'];
+    ms: number;
+  }> = [
+    { key: 'te', label: 'TE', ms: Number(timings.stageTeMs) || 0 },
+    { key: 'dit', label: 'DiT', ms: Number(timings.stageDitMs) || 0 },
+    { key: 'hires', label: 'Hires', ms: Number(timings.stageHiresMs) || 0 },
+    { key: 'vae', label: 'VAE', ms: Number(timings.stageVaeMs) || 0 },
+    { key: 'upscale', label: 'Upscale', ms: Number(timings.stageUpscaleMs) || 0 },
+  ];
+  return entries
+    .filter((entry) => Number.isFinite(entry.ms) && entry.ms > 0)
+    .map((entry) => ({
+      ...entry,
+      text: `${entry.label} ${(entry.ms / 1000).toFixed(1)}s`,
+    }));
 }
 
 export function shouldPollSdLogsLive(
@@ -155,29 +217,61 @@ export function clampStageTimingsToTotal(
   teMs: number,
   ditMs: number,
   vaeMs: number,
-  totalElapsedMs?: number | null
-): { stageTeMs: number; stageDitMs: number; stageVaeMs: number } {
+  totalElapsedMs?: number | null,
+  hiresMs = 0,
+  upscaleMs = 0
+): {
+  stageTeMs: number;
+  stageDitMs: number;
+  stageHiresMs: number;
+  stageVaeMs: number;
+  stageUpscaleMs: number;
+} {
   const safeTe = Number.isFinite(teMs) && teMs > 0 ? teMs : 0;
   const safeDit = Number.isFinite(ditMs) && ditMs > 0 ? ditMs : 0;
+  const safeHires = Number.isFinite(hiresMs) && hiresMs > 0 ? hiresMs : 0;
   const safeVae = Number.isFinite(vaeMs) && vaeMs > 0 ? vaeMs : 0;
+  const safeUpscale = Number.isFinite(upscaleMs) && upscaleMs > 0 ? upscaleMs : 0;
 
   if (
     typeof totalElapsedMs !== 'number' ||
     !Number.isFinite(totalElapsedMs) ||
     totalElapsedMs <= 0
   ) {
-    return { stageTeMs: safeTe, stageDitMs: safeDit, stageVaeMs: safeVae };
+    return {
+      stageTeMs: safeTe,
+      stageDitMs: safeDit,
+      stageHiresMs: safeHires,
+      stageVaeMs: safeVae,
+      stageUpscaleMs: safeUpscale,
+    };
   }
 
   const cap = Math.max(0, totalElapsedMs);
   const cappedTe = Math.min(safeTe, cap);
   const cappedVae = Math.min(safeVae, Math.max(0, cap - cappedTe));
-  const cappedDit = Math.min(safeDit, Math.max(0, cap - cappedTe - cappedVae));
+  const cappedHires = Math.min(safeHires, Math.max(0, cap - cappedTe - cappedVae));
+  const cappedUpscale = Math.min(
+    safeUpscale,
+    Math.max(0, cap - cappedTe - cappedVae - cappedHires)
+  );
+  const cappedDit = Math.min(
+    safeDit,
+    Math.max(0, cap - cappedTe - cappedVae - cappedHires - cappedUpscale)
+  );
   return {
     stageTeMs: cappedTe,
     stageDitMs: cappedDit,
+    stageHiresMs: cappedHires,
     stageVaeMs: cappedVae,
+    stageUpscaleMs: cappedUpscale,
   };
+}
+
+function readStageMetricMs(primary?: number, alias?: number): number {
+  if (typeof primary === 'number' && Number.isFinite(primary) && primary > 0) return primary;
+  if (typeof alias === 'number' && Number.isFinite(alias) && alias > 0) return alias;
+  return 0;
 }
 
 export function resolveSdLogDiagnosticsView(input: {
@@ -196,60 +290,77 @@ export function resolveSdLogDiagnosticsView(input: {
   stageMs: number;
   effTeMs: number;
   effDitMs: number;
+  effHiresMs: number;
   effVaeMs: number;
+  effUpscaleMs: number;
+  timingBadges: SdStageTimingBadge[];
   timingQuick: string;
   statusLine: string;
 } {
-  const isRunning = Boolean(input.generating && input.runStatus === 'running');
   const prog = input.progress;
   const snap = input.snap;
   const frozen = input.frozenTimings;
+  const nativeReportedError =
+    Boolean(input.generating && input.runStatus === 'running') &&
+    (snap?.stage === 'error' || prog?.stage === 'error');
+  const isRunning = Boolean(input.generating && input.runStatus === 'running' && !nativeReportedError);
 
   let stateText: string;
-  if (isRunning) {
+  if (nativeReportedError || input.runStatus === 'error') {
+    stateText = '실패';
+  } else if (isRunning) {
     stateText = '실행 중';
   } else if (input.runStatus === 'done') {
     stateText = '완료';
   } else if (input.runStatus === 'cancelled') {
     stateText = '중단';
-  } else if (input.runStatus === 'error') {
-    stateText = '실패';
   } else if (input.hasCompletedResult || snap?.stage === 'done') {
     stateText = '완료';
   } else {
     stateText = '대기 중';
   }
 
-  const stageName = isRunning
-    ? prog?.stage || snap?.stage || ''
-    : input.runStatus === 'done'
-      ? 'done'
-      : input.runStatus === 'cancelled'
-        ? 'cancelled'
-        : input.runStatus === 'error'
-          ? 'error'
-          : '';
+  const stageName = nativeReportedError
+    ? 'error'
+    : isRunning
+      ? prog?.stage || snap?.stage || ''
+      : input.runStatus === 'done'
+        ? 'done'
+        : input.runStatus === 'cancelled'
+          ? 'cancelled'
+          : input.runStatus === 'error'
+            ? 'error'
+            : '';
 
   const stageLabel =
     stageName === 'conditioning'
       ? 'TE'
       : stageName === 'sampling' || stageName === 'generating'
         ? 'DiT'
-        : stageName === 'vae_decode' || stageName === 'tiling'
-          ? 'VAE'
-          : stageName === 'upscale'
-            ? '업스케일'
-            : stageName === 'encoding'
-              ? '인코딩'
-              : stageName === 'done'
-                ? '완료'
-                : stageName === 'cancelled'
-                  ? '중단'
-                  : stageName === 'error'
-                    ? '실패'
-                    : stageName === 'idle'
-                      ? ''
-                      : stageName;
+        : stageName === 'hires_fix' || stageName === 'hires'
+          ? 'Hires'
+          : stageName === 'vae_decode' || stageName === 'tiling'
+            ? 'VAE'
+            : stageName === 'upscale' || stageName === 'upscaling'
+              ? 'Upscale'
+              : stageName === 'loading'
+                ? '로딩'
+                : stageName === 'encoding'
+                  ? '인코딩'
+                  : stageName === 'done' || stageName === 'ready'
+                    ? '완료'
+                    : stageName === 'cancelled'
+                      ? '중단'
+                      : stageName === 'error'
+                        ? '실패'
+                        : stageName === 'idle'
+                          ? ''
+                          : stageName;
+
+  const progHiresMs = readStageMetricMs(prog?.stageHiresMs, prog?.hiresMs);
+  const snapHiresMs = readStageMetricMs(snap?.stageHiresMs, snap?.hiresMs);
+  const progUpscaleMs = readStageMetricMs(prog?.stageUpscaleMs, prog?.upscaleMs);
+  const snapUpscaleMs = readStageMetricMs(snap?.stageUpscaleMs, snap?.upscaleMs);
 
   const rawTeMs = isRunning
     ? prog?.stageTeMs || snap?.stageTeMs || 0
@@ -261,34 +372,69 @@ export function resolveSdLogDiagnosticsView(input: {
     : input.runStatus === 'idle'
       ? 0
       : frozen?.stageDitMs || prog?.stageDitMs || snap?.stageDitMs || 0;
+  const rawHiresMs = isRunning
+    ? progHiresMs || snapHiresMs || 0
+    : input.runStatus === 'idle'
+      ? 0
+      : frozen?.stageHiresMs || progHiresMs || snapHiresMs || 0;
   const rawVaeMs = isRunning
     ? prog?.stageVaeMs || snap?.stageVaeMs || 0
     : input.runStatus === 'idle'
       ? 0
       : frozen?.stageVaeMs || prog?.stageVaeMs || snap?.stageVaeMs || 0;
+  const rawUpscaleMs = isRunning
+    ? progUpscaleMs || snapUpscaleMs || 0
+    : input.runStatus === 'idle'
+      ? 0
+      : frozen?.stageUpscaleMs || progUpscaleMs || snapUpscaleMs || 0;
 
   const clamped = isRunning
-    ? { stageTeMs: rawTeMs, stageDitMs: rawDitMs, stageVaeMs: rawVaeMs }
-    : clampStageTimingsToTotal(rawTeMs, rawDitMs, rawVaeMs, input.completedElapsedMs);
+    ? {
+        stageTeMs: rawTeMs,
+        stageDitMs: rawDitMs,
+        stageHiresMs: rawHiresMs,
+        stageVaeMs: rawVaeMs,
+        stageUpscaleMs: rawUpscaleMs,
+      }
+    : clampStageTimingsToTotal(
+        rawTeMs,
+        rawDitMs,
+        rawVaeMs,
+        input.completedElapsedMs,
+        rawHiresMs,
+        rawUpscaleMs
+      );
 
   const effTeMs = clamped.stageTeMs;
   const effDitMs = clamped.stageDitMs;
+  const effHiresMs = clamped.stageHiresMs;
   const effVaeMs = clamped.stageVaeMs;
+  const effUpscaleMs = clamped.stageUpscaleMs;
 
   const stageMs = isRunning
     ? (typeof prog?.stageElapsedMs === 'number' && prog.stageElapsedMs > 0
         ? prog.stageElapsedMs
         : undefined) ??
-      (effDitMs > 0 ? effDitMs : undefined) ??
       (typeof snap?.stageElapsedMs === 'number' && snap.stageElapsedMs > 0
         ? snap.stageElapsedMs
         : undefined) ??
+      (stageName === 'sampling' && effDitMs > 0 ? effDitMs : undefined) ??
+      (stageName === 'hires_fix' && effHiresMs > 0 ? effHiresMs : undefined) ??
+      (stageName === 'upscale' && effUpscaleMs > 0 ? effUpscaleMs : undefined) ??
       (prog?.elapsedMs || input.liveTickMs || 0)
     : 0;
 
+  const timingBadges = buildStageTimingBadges({
+    stageTeMs: effTeMs,
+    stageDitMs: effDitMs,
+    stageHiresMs: effHiresMs,
+    stageVaeMs: effVaeMs,
+    stageUpscaleMs: effUpscaleMs,
+  });
+
   const timingQuick =
-    !isRunning && (effTeMs > 0 || effDitMs > 0 || effVaeMs > 0)
-      ? `TE ${(effTeMs / 1000).toFixed(1)}s · DiT ${(effDitMs / 1000).toFixed(1)}s · VAE ${(effVaeMs / 1000).toFixed(1)}s`
+    !isRunning && timingBadges.length > 0
+      ? timingBadges.map((b) => b.text).join(' · ')
       : '';
 
   const ageMs = isRunning ? (snap?.lastLogAgeMs ?? prog?.lastLogAgeMs) : undefined;
@@ -312,7 +458,10 @@ export function resolveSdLogDiagnosticsView(input: {
     stageMs,
     effTeMs,
     effDitMs,
+    effHiresMs,
     effVaeMs,
+    effUpscaleMs,
+    timingBadges,
     timingQuick,
     statusLine,
   };

@@ -6,7 +6,10 @@ import {
   SD_DIM_STEP,
   type AspectRatioPresetId,
 } from '../utils/aspectRatio';
-import { computeHiresFixTargetSize } from '../utils/sdLogDiagnostics';
+import {
+  computeHiresFixTargetSize,
+  resolveHiresFixSteps,
+} from '../utils/sdLogDiagnostics';
 
 export interface LanaSamplingOption {
   value: string;
@@ -128,8 +131,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
     onClearInitImage,
   }) => {
     const hiresTarget = computeHiresFixTargetSize(width, height, hiresFixScale);
-    const resolvedHiresStepPreview =
-      hiresFixSteps > 0 ? hiresFixSteps : Math.max(1, Math.round((steps || 20) / 2));
+    const resolvedHiresStepPreview = resolveHiresFixSteps(hiresFixSteps, steps);
     return (
       <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
         <div className="flex items-center justify-between gap-2 min-w-0">
@@ -285,74 +287,6 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
           </div>
         </div>
 
-        {/* Auto Upscale Toggle + x2 / x4 Scale Selector */}
-        <div
-          data-testid="generate-auto-upscale-box"
-          className="rounded-xl border border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] px-3 py-2.5 space-y-1.5 min-w-0"
-        >
-          <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="flex items-center gap-1.5 min-w-0">
-              <Sparkles className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-              <span className="text-xs font-bold truncate">Auto Upscale</span>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {autoUpscale && (
-                <div
-                  data-testid="generate-upscale-scale-group"
-                  className="inline-flex rounded-xl p-0.5 bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200/80 dark:border-white/10"
-                >
-                  {([2, 4] as const).map((sc) => {
-                    const active = autoUpscaleScale === sc;
-                    return (
-                      <button
-                        key={sc}
-                        type="button"
-                        data-testid={`generate-upscale-x${sc}`}
-                        aria-pressed={active}
-                        onClick={() => onChangeAutoUpscaleScale(sc)}
-                        className={`h-6 px-2.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
-                          active
-                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
-                            : 'text-slate-600 dark:text-slate-300'
-                        }`}
-                      >
-                        ×{sc}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              <button
-                type="button"
-                role="switch"
-                data-testid="generate-auto-upscale-toggle"
-                aria-checked={autoUpscale}
-                aria-label="Auto Upscale"
-                onClick={() => onChangeAutoUpscale(!autoUpscale)}
-                className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
-                  autoUpscale
-                    ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
-                    : 'bg-slate-300 dark:bg-white/20'
-                }`}
-              >
-                <div
-                  className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
-                    autoUpscale ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
-            </div>
-          </div>
-          {autoUpscale && (
-            <p
-              data-testid="generate-auto-upscale-summary"
-              className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
-            >
-              {activeUpscalerSummary}
-            </p>
-          )}
-        </div>
-
         {/* Hires.fix (2-stage diffusion) Toggle + Options */}
         <div
           data-testid="generate-hires-fix-box"
@@ -437,16 +371,22 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                 <div>
                   <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
                     <span className="text-slate-500 dark:text-slate-400">2단계 스텝</span>
-                    <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                      {hiresFixSteps === 0 ? `절반(${resolvedHiresStepPreview})` : '0=절반'}
+                    <span
+                      data-testid="generate-hires-steps-hint"
+                      className="text-[10px] text-slate-400 dark:text-slate-500"
+                    >
+                      {hiresFixSteps === 0
+                        ? `자동 (${resolvedHiresStepPreview}스텝 적용)`
+                        : '0=자동'}
                     </span>
                   </div>
                   <NumericInput
                     min={0}
                     max={60}
-                    fallbackOnEmpty={12}
+                    fallbackOnEmpty={0}
                     commitOnBlurOnly
                     commitRef={hiresStepsCommitRef}
+                    placeholder="0 (자동)"
                     ariaLabel="Hires.fix 2단계 스텝"
                     value={hiresFixSteps}
                     onChange={onChangeHiresFixSteps}
@@ -461,6 +401,74 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                 {`${width}×${height} → ${hiresTarget.width}×${hiresTarget.height} · ${hiresUpscaleMethodSummary}`}
               </p>
             </div>
+          )}
+        </div>
+
+        {/* Auto Upscale Toggle + x2 / x4 Scale Selector */}
+        <div
+          data-testid="generate-auto-upscale-box"
+          className="rounded-xl border border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] px-3 py-2.5 space-y-1.5 min-w-0"
+        >
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Sparkles className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+              <span className="text-xs font-bold truncate">Auto Upscale</span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {autoUpscale && (
+                <div
+                  data-testid="generate-upscale-scale-group"
+                  className="inline-flex rounded-xl p-0.5 bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200/80 dark:border-white/10"
+                >
+                  {([2, 4] as const).map((sc) => {
+                    const active = autoUpscaleScale === sc;
+                    return (
+                      <button
+                        key={sc}
+                        type="button"
+                        data-testid={`generate-upscale-x${sc}`}
+                        aria-pressed={active}
+                        onClick={() => onChangeAutoUpscaleScale(sc)}
+                        className={`h-6 px-2.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        ×{sc}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              <button
+                type="button"
+                role="switch"
+                data-testid="generate-auto-upscale-toggle"
+                aria-checked={autoUpscale}
+                aria-label="Auto Upscale"
+                onClick={() => onChangeAutoUpscale(!autoUpscale)}
+                className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                  autoUpscale
+                    ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                    : 'bg-slate-300 dark:bg-white/20'
+                }`}
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                    autoUpscale ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+          {autoUpscale && (
+            <p
+              data-testid="generate-auto-upscale-summary"
+              className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+            >
+              {activeUpscalerSummary}
+            </p>
           )}
         </div>
 
