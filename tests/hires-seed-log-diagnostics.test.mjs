@@ -14,6 +14,7 @@ import {
   parseSdLogProgressFromRingBuffer,
   resolveExclusiveEnhancementToggle,
   resolveHiresFixSteps,
+  resolveImageModelDefaultPreset,
   resolveLanaProgressPresentation,
   resolvePreviewAspectRatio,
   resolveSdLogDiagnosticsView,
@@ -468,6 +469,122 @@ describe('Lana batch seed uniqueness, Hires.fix sizing, SD log diag guards & pre
     assert.ok(afterUpscaleDone.timingQuick.includes('VAE 2.7s'));
   });
 
+  it('omits HTTP XXX, 최근 로그, and exit= noise from surface statusLine while keeping clipboard diagnostics intact', () => {
+    const noisySnap = {
+      alive: true,
+      exitCode: 137,
+      stage: 'sampling',
+      stageElapsedMs: 12000,
+      stageTeMs: 1800,
+      stageDitMs: 9200,
+      stageVaeMs: 1500,
+      lastLogAgeMs: 2400,
+      lastPollHttpStatus: 200,
+    };
+
+    for (const cfg of [
+      { runStatus: 'idle', generating: false, progress: null },
+      { runStatus: 'running', generating: true, progress: { stage: 'sampling', stageElapsedMs: 5000, lastLogAgeMs: 1100, httpStatus: 200 } },
+      { runStatus: 'done', generating: false, progress: null, completedElapsedMs: 14000, hasCompletedResult: true },
+      { runStatus: 'cancelled', generating: false, progress: null },
+      { runStatus: 'error', generating: false, progress: null },
+    ]) {
+      const view = resolveSdLogDiagnosticsView({
+        ...cfg,
+        snap: noisySnap,
+        liveTickMs: cfg.generating ? 5000 : 0,
+      });
+      assert.equal(/HTTP\s*\d*/i.test(view.statusLine), false, `statusLine leaked HTTP: ${view.statusLine}`);
+      assert.equal(view.statusLine.includes('최근 로그'), false, `statusLine leaked 최근 로그: ${view.statusLine}`);
+      assert.equal(/exit=/i.test(view.statusLine), false, `statusLine leaked exit=: ${view.statusLine}`);
+    }
+
+    const appSrc = readFileSync(path.join(repoRoot, 'src', 'App.tsx'), 'utf8');
+    // Main studio renders LanaSdLogViewer strictly on error or when opened via error banner button
+    assert.ok(appSrc.includes('data-testid="notice-open-diag-logs"'));
+    assert.ok(appSrc.includes("activeStudioMode === 'video' ? videoRunStatus : genRunStatus) === 'error'"));
+    // Engine tab passes hideCollapsedStatus so collapsed header only displays clean title
+    assert.ok(appSrc.includes('hideCollapsedStatus'));
+    assert.ok(appSrc.includes('title="엔진 진단 로그"'));
+    // Clipboard buildText still keeps full diagnostic details for debugging
+    assert.ok(appSrc.includes('poll=HTTP ${s.lastPollHttpStatus}'));
+    assert.ok(appSrc.includes('exit=${s.exitCode}'));
+    assert.ok(appSrc.includes('cli=${s.cliArgsSummary}'));
+    assert.ok(appSrc.includes('timing ${timingFields}'));
+  });
+
+  it('restores up-to-date DiT model defaults and shows CFG <= 1.0 negative prompt notice', () => {
+    assert.deepEqual(resolveImageModelDefaultPreset('FLUX.2 Klein 4B'), {
+      width: 1024,
+      height: 1024,
+      steps: 4,
+      cfgScale: 1,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    });
+    assert.deepEqual(resolveImageModelDefaultPreset('Qwen-Image 2.1 Turbo'), {
+      width: 1024,
+      height: 1024,
+      steps: 8,
+      cfgScale: 1,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    });
+    assert.deepEqual(resolveImageModelDefaultPreset('MOSS-Image-Fast'), {
+      width: 1024,
+      height: 1024,
+      steps: 4,
+      cfgScale: 1,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    });
+    assert.deepEqual(resolveImageModelDefaultPreset('MOSS-Image 4-step'), {
+      width: 1024,
+      height: 1024,
+      steps: 4,
+      cfgScale: 1,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    });
+    assert.deepEqual(resolveImageModelDefaultPreset('MOSS-Image Base'), {
+      width: 1024,
+      height: 1024,
+      steps: 25,
+      cfgScale: 3.5,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    });
+    assert.deepEqual(resolveImageModelDefaultPreset('MOSS-Image SFT'), {
+      width: 1024,
+      height: 1024,
+      steps: 25,
+      cfgScale: 3.5,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    });
+    assert.deepEqual(resolveImageModelDefaultPreset('Anima Turbo v1'), {
+      width: 832,
+      height: 1216,
+      steps: 10,
+      cfgScale: 1.5,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    });
+
+    const composerSrc = readFileSync(
+      path.join(repoRoot, 'src', 'components', 'LanaPromptComposer.tsx'),
+      'utf8'
+    );
+    assert.ok(composerSrc.includes('CFG 1.0 이하에서는 부정 프롬프트가 반영되지 않습니다'));
+  });
+
   it('contains no forbidden UI words in modified Lana components', () => {
     const forbidden = ['공식', '호환', '호환판', '완전판', '최종', '완전', '완벽', '초고도', '원본 기준'];
     const samplingSrc = readFileSync(
@@ -478,9 +595,14 @@ describe('Lana batch seed uniqueness, Hires.fix sizing, SD log diag guards & pre
       path.join(repoRoot, 'src', 'utils', 'sdLogDiagnostics.ts'),
       'utf8'
     );
+    const composerSrc = readFileSync(
+      path.join(repoRoot, 'src', 'components', 'LanaPromptComposer.tsx'),
+      'utf8'
+    );
     for (const word of forbidden) {
       assert.equal(samplingSrc.includes(word), false, `forbidden word found in LanaSamplingCard.tsx: ${word}`);
       assert.equal(diagSrc.includes(word), false, `forbidden word found in sdLogDiagnostics.ts: ${word}`);
+      assert.equal(composerSrc.includes(word), false, `forbidden word found in LanaPromptComposer.tsx: ${word}`);
     }
   });
 });

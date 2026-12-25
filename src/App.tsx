@@ -95,6 +95,7 @@ import {
   normalizeHiresFixStepsInput,
   normalizeMutuallyExclusiveEnhancement,
   resolveExclusiveEnhancementToggle,
+  resolveImageModelDefaultPreset,
   resolveLanaProgressPresentation,
   resolvePreviewAspectRatio,
   resolveSdLogDiagnosticsView,
@@ -394,9 +395,25 @@ const LanaSdLogViewer: React.FC<{
   runId: number;
   completedElapsedMs?: number | null;
   hasCompletedResult?: boolean;
+  defaultOpen?: boolean;
+  title?: string;
+  hideCollapsedStatus?: boolean;
 }> = React.memo(
-  ({ progress, generating, runStatus, runId, completedElapsedMs, hasCompletedResult }) => {
-    const [open, setOpen] = useState(false);
+  ({
+    progress,
+    generating,
+    runStatus,
+    runId,
+    completedElapsedMs,
+    hasCompletedResult,
+    defaultOpen = false,
+    title = '엔진 진단 로그',
+    hideCollapsedStatus = false,
+  }) => {
+    const [open, setOpen] = useState(Boolean(defaultOpen));
+    useEffect(() => {
+      if (defaultOpen) setOpen(true);
+    }, [defaultOpen]);
     const [mode, setMode] = useState<'live' | 'last'>('live');
     const [snap, setSnap] = useState<RonaSdLogsSnapshot | null>(null);
     const [lastRun, setLastRun] = useState<RonaSdLastRunLog | null>(null);
@@ -709,8 +726,13 @@ const LanaSdLogViewer: React.FC<{
         onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
         <summary className="cursor-pointer select-none font-semibold flex items-center justify-between gap-2 min-w-0 hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
-          <span className="shrink-0">SD 로그 진단{diag.isRunning ? ' · 생성 중' : ''}</span>
-          <span className="min-w-0 truncate text-[10px] opacity-80">{statusLine}</span>
+          <span className="shrink-0">
+            {title}
+            {!hideCollapsedStatus && diag.isRunning ? ' · 생성 중' : ''}
+          </span>
+          {(!hideCollapsedStatus || open) && statusLine && (
+            <span className="min-w-0 truncate text-[10px] opacity-80">{statusLine}</span>
+          )}
         </summary>
         <div className="mt-2 space-y-2">
           <div className="grid grid-cols-3 gap-1.5">
@@ -976,6 +998,7 @@ export const App: React.FC = () => {
     }>
   >([]);
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(null);
+  const [studioDiagViewerOpen, setStudioDiagViewerOpen] = useState(false);
 
   const studioRef = useRef<RonaSdStudioSnapshot | null>(null);
   studioRef.current = studio;
@@ -2778,6 +2801,7 @@ export const App: React.FC = () => {
       lastGeneratedSeedRef.current = explicitBatchSeeds[explicitBatchSeeds.length - 1];
     }
     setNotice(null);
+    setStudioDiagViewerOpen(false);
     highWaterPercentRef.current = 0;
     activeRunHiresFixRef.current = Boolean(workState.hiresFixEnabled);
     activeGenStartTsRef.current = startTs;
@@ -3739,67 +3763,7 @@ export const App: React.FC = () => {
       studio?.imageBackend === 'server'
         ? `${serverSelectedMain?.displayName || ''} ${serverSelectedMain?.filename || ''}`
         : `${selectedModel?.name || ''} ${selectedModel?.checkpointPath || ''} ${selectedModel?.ditModelPath || ''}`;
-    const low = targetName.toLowerCase();
-    let nextPreset: {
-      width: number;
-      height: number;
-      steps: number;
-      cfgScale: number;
-      sampler: string;
-      scheduler: string;
-      clipSkip: number;
-    };
-    if (/z[-_.]?image/i.test(low)) {
-      nextPreset = {
-        width: 768,
-        height: 1024,
-        steps: 8,
-        cfgScale: 1.0,
-        sampler: 'euler',
-        scheduler: 'simple',
-        clipSkip: -1,
-      };
-    } else if (/flux.*schnell/i.test(low)) {
-      nextPreset = {
-        width: 1024,
-        height: 1024,
-        steps: 4,
-        cfgScale: 1.0,
-        sampler: 'euler',
-        scheduler: 'simple',
-        clipSkip: -1,
-      };
-    } else if (/flux/i.test(low)) {
-      nextPreset = {
-        width: 1024,
-        height: 1024,
-        steps: 20,
-        cfgScale: 1.0,
-        sampler: 'euler',
-        scheduler: 'simple',
-        clipSkip: -1,
-      };
-    } else if (/sd1\.?5|v1-5/i.test(low)) {
-      nextPreset = {
-        width: 512,
-        height: 512,
-        steps: 25,
-        cfgScale: 7.0,
-        sampler: 'euler_a',
-        scheduler: 'karras',
-        clipSkip: 2,
-      };
-    } else {
-      nextPreset = {
-        width: 832,
-        height: 1216,
-        steps: 24,
-        cfgScale: 6.0,
-        sampler: 'euler_a',
-        scheduler: 'karras',
-        clipSkip: 2,
-      };
-    }
+    const nextPreset = resolveImageModelDefaultPreset(targetName);
     setWidth(nextPreset.width);
     setHeight(nextPreset.height);
     setAspectRatio(detectAspectRatioPreset(nextPreset.width, nextPreset.height));
@@ -3920,6 +3884,7 @@ export const App: React.FC = () => {
     setVideoGenStartedAt(startedAt);
     setVideoRunId((prev) => prev + 1);
     setVideoRunStatus('running');
+    setStudioDiagViewerOpen(false);
     setVideoSubmitting(true);
     setVideoProgress({ phase: '영상 엔진 준비 중…', percent: 2, elapsedMs: 0 });
     setVideoStatusNotice(null);
@@ -4858,9 +4823,33 @@ export const App: React.FC = () => {
             }`}
           >
             <span className="min-w-0 flex-1 break-words">{notice.text}</span>
-            <button type="button" onClick={() => setNotice(null)} className="shrink-0">
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {notice.kind === 'error' && (
+                <button
+                  type="button"
+                  data-testid="notice-open-diag-logs"
+                  onClick={() => {
+                    setStudioDiagViewerOpen(true);
+                    if (tab !== 'generate') switchStudioTab('generate');
+                  }}
+                  className="px-2 py-1 rounded-lg border border-current/35 bg-white/60 dark:bg-black/25 text-[11px] font-semibold whitespace-nowrap hover:bg-white/90 dark:hover:bg-black/40 transition-colors"
+                >
+                  진단 로그 보기
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setNotice(null);
+                  setStudioDiagViewerOpen(false);
+                  if (genRunStatus === 'error') setGenRunStatus('idle');
+                  if (videoRunStatus === 'error') setVideoRunStatus('idle');
+                }}
+                className="shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -5530,21 +5519,28 @@ export const App: React.FC = () => {
                   </div>
                 )}
 
-                {/* SD / Video engine diagnostics viewer (collapsed by default; polls while actively generating and freezes immediately on completion) */}
-                <LanaSdLogViewer
-                  progress={activeStudioMode === 'video' ? videoProgress : progress}
-                  generating={activeStudioMode === 'video' ? videoSubmitting : generating}
-                  runStatus={activeStudioMode === 'video' ? videoRunStatus : genRunStatus}
-                  runId={activeStudioMode === 'video' ? videoRunId : genRunId}
-                  completedElapsedMs={
-                    activeStudioMode === 'video'
-                      ? videoResult?.elapsedMs ?? null
-                      : latestResult?.elapsedMs ?? null
-                  }
-                  hasCompletedResult={
-                    activeStudioMode === 'video' ? Boolean(videoResult?.videoUrl) : Boolean(latestResult?.dataUrl)
-                  }
-                />
+                {/* Engine diagnostics viewer: hidden during normal studio flow; shown only on error or when explicitly opened from an error banner */}
+                {((activeStudioMode === 'video' ? videoRunStatus : genRunStatus) === 'error' ||
+                  studioDiagViewerOpen) && (
+                  <LanaSdLogViewer
+                    defaultOpen
+                    title="엔진 진단 로그"
+                    progress={activeStudioMode === 'video' ? videoProgress : progress}
+                    generating={activeStudioMode === 'video' ? videoSubmitting : generating}
+                    runStatus={activeStudioMode === 'video' ? videoRunStatus : genRunStatus}
+                    runId={activeStudioMode === 'video' ? videoRunId : genRunId}
+                    completedElapsedMs={
+                      activeStudioMode === 'video'
+                        ? videoResult?.elapsedMs ?? null
+                        : latestResult?.elapsedMs ?? null
+                    }
+                    hasCompletedResult={
+                      activeStudioMode === 'video'
+                        ? Boolean(videoResult?.videoUrl)
+                        : Boolean(latestResult?.dataUrl)
+                    }
+                  />
+                )}
 
                 {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
                 {activeStudioMode === 'image' && !generating && latestResult && (
@@ -5725,7 +5721,11 @@ export const App: React.FC = () => {
                       </div>
                       <button
                         type="button"
-                        onClick={() => setVideoStatusNotice(null)}
+                        onClick={() => {
+                          setVideoStatusNotice(null);
+                          setStudioDiagViewerOpen(false);
+                          if (videoRunStatus === 'error') setVideoRunStatus('idle');
+                        }}
                         className="shrink-0 opacity-75 hover:opacity-100"
                         aria-label="안내 닫기"
                       >
@@ -6483,6 +6483,7 @@ export const App: React.FC = () => {
                     externalNegativePrompt={negativePrompt}
                     externalPrefixId={promptPrefixId}
                     externalPrefixText={promptPrefixText}
+                    cfgScale={cfgScale}
                     syncVersion={promptSyncVersion}
                     prefixPresets={prefixPresets}
                     cardSurfaceCls={cardSurfaceCls}
@@ -7695,6 +7696,8 @@ export const App: React.FC = () => {
             </div>
 
             <LanaSdLogViewer
+              title="엔진 진단 로그"
+              hideCollapsedStatus
               progress={progress}
               generating={generating}
               runStatus={genRunStatus}

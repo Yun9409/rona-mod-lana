@@ -1010,16 +1010,9 @@ export function resolveSdLogDiagnosticsView(input: {
       ? timingBadges.map((b) => b.text).join(' · ')
       : '';
 
-  const ageMs = isRunning ? (snap?.lastLogAgeMs ?? prog?.lastLogAgeMs) : undefined;
-  const http = snap?.lastPollHttpStatus ?? prog?.httpStatus;
-
   const statusLine = [
     stateText,
     timingQuick || (isRunning && stageLabel ? `${stageLabel} ${(stageMs / 1000).toFixed(1)}s` : ''),
-    typeof ageMs === 'number' && ageMs >= 0 && isRunning
-      ? `최근 로그 ${(ageMs / 1000).toFixed(1)}s 전`
-      : '',
-    http ? `HTTP ${http}` : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -1037,5 +1030,136 @@ export function resolveSdLogDiagnosticsView(input: {
     timingBadges,
     timingQuick,
     statusLine,
+  };
+}
+
+export interface LanaImageModelDefaultPreset {
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  sampler: string;
+  scheduler: string;
+  clipSkip: number;
+}
+
+export function resolveImageModelDefaultPreset(targetName: string): LanaImageModelDefaultPreset {
+  const low = String(targetName || '').toLowerCase();
+  const norm = low.replace(/[_\-./\\]+/g, ' ');
+  const hasKlein = /\bklein\b/.test(norm);
+  const hasQwen = /\bqwen\b/.test(norm);
+  const hasMoss = /\bmoss\b/.test(norm);
+  const hasAnima = /\banima\b/.test(norm);
+  const hasTurbo = /\bturbo\b/.test(norm);
+  const hasMossFast =
+    /\b(?:fast|4step|turbo)\b/.test(norm) || /\b4\s+step\b/.test(norm);
+
+  if (hasKlein) {
+    return {
+      width: 1024,
+      height: 1024,
+      steps: 4,
+      cfgScale: 1,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    };
+  }
+  if (hasQwen && hasTurbo) {
+    return {
+      width: 1024,
+      height: 1024,
+      steps: 8,
+      cfgScale: 1,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    };
+  }
+  if (hasMoss && hasMossFast) {
+    return {
+      width: 1024,
+      height: 1024,
+      steps: 4,
+      cfgScale: 1,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    };
+  }
+  if (hasMoss) {
+    return {
+      width: 1024,
+      height: 1024,
+      steps: 25,
+      cfgScale: 3.5,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    };
+  }
+  if (hasAnima && hasTurbo) {
+    return {
+      width: 832,
+      height: 1216,
+      steps: 10,
+      cfgScale: 1.5,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    };
+  }
+  if (/z[-_.]?image/i.test(low)) {
+    return {
+      width: 768,
+      height: 1024,
+      steps: 8,
+      cfgScale: 1.0,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    };
+  }
+  if (/flux.*schnell/i.test(low)) {
+    return {
+      width: 1024,
+      height: 1024,
+      steps: 4,
+      cfgScale: 1.0,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    };
+  }
+  if (/flux/i.test(low)) {
+    return {
+      width: 1024,
+      height: 1024,
+      steps: 20,
+      cfgScale: 1.0,
+      sampler: 'euler',
+      scheduler: 'simple',
+      clipSkip: -1,
+    };
+  }
+  if (/sd1\.?5|v1-5/i.test(low)) {
+    return {
+      width: 512,
+      height: 512,
+      steps: 25,
+      cfgScale: 7.0,
+      sampler: 'euler_a',
+      scheduler: 'karras',
+      clipSkip: 2,
+    };
+  }
+  return {
+    width: 832,
+    height: 1216,
+    steps: 24,
+    cfgScale: 6.0,
+    sampler: 'euler_a',
+    scheduler: 'karras',
+    clipSkip: 2,
   };
 }

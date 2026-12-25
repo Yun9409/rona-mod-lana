@@ -20,6 +20,7 @@ export interface LanaPromptComposerProps {
   externalNegativePrompt: string;
   externalPrefixId: string;
   externalPrefixText: string;
+  cfgScale?: number;
   syncVersion: number;
   prefixPresets: LanaPrefixPreset[];
   cardSurfaceCls: string;
@@ -42,6 +43,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
     externalNegativePrompt,
     externalPrefixId,
     externalPrefixText,
+    cfgScale,
     syncVersion,
     prefixPresets,
     cardSurfaceCls,
@@ -300,6 +302,14 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
             }}
             className={`w-full p-2.5 text-xs ${inputSurfaceCls}`}
           />
+          {typeof cfgScale === 'number' && Number.isFinite(cfgScale) && cfgScale <= 1.0 && (
+            <p
+              data-testid="negative-prompt-cfg-hint"
+              className="text-[11px] text-amber-600 dark:text-amber-400 pt-0.5"
+            >
+              CFG 1.0 이하에서는 부정 프롬프트가 반영되지 않습니다
+            </p>
+          )}
         </div>
 
         <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-2.5 space-y-2">
