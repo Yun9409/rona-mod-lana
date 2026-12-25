@@ -295,7 +295,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
           <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
               <Layers className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-              <span className="text-xs font-bold truncate">Hires.fix (2단계 디퓨전)</span>
+              <span className="text-xs font-bold truncate">Hires.fix 고해상도 보정</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
               {hiresFixEnabled && (
@@ -329,7 +329,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                 role="switch"
                 data-testid="generate-hires-fix-toggle"
                 aria-checked={hiresFixEnabled}
-                aria-label="Hires.fix (2단계 디퓨전)"
+                aria-label="Hires.fix 고해상도 보정"
                 onClick={() => onChangeHiresFixEnabled(!hiresFixEnabled)}
                 className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
                   hiresFixEnabled
@@ -376,7 +376,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                       className="text-[10px] text-slate-400 dark:text-slate-500"
                     >
                       {hiresFixSteps === 0
-                        ? `자동 (${resolvedHiresStepPreview}스텝 적용)`
+                        ? `자동 · ${resolvedHiresStepPreview}스텝`
                         : '0=자동'}
                     </span>
                   </div>
@@ -386,7 +386,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                     fallbackOnEmpty={0}
                     commitOnBlurOnly
                     commitRef={hiresStepsCommitRef}
-                    placeholder="0 (자동)"
+                    placeholder="자동"
                     ariaLabel="Hires.fix 2단계 스텝"
                     value={hiresFixSteps}
                     onChange={onChangeHiresFixSteps}

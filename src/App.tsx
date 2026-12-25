@@ -191,7 +191,7 @@ interface PromptPreset {
 const DEFAULT_PRESETS: PromptPreset[] = [
   {
     id: 'illustrious-hq',
-    name: '애니 고화질 (Illustrious/NoobAI)',
+    name: '애니 고화질 · Illustrious',
     prefix: 'masterpiece, best quality, newest, absurdres, highres, very aesthetic',
     negative: 'lowres, bad anatomy, bad hands, text, error, worst quality, low quality, jpeg artifacts, blurry',
     builtin: true,
@@ -791,12 +791,12 @@ const LanaSdLogViewer: React.FC<{
               {mode === 'last' && lastRun?.path && <div className="opacity-70 break-all">{lastRun.path}</div>}
               <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-slate-900/[0.05] dark:bg-black/30 p-2 text-[10px] leading-snug">
                 {mode === 'live'
-                  ? snap?.fullLogs || snap?.recentLogs || (window.rona?.models.getSdLogs ? '(로그 대기 중...)' : '(호스트 앱을 업데이트해야 로그를 볼 수 있습니다)')
+                  ? snap?.fullLogs || snap?.recentLogs || (window.rona?.models.getSdLogs ? '로그 대기 중...' : '호스트 앱을 업데이트해야 로그를 볼 수 있습니다')
                   : lastRun
                     ? lastRun.exists
                       ? lastRun.content
-                      : '(저장된 직전 로그가 없습니다)'
-                    : '(불러오는 중...)'}
+                      : '저장된 직전 로그가 없습니다'
+                    : '불러오는 중...'}
               </pre>
             </div>
           )}
@@ -1474,6 +1474,9 @@ export const App: React.FC = () => {
           studioPersistRef.current = savedStudioPersist;
         }
         let snap = rawSnap;
+        const nextServerIntegrationEnabled = detectedDesktop
+          ? true
+          : snap?.serverIntegrationEnabled !== false;
         // PC 데스크톱에서는 빈 안드로이드 로컬 보관함('sd') 대신 기본 PC(CUDA) 모드로 자동 전환합니다.
         if (detectedDesktop && snap && snap.imageBackend === 'sd') {
           snap = await window.rona.images
@@ -1484,6 +1487,7 @@ export const App: React.FC = () => {
         if (hydrateInputs && snap && savedStudioPersist && typeof savedStudioPersist === 'object') {
           const restorePatch: Record<string, unknown> = {};
           const hostLooksResetToDefault =
+            nextServerIntegrationEnabled &&
             snap.imageBackend === 'sd' &&
             !snap.serverSelectedModelId &&
             !snap.serverSelectedVaeId &&
@@ -1509,7 +1513,9 @@ export const App: React.FC = () => {
           if (!snap.serverSelectedLlmEncoderId && savedStudioPersist.serverSelectedLlmEncoderId) {
             restorePatch.serverSelectedLlmEncoderId = savedStudioPersist.serverSelectedLlmEncoderId;
           }
-          const effectiveServer = (restorePatch.imageBackend ?? snap.imageBackend) === 'server';
+          const effectiveServer =
+            nextServerIntegrationEnabled &&
+            (restorePatch.imageBackend ?? snap.imageBackend) === 'server';
           const fallbackUpscaler = effectiveServer
             ? savedStudioPersist.serverUpscalerModel
             : savedStudioPersist.localUpscalerModel;
@@ -1546,8 +1552,13 @@ export const App: React.FC = () => {
               : 128
           );
         }
-        if (snap?.serverModels) setServerModels(snap.serverModels);
-        if (snap?.serverStatus) setServerStatus(snap.serverStatus);
+        if (nextServerIntegrationEnabled) {
+          if (snap?.serverModels) setServerModels(snap.serverModels);
+          if (snap?.serverStatus) setServerStatus(snap.serverStatus);
+        } else {
+          setServerModels(null);
+          setServerStatus(null);
+        }
         if (typeof snap?.ontologyAdviceEnabled === 'boolean') {
           setOntologyAdviceEnabled(snap.ontologyAdviceEnabled);
         } else if (typeof snap?.serverStatus?.ontologyAdviceEnabled === 'boolean') {
@@ -1742,8 +1753,13 @@ export const App: React.FC = () => {
             : next;
         setStudio(mergedNext);
         saveStudioPersistMirror(mergedNext);
-        if (mergedNext.serverModels) setServerModels(mergedNext.serverModels);
-        if (mergedNext.serverStatus) setServerStatus(mergedNext.serverStatus);
+        if (isDesktopHost || mergedNext.serverIntegrationEnabled !== false) {
+          if (mergedNext.serverModels) setServerModels(mergedNext.serverModels);
+          if (mergedNext.serverStatus) setServerStatus(mergedNext.serverStatus);
+        } else {
+          setServerModels(null);
+          setServerStatus(null);
+        }
         if ('imageBackend' in patch) {
           // 모드 전환(로컬 <-> 서버) 직전 현재 모델의 프롬프트·접두사를 저장하고 대상 모델의 프롬프트·접두사를 복원합니다.
           const prevKey = resolveActiveModelSettingsKey(studioRef.current);
@@ -1806,8 +1822,21 @@ export const App: React.FC = () => {
     [hydrateStudioInputs, persistCurrentModelPromptState, savePerModelSettingSet, saveStudioPersistMirror]
   );
 
+  const serverIntegrationEnabled = isDesktopHost ? true : studio?.serverIntegrationEnabled !== false;
+  const effectiveImageBackend =
+    !serverIntegrationEnabled && studio?.imageBackend === 'server'
+      ? 'sd'
+      : studio?.imageBackend || 'sd';
+  const serverBackendActive = serverIntegrationEnabled && effectiveImageBackend === 'server';
+
+  useEffect(() => {
+    if (!serverIntegrationEnabled && videoExecMode === 'server') {
+      setVideoExecMode('local');
+    }
+  }, [serverIntegrationEnabled, videoExecMode]);
+
   const refreshServerCatalog = useCallback(async (rescan = false) => {
-    if (!window.rona) return;
+    if (!window.rona || !serverIntegrationEnabled) return;
     setLoadingServerModels(true);
     try {
       const [cat, st] = await Promise.allSettled([
@@ -1843,18 +1872,19 @@ export const App: React.FC = () => {
     } finally {
       setLoadingServerModels(false);
     }
-  }, []);
+  }, [serverIntegrationEnabled]);
 
   const handleSwitchBackendSource = useCallback(
     async (target: 'sd' | 'server') => {
       if (generating) return;
+      if (!serverIntegrationEnabled && target === 'server') return;
       setStudio((prev) => (prev ? { ...prev, imageBackend: target } : prev));
       await commitParamPatch({ imageBackend: target });
-      if (target === 'server') {
+      if (target === 'server' && serverIntegrationEnabled) {
         void refreshServerCatalog(false);
       }
     },
-    [commitParamPatch, generating, refreshServerCatalog]
+    [commitParamPatch, generating, refreshServerCatalog, serverIntegrationEnabled]
   );
 
   const handleSwitchDesktopTarget = useCallback(
@@ -1871,10 +1901,9 @@ export const App: React.FC = () => {
     [commitParamPatch, generating, refreshServerCatalog]
   );
 
-  const serverBackendActive = studio?.imageBackend === 'server';
   useEffect(() => {
-    if (serverBackendActive) void refreshServerCatalog(false);
-  }, [serverBackendActive, refreshServerCatalog]);
+    if (serverIntegrationEnabled && serverBackendActive) void refreshServerCatalog(false);
+  }, [serverIntegrationEnabled, serverBackendActive, refreshServerCatalog]);
 
   const selectedModel: RonaSdModelSummary | null = useMemo(() => {
     if (!studio) return null;
@@ -1899,7 +1928,7 @@ export const App: React.FC = () => {
   }, [engineStatus?.sdLoadedModel, studio?.models]);
 
   const vaultLoras = useMemo<RonaSdStudioSnapshot['vaultFiles']>(() => {
-    if (studio?.imageBackend === 'server') {
+    if (serverBackendActive) {
       const serverList = (serverModels?.models || studio?.serverModels?.models || []).filter(
         (m) => m.category === 'loras'
       );
@@ -1912,7 +1941,7 @@ export const App: React.FC = () => {
       }));
     }
     return (studio?.vaultFiles || []).filter((f) => f.category === 'loras');
-  }, [studio, serverModels]);
+  }, [serverBackendActive, studio, serverModels]);
 
   const activeLoras = useMemo(() => studio?.activeLoras || [], [studio]);
   const enabledLoraCount = useMemo(
@@ -1921,13 +1950,13 @@ export const App: React.FC = () => {
   );
 
   const samplerOptions = useMemo(
-    () => getSamplerOptionsForBackend(studio?.imageBackend, sampler),
-    [studio?.imageBackend, sampler]
+    () => getSamplerOptionsForBackend(effectiveImageBackend, sampler),
+    [effectiveImageBackend, sampler]
   );
 
   const schedulerOptions = useMemo(
-    () => getSchedulerOptionsForBackend(studio?.imageBackend, scheduler),
-    [studio?.imageBackend, scheduler]
+    () => getSchedulerOptionsForBackend(effectiveImageBackend, scheduler),
+    [effectiveImageBackend, scheduler]
   );
 
   const updateActiveLoras = useCallback(
@@ -2576,7 +2605,7 @@ export const App: React.FC = () => {
       if (typeof window.rona.models.openSdModelConfig === 'function') {
         try {
           const curSnap = studioRef.current;
-          const isSrv = curSnap?.imageBackend === 'server';
+          const isSrv = serverIntegrationEnabled && curSnap?.imageBackend === 'server';
           const resolvedServerId = (targetModelId || curSnap?.serverSelectedModelId || '').trim();
           const matchedServerItem = isSrv
             ? (serverModels?.models || curSnap?.serverModels?.models || []).find(
@@ -2720,9 +2749,9 @@ export const App: React.FC = () => {
       return `선택 · ${label}`;
     }
     const isRemoteBackend =
-      studio?.imageBackend === 'forge' ||
-      studio?.imageBackend === 'server' ||
-      studio?.imageBackend === 'custom_api';
+      effectiveImageBackend === 'forge' ||
+      effectiveImageBackend === 'server' ||
+      effectiveImageBackend === 'custom_api';
     if (isRemoteBackend && remoteUpscalers.length > 0) {
       return `자동 · ${stripExt(remoteUpscalers[0])}`;
     }
@@ -2734,7 +2763,7 @@ export const App: React.FC = () => {
       return `자동 · ${stripExt(remoteUpscalers[0])}`;
     }
     return '기본 내장 · 설정에서 ESRGAN 추가 가능';
-  }, [hiresUpscalerModel, localUpscalers, remoteUpscalers, studio?.imageBackend]);
+  }, [hiresUpscalerModel, localUpscalers, remoteUpscalers, effectiveImageBackend]);
 
   const hiresUpscaleMethodSummary = useMemo(() => {
     const stripExt = (raw: string) => raw.replace(/\.(pth|safetensors|gguf|pt|bin)$/i, '');
@@ -2749,9 +2778,9 @@ export const App: React.FC = () => {
       const label = matchedLocal
         ? matchedLocal.displayName || stripExt(matchedLocal.name)
         : stripExt(selectedRaw);
-      return `ESRGAN 우선 (${label})`;
+      return `ESRGAN · ${label}`;
     }
-    return '고품질 리사이즈 (업스케일러 미선택)';
+    return '고품질 리사이즈';
   }, [hiresUpscalerModel, localUpscalers]);
 
   const RECOMMENDED_LANA_UPSCALERS: ReadonlyArray<{
@@ -2813,13 +2842,13 @@ export const App: React.FC = () => {
       effectiveBatchCount > 1 ? { current: 1, total: effectiveBatchCount, completed: 0 } : null
     );
     setProgress({
-      phase: studio?.imageBackend === 'server' ? '이미지 모델 로드 중...' : 'SD 엔진 준비 중...',
+      phase: serverBackendActive ? '이미지 모델 로드 중...' : 'SD 엔진 준비 중...',
       percent: 0,
       ...(effectiveBatchCount > 1 ? { batchIndex: 1, batchTotal: effectiveBatchCount } : {}),
     });
 
     const reqBackend =
-      (studio?.imageBackend as RonaImageGenerateRequest['backend']) || 'sd';
+      (effectiveImageBackend as RonaImageGenerateRequest['backend']) || 'sd';
     const payloadLoras =
       reqBackend === 'server'
         ? resolveServerPayloadLoras(workState.activeLoras, serverLoraModels)
@@ -3360,7 +3389,7 @@ export const App: React.FC = () => {
 
   const serverOntologyGuidance = useMemo(
     () =>
-      studio?.imageBackend === 'server' && ontologyAdviceEnabled
+      serverBackendActive && ontologyAdviceEnabled
         ? evaluateServerOntologyGuidance({
             mainModel: serverSelectedMain,
             activeLoras,
@@ -3378,7 +3407,7 @@ export const App: React.FC = () => {
           })
         : { hasTurboLora: false, advisories: [], recommendedApply: null },
     [
-      studio?.imageBackend,
+      serverBackendActive,
       ontologyAdviceEnabled,
       studio?.vaeTiling,
       studio?.keepClipOnCpu,
@@ -3495,6 +3524,7 @@ export const App: React.FC = () => {
 
   const handleSelectVideoExecMode = useCallback(
     (nextMode: RonaVideoExecutionMode) => {
+      if (!serverIntegrationEnabled && nextMode === 'server') return;
       setVideoExecMode(nextMode);
       const nextCap = videoCapabilities.find((b) => b.mode === nextMode);
       const nextDetected = nextCap?.detectedModels || [];
@@ -3503,7 +3533,7 @@ export const App: React.FC = () => {
       );
       setVideoStatusNotice(null);
     },
-    [videoCapabilities]
+    [serverIntegrationEnabled, videoCapabilities]
   );
 
   const applyVideoReferenceImage = useCallback(
@@ -3760,7 +3790,7 @@ export const App: React.FC = () => {
 
   const handleRestoreImageDefaults = useCallback(async () => {
     const targetName =
-      studio?.imageBackend === 'server'
+      serverBackendActive
         ? `${serverSelectedMain?.displayName || ''} ${serverSelectedMain?.filename || ''}`
         : `${selectedModel?.name || ''} ${selectedModel?.checkpointPath || ''} ${selectedModel?.ditModelPath || ''}`;
     const nextPreset = resolveImageModelDefaultPreset(targetName);
@@ -3784,7 +3814,7 @@ export const App: React.FC = () => {
       hiresFixSteps: 0,
     });
     void window.rona?.ui.toast('현재 이미지 모델의 검증 기본값을 복원했습니다.').catch(() => undefined);
-  }, [commitParamPatch, selectedModel, serverSelectedMain, studio?.imageBackend]);
+  }, [commitParamPatch, selectedModel, serverBackendActive, serverSelectedMain]);
 
   const detectedVideoModels = activeVideoCapability.detectedModels || [];
   const selectedModelMissingOrPartial =
@@ -4150,7 +4180,7 @@ export const App: React.FC = () => {
     });
   }, [serverOntologyGuidance.recommendedApply, commitParamPatch]);
 
-  const isServerMode = studio?.imageBackend === 'server';
+  const isServerMode = serverBackendActive;
   const desktopImageTarget: 'local_cuda' | 'mobile_node' =
     studio?.desktopImageTarget === 'mobile_node' ? 'mobile_node' : 'local_cuda';
   const isDesktopCudaActive = isDesktopHost && isServerMode && desktopImageTarget === 'local_cuda';
@@ -4162,9 +4192,9 @@ export const App: React.FC = () => {
 
   const serverSubtitle = serverStatus?.reachable
     ? isDesktopCudaActive
-      ? `PC (CUDA) · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
+      ? `내장 GPU · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
       : isDesktopMobileActive
-        ? `모바일 (폰) · ${serverStatus.gpu?.deviceName || '모바일 노드'} · ${serverStatus.stateLabel || '대기 중'}`
+        ? `모바일 기기 · ${serverStatus.gpu?.deviceName || '모바일 노드'} · ${serverStatus.stateLabel || '대기 중'}`
         : `PC 서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
     : serverStatus
       ? isDesktopMobileActive
@@ -4175,6 +4205,7 @@ export const App: React.FC = () => {
         : '서버 연결 대기 중';
 
   const renderBackendSourceToggle = (testIdPrefix: string, compact = false) => {
+    if (!isDesktopHost && !serverIntegrationEnabled) return null;
     const trackCls = compact
       ? 'kora-segmented-track inline-flex items-center gap-1 p-1 rounded-xl shrink-0 whitespace-nowrap'
       : 'kora-segmented-track inline-flex items-center gap-1 p-1 rounded-xl shrink-0 whitespace-nowrap';
@@ -4183,7 +4214,7 @@ export const App: React.FC = () => {
       return (
         <div
           role="tablist"
-          aria-label="실행 기기 전환 (PC CUDA / 모바일 폰)"
+          aria-label="실행 기기 전환"
           data-testid={`${testIdPrefix}-backend-toggle`}
           className={trackCls}
         >
@@ -4201,7 +4232,7 @@ export const App: React.FC = () => {
             }`}
           >
             <Server className="w-3.5 h-3.5 shrink-0" />
-            <span>PC (CUDA)</span>
+            <span>내장 GPU</span>
           </button>
           <button
             type="button"
@@ -4217,7 +4248,7 @@ export const App: React.FC = () => {
             }`}
           >
             <Cpu className="w-3.5 h-3.5 shrink-0" />
-            <span>모바일 (폰)</span>
+            <span>모바일 기기</span>
           </button>
         </div>
       );
@@ -4225,7 +4256,7 @@ export const App: React.FC = () => {
     return (
       <div
         role="tablist"
-        aria-label="모델 및 실행 대상 전환 (이 폰 로컬 / PC 서버)"
+        aria-label="실행 대상 전환"
         data-testid={`${testIdPrefix}-backend-toggle`}
         className={trackCls}
       >
@@ -4243,7 +4274,7 @@ export const App: React.FC = () => {
           }`}
         >
           <Cpu className="w-3.5 h-3.5 shrink-0" />
-          <span>이 폰 (로컬)</span>
+          <span>이 기기</span>
         </button>
         <button
           type="button"
@@ -4308,10 +4339,10 @@ export const App: React.FC = () => {
         ? `VRAM ${(gpu.vramFreeMb / 1024).toFixed(1)} / ${(gpu.vramTotalMb / 1024).toFixed(1)}GB`
         : '';
     const sectionTitle = isDesktopCudaActive
-      ? '로컬 PC GPU (CUDA) 모델'
+      ? '내장 GPU 모델'
       : isDesktopMobileActive
-        ? '모바일 (폰) 보관함 모델'
-        : 'PC 서버 (CUDA) 모델';
+        ? '모바일 기기 모델'
+        : 'PC 서버 모델';
 
     if (!isServerConnected) {
       return (
@@ -4565,7 +4596,7 @@ export const App: React.FC = () => {
                 >
                   {activeStudioMode === 'video'
                     ? `영상 모드 · ${activeVideoCapability.label}`
-                    : studio?.imageBackend === 'server'
+                    : isServerMode
                     ? serverSubtitle
                     : engineStatus?.sdRunning
                     ? `엔진 실행 중 · ${summarizeBackendBadge(engineStatus.sdActiveBackend) || '로컬 가속'}${
@@ -4690,13 +4721,13 @@ export const App: React.FC = () => {
               >
                 <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
                 <span className="min-w-0 flex-1 text-left truncate">
-                  {studio?.imageBackend === 'server'
+                  {isServerMode
                     ? serverSelectedMain?.displayName || 'PC 서버 모델 선택'
-                    : studio?.imageBackend !== 'sd'
-                    ? studio?.imageBackend?.toUpperCase()
+                    : effectiveImageBackend !== 'sd'
+                    ? effectiveImageBackend.toUpperCase()
                     : selectedModel?.name || '모델 선택'}
                 </span>
-                {studio?.imageBackend === 'sd' &&
+                {effectiveImageBackend === 'sd' &&
                   selectedModel &&
                   (() => {
                     const sv =
@@ -4854,7 +4885,7 @@ export const App: React.FC = () => {
         )}
 
         {activeStudioMode === 'image' &&
-          studio?.imageBackend === 'server' &&
+          isServerMode &&
           ontologyAdviceEnabled &&
           (serverOntologyGuidance.advisories.length > 0 || serverOntologyGuidance.recommendedApply) && (
             <div
@@ -4910,7 +4941,7 @@ export const App: React.FC = () => {
               )}
               {serverOntologyGuidance.recommendedApply?.summaryText && (
                 <p className="text-[11px] opacity-80 break-words">
-                  적용 예정: {serverOntologyGuidance.recommendedApply.summaryText} (직접 변경한 값은 자동으로 덮어쓰지 않습니다)
+                  적용 예정: {serverOntologyGuidance.recommendedApply.summaryText} · 직접 변경한 값은 유지됩니다
                 </p>
               )}
               <div className="pt-1.5 border-t border-current/15 flex items-center justify-between gap-2 min-w-0">
@@ -4942,19 +4973,21 @@ export const App: React.FC = () => {
                 className={`${cardSurfaceCls} p-3 space-y-2.5 shadow-sm`}
               >
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  <div className="flex items-center justify-between gap-2 shrink-0 w-full sm:w-auto">
-                    <div className="shrink-0">
-                      {renderBackendSourceToggle('generate', true)}
+                  {(isDesktopHost || serverIntegrationEnabled) && (
+                    <div className="flex items-center justify-between gap-2 shrink-0 w-full sm:w-auto">
+                      <div className="shrink-0">
+                        {renderBackendSourceToggle('generate', true)}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={generating}
+                        onClick={() => setModelPickerOpen(true)}
+                        className="sm:hidden h-10 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+                      >
+                        모델 목록
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      disabled={generating}
-                      onClick={() => setModelPickerOpen(true)}
-                      className="sm:hidden h-10 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
-                    >
-                      모델 목록
-                    </button>
-                  </div>
+                  )}
                   <div className="min-w-0 flex-1 flex items-center gap-1.5">
                     {isServerMode ? (
                       <select
@@ -4980,7 +5013,7 @@ export const App: React.FC = () => {
                       </select>
                     ) : (
                       <select
-                        aria-label="로컬 보관함 모델 선택"
+                        aria-label="기기 보관함 모델 선택"
                         data-testid="generate-local-model-select"
                         disabled={generating}
                         value={selectedModel?.id || ''}
@@ -4990,7 +5023,7 @@ export const App: React.FC = () => {
                         className={`flex-1 min-w-0 h-10 px-2.5 text-xs font-semibold truncate disabled:opacity-60 ${inputSurfaceCls}`}
                       >
                         <option value="">
-                          {(studio?.models || []).length > 0 ? '로컬 모델 선택' : '등록된 로컬 모델 없음'}
+                          {(studio?.models || []).length > 0 ? '기기 모델 선택' : '등록된 모델 없음'}
                         </option>
                         {(studio?.models || []).map((m) => (
                           <option key={m.id} value={m.id}>
@@ -5003,7 +5036,9 @@ export const App: React.FC = () => {
                       type="button"
                       disabled={generating}
                       onClick={() => setModelPickerOpen(true)}
-                      className="hidden sm:inline-flex items-center justify-center h-10 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+                      className={`${
+                        isDesktopHost || serverIntegrationEnabled ? 'hidden sm:inline-flex' : 'inline-flex'
+                      } items-center justify-center h-10 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60`}
                     >
                       모델 목록
                     </button>
@@ -5039,7 +5074,7 @@ export const App: React.FC = () => {
                 ) : (
                   <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 min-w-0">
                     <span className="truncate">
-                      로컬 온디바이스 보관함 · 모델 {(studio?.models || []).length} · LoRA{' '}
+                      기기 보관함 · 모델 {(studio?.models || []).length} · LoRA{' '}
                       {(studio?.vaultFiles || []).filter((f) => f.category === 'loras').length} · 업스케일러{' '}
                       {localUpscalers.length}
                     </span>
@@ -5794,11 +5829,13 @@ export const App: React.FC = () => {
                           </span>
                         )}
                       </div>
-                      <div className="grid grid-cols-3 gap-1.5">
+                      <div className={`grid ${serverIntegrationEnabled ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5`}>
                         {(
                           [
                             { id: 'local', label: '로컬 엔진', icon: Cpu },
-                            { id: 'server', label: 'PC 서버', icon: Server },
+                            ...(serverIntegrationEnabled
+                              ? ([{ id: 'server', label: 'PC 서버', icon: Server }] as const)
+                              : []),
                             { id: 'external_api', label: '외부 API', icon: Globe },
                           ] as const
                         ).map(({ id, label, icon: Icon }) => {
@@ -6943,8 +6980,8 @@ export const App: React.FC = () => {
                                 updateActiveLoras(next);
                               }}
                               className="text-slate-400 hover:text-[#FB7185] p-1 shrink-0 transition-colors"
-                              aria-label={`${displayName} 현재 스택에서 제거 (보관함 원본 유지)`}
-                              title="현재 스택에서 제거 (보관함 원본 유지)"
+                              aria-label={`${displayName} 스택에서 빼기`}
+                              title="스택에서 빼기"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -7245,7 +7282,7 @@ export const App: React.FC = () => {
                                     type="text"
                                     value={editLoraTriggersText}
                                     onChange={(e) => setEditLoraTriggersText(e.target.value)}
-                                    placeholder="쉼표로 구분해 입력 (예: trigger_word, outfit)"
+                                    placeholder="쉼표로 구분해 입력 · 예: trigger_word, outfit"
                                     className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
                                   />
                                 </div>
@@ -7339,7 +7376,9 @@ export const App: React.FC = () => {
               <div className="min-w-0">
                 <h2 className="text-sm font-bold">이미지 백엔드 · 가속 설정</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  로컬 온디바이스 보관함과 연결된 서버 목록을 전환하고 엔진 설정을 관리합니다.
+                  {serverIntegrationEnabled
+                    ? '기기 보관함과 PC 서버 모델을 관리하고 엔진 세부 설정을 조정합니다.'
+                    : '기기 보관함 모델을 관리하고 엔진 세부 설정을 조정합니다.'}
                 </p>
               </div>
               <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
@@ -7365,7 +7404,7 @@ export const App: React.FC = () => {
                       setNotice({
                         kind: 'info',
                         text:
-                          studio?.imageBackend === 'server'
+                          isServerMode
                             ? '서버 엔진을 해제했습니다.'
                             : '로컬 SD 엔진을 메모리에서 해제했습니다.',
                       });
@@ -7381,37 +7420,43 @@ export const App: React.FC = () => {
 
             {/* 2-Segment Device Source Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <div className="shrink-0">{renderBackendSourceToggle('engine')}</div>
+              {(isDesktopHost || serverIntegrationEnabled) && (
+                <div className="shrink-0">{renderBackendSourceToggle('engine')}</div>
+              )}
               <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                 {isDesktopCudaActive
                   ? isServerConnected
-                    ? `이 PC GPU (CUDA) 사용 중 · ${serverStatus?.gpu?.deviceName || 'NVIDIA GPU'}`
-                    : 'PC GPU 서버 연결 대기 중'
+                    ? `내장 GPU 사용 중 · ${serverStatus?.gpu?.deviceName || 'NVIDIA GPU'}`
+                    : '내장 GPU 서버 연결 대기 중'
                   : isDesktopMobileActive
                     ? isServerConnected
-                      ? `모바일 (폰) 노드 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
+                      ? `모바일 노드 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
                       : '모바일 노드 미연결 · 홈 > 서버 · 기기 연동'
                     : isServerMode
                       ? isServerConnected
                         ? `PC 서버 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
                         : 'PC 서버 미연결 · 홈 > 서버 · 기기 연동'
-                      : `이 폰 보관함 사용 중 · 모델 ${(studio?.models || []).length}개`}
+                      : `기기 보관함 사용 중 · 모델 ${(studio?.models || []).length}개`}
               </span>
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {backends
-                .filter((b) => !(isDesktopHost && b.id === 'sd'))
+                .filter(
+                  (b) =>
+                    !(isDesktopHost && b.id === 'sd') &&
+                    !(!serverIntegrationEnabled && b.id === 'server')
+                )
                 .map((b) => {
                   const displayName =
                     b.id === 'server'
                       ? isDesktopCudaActive
-                        ? 'PC (CUDA)'
+                        ? '내장 GPU'
                         : isDesktopMobileActive
-                          ? '모바일 (폰)'
-                          : 'PC 서버 (CUDA)'
+                          ? '모바일 기기'
+                          : 'PC 서버'
                       : b.id === 'sd'
-                        ? '이 폰 (로컬 SD)'
+                        ? '이 기기'
                         : b.name;
                   const displayDesc =
                     b.id === 'server'
@@ -7429,7 +7474,7 @@ export const App: React.FC = () => {
                       type="button"
                       onClick={() => void commitParamPatch({ imageBackend: b.id })}
                       className={`p-3 rounded-xl border text-left transition-colors ${
-                        studio?.imageBackend === b.id
+                        effectiveImageBackend === b.id
                           ? 'border-[#29B6F6] bg-[#29B6F6]/12 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
                           : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117]'
                       }`}
@@ -7443,7 +7488,7 @@ export const App: React.FC = () => {
                 })}
             </div>
 
-            {studio?.imageBackend === 'server' && renderServerModelsSection()}
+            {isServerMode && renderServerModelsSection()}
 
             {/* Full Backend-Matched Sampler & Scheduler Pill Selectors */}
             <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-white/10">
@@ -7451,11 +7496,11 @@ export const App: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold">샘플러</span>
                   <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
-                    {studio?.imageBackend === 'server'
-                      ? `Server · ${samplerOptions.length}개`
-                      : !studio?.imageBackend || studio.imageBackend === 'sd'
+                    {isServerMode
+                      ? `PC 서버 · ${samplerOptions.length}개`
+                      : effectiveImageBackend === 'sd'
                       ? `로컬 SD · ${samplerOptions.length}개`
-                      : `${studio.imageBackend} · ${samplerOptions.length}개`}
+                      : `${effectiveImageBackend} · ${samplerOptions.length}개`}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
@@ -7487,11 +7532,11 @@ export const App: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold">스케줄러</span>
                   <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
-                    {studio?.imageBackend === 'server'
-                      ? `Server · ${schedulerOptions.length}개`
-                      : !studio?.imageBackend || studio.imageBackend === 'sd'
+                    {isServerMode
+                      ? `PC 서버 · ${schedulerOptions.length}개`
+                      : effectiveImageBackend === 'sd'
                       ? `로컬 SD · ${schedulerOptions.length}개`
-                      : `${studio.imageBackend} · ${schedulerOptions.length}개`}
+                      : `${effectiveImageBackend} · ${schedulerOptions.length}개`}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
@@ -7534,7 +7579,7 @@ export const App: React.FC = () => {
                     className={`w-full h-10 px-3 ${inputSurfaceCls}`}
                   >
                     <option value="cuda">
-                      CUDA ({serverStatus?.gpu?.deviceName || 'PC GPU 가속'})
+                      CUDA · {serverStatus?.gpu?.deviceName || 'PC GPU 가속'}
                     </option>
                     <option value="vulkan">Vulkan GPU</option>
                     <option value="cpu">CPU 모드</option>
@@ -7545,9 +7590,9 @@ export const App: React.FC = () => {
                     onChange={(e) => void commitParamPatch({ backendAccelerator: e.target.value })}
                     className={`w-full h-10 px-3 ${inputSurfaceCls}`}
                   >
-                    <option value="auto">자동 선택 (Hexagon NPU / Adreno OpenCL / Vulkan)</option>
-                    <option value="hexagon">Hexagon NPU 우선 (HTP · OpenCL 폴백)</option>
-                    <option value="opencl">OpenCL 우선 (Adreno GPU)</option>
+                    <option value="auto">자동 가속 선택</option>
+                    <option value="hexagon">Hexagon NPU 우선</option>
+                    <option value="opencl">Adreno OpenCL 우선</option>
                     <option value="vulkan">Vulkan 우선</option>
                     <option value="cpu">CPU 안전 모드</option>
                   </select>
@@ -7580,7 +7625,7 @@ export const App: React.FC = () => {
                   max={2048}
                   fallbackOnEmpty={0}
                   commitOnBlurOnly
-                  placeholder="0 자동 (px)"
+                  placeholder="자동"
                   ariaLabel="VAE 타일 크기"
                   value={vaeTileSize}
                   onChange={(next) => {
@@ -7599,7 +7644,7 @@ export const App: React.FC = () => {
                   max={65536}
                   fallbackOnEmpty={0}
                   commitOnBlurOnly
-                  placeholder="0 자동 (MB)"
+                  placeholder="자동"
                   ariaLabel="VRAM 예산 상한"
                   value={studio?.vramBudgetMb || 0}
                   onChange={(next) => void commitParamPatch({ vramBudgetMb: next })}
@@ -7731,7 +7776,7 @@ export const App: React.FC = () => {
                       : '기본 폴백'
                   : localUpscalers.length > 0
                     ? `로컬 ESRGAN ${localUpscalers.length}개`
-                    : remoteUpscalers.length > 0 && studio?.imageBackend !== 'sd'
+                    : remoteUpscalers.length > 0 && effectiveImageBackend !== 'sd'
                       ? `원격 ${remoteUpscalers.length}개`
                       : '기본 폴백'}
               </span>
@@ -7742,7 +7787,7 @@ export const App: React.FC = () => {
             ) : (
               <div className="space-y-1 text-xs">
                 <label htmlFor="lana-upscaler-select" className="font-semibold block">
-                  {isServerMode ? '서버 업스케일러 모델' : '로컬 업스케일러 모델'}
+                  {isServerMode ? '서버 업스케일러 모델' : '기기 업스케일러 모델'}
                 </label>
                 <select
                   id="lana-upscaler-select"
@@ -7755,7 +7800,7 @@ export const App: React.FC = () => {
                   }}
                   className={`w-full h-10 px-3 ${inputSurfaceCls}`}
                 >
-                  <option value="">기본값 (자동)</option>
+                  <option value="">자동</option>
                   {isServerMode ? (
                     serverUpscalerNames.length > 0 && (
                       <optgroup label="연결된 서버 업스케일러">
@@ -7769,19 +7814,19 @@ export const App: React.FC = () => {
                   ) : (
                     <>
                       {localUpscalers.length > 0 && (
-                        <optgroup label="로컬 보관함 (sd_models/upscalers)">
+                        <optgroup label="기기 보관함 업스케일러">
                           {localUpscalers.map((u) => {
                             const cleanLabel =
                               u.displayName || u.name.replace(/\.(pth|safetensors|gguf)$/i, '');
                             return (
                               <option key={u.path} value={u.name}>
-                                {cleanLabel} ({u.name})
+                                {cleanLabel} · {u.name}
                               </option>
                             );
                           })}
                         </optgroup>
                       )}
-                      {studio?.imageBackend !== 'sd' && remoteUpscalers.length > 0 && (
+                      {effectiveImageBackend !== 'sd' && remoteUpscalers.length > 0 && (
                         <optgroup label="원격 API 업스케일러">
                           {remoteUpscalers.map((name) => (
                             <option key={`remote:${name}`} value={name}>
@@ -7954,7 +7999,7 @@ export const App: React.FC = () => {
                 className={`w-full h-9 px-3 text-xs ${inputSurfaceCls}`}
               />
               {filteredLocalModels.map((m) => {
-                const isSel = m.id === selectedModel?.id && studio?.imageBackend === 'sd';
+                const isSel = m.id === selectedModel?.id && effectiveImageBackend === 'sd';
                 const mVariant =
                   normalizeModelVariantTag(m.modelVariant) ||
                   inferModelVariantTag({
@@ -8055,7 +8100,7 @@ export const App: React.FC = () => {
                 type="text"
                 value={newModelName}
                 onChange={(e) => setNewModelName(e.target.value)}
-                placeholder="표시할 모델 이름 (비워두면 파일명 사용)"
+                placeholder="표시할 모델 이름 · 비워 두면 파일명 사용"
                 className={`w-full h-9 px-3 ${inputSurfaceCls}`}
               />
 
@@ -8064,7 +8109,7 @@ export const App: React.FC = () => {
                   type="text"
                   readOnly
                   value={newModelPath}
-                  placeholder="메인 모델 파일 (.safetensors / .gguf)"
+                  placeholder="메인 모델 파일 · safetensors / gguf"
                   className={`flex-1 min-w-0 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
                 />
                 <button

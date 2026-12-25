@@ -245,7 +245,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
               { prompt }
             );
           }}
-          placeholder="태그 또는 한국어 묘사를 입력하세요 (예: 은발, 푸른 눈, cinematic lighting)..."
+          placeholder="태그나 장면을 입력하세요 · 예: 은발, 푸른 눈, 따뜻한 햇살"
           className={`w-full p-3 text-xs leading-relaxed ${inputSurfaceCls}`}
         />
 
@@ -488,7 +488,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                     handleSavePrefixPreset();
                   }
                 }}
-                placeholder="새 접두사 이름 (예: 실사 인물, 수채화)"
+                placeholder="새 접두사 이름 · 예: 실사 인물, 수채화"
                 className={`flex-1 min-w-0 h-8 px-2.5 text-xs ${inputSurfaceCls}`}
               />
               <button

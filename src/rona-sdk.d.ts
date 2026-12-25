@@ -595,6 +595,7 @@ export interface RonaSdStudioSnapshot {
   hasHexagon?: boolean;
   isDesktop?: boolean;
   desktopImageTarget?: 'local_cuda' | 'mobile_node';
+  serverIntegrationEnabled?: boolean;
   /** `server` 백엔드 전용 필드 */
   serverBaseUrl?: string;
   serverSelectedModelId?: string;

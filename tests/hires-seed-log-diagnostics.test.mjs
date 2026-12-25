@@ -193,7 +193,7 @@ describe('Lana batch seed uniqueness, Hires.fix sizing, SD log diag guards & pre
     assert.ok(hiresIdx > 0 && upscaleIdx > 0, 'both Hires.fix and Auto Upscale boxes must exist');
     assert.ok(hiresIdx < upscaleIdx, 'Hires.fix box must appear above Auto Upscale box');
     assert.ok(samplingSrc.includes('fallbackOnEmpty={0}'));
-    assert.ok(samplingSrc.includes('자동 (${resolvedHiresStepPreview}스텝 적용)'));
+    assert.ok(samplingSrc.includes('자동 · ${resolvedHiresStepPreview}스텝'));
   });
 
   it('supports 5-stage SD log labels, executed-only timing badges, and immediate error reflection', () => {
@@ -604,5 +604,53 @@ describe('Lana batch seed uniqueness, Hires.fix sizing, SD log diag guards & pre
       assert.equal(diagSrc.includes(word), false, `forbidden word found in sdLogDiagnostics.ts: ${word}`);
       assert.equal(composerSrc.includes(word), false, `forbidden word found in LanaPromptComposer.tsx: ${word}`);
     }
+  });
+
+  it('removes legacy parenthetical UI labels and hides server controls when serverIntegrationEnabled is false', async () => {
+    const appSrc = readFileSync(path.join(repoRoot, 'src', 'App.tsx'), 'utf8');
+    const samplingSrc = readFileSync(
+      path.join(repoRoot, 'src', 'components', 'LanaSamplingCard.tsx'),
+      'utf8'
+    );
+    const composerSrc = readFileSync(
+      path.join(repoRoot, 'src', 'components', 'LanaPromptComposer.tsx'),
+      'utf8'
+    );
+    const samplingOptionsMod = await import('../src/utils/samplingOptions.ts');
+
+    const bannedLabels = [
+      '이 폰 (로컬)',
+      '이 폰 (로컬 SD)',
+      '로컬 온디바이스',
+      'PC 서버 (CUDA)',
+      '모바일 (폰)',
+      'PC (CUDA)',
+      '0 (자동)',
+      '기본값 (자동)',
+    ];
+    for (const bad of bannedLabels) {
+      assert.equal(appSrc.includes(bad), false, `banned label leaked in App.tsx: ${bad}`);
+      assert.equal(samplingSrc.includes(bad), false, `banned label leaked in LanaSamplingCard.tsx: ${bad}`);
+      assert.equal(composerSrc.includes(bad), false, `banned label leaked in LanaPromptComposer.tsx: ${bad}`);
+    }
+
+    for (const opt of [
+      ...samplingOptionsMod.SDCPP_SAMPLER_OPTIONS,
+      ...samplingOptionsMod.REMOTE_EXTRA_SAMPLER_OPTIONS,
+      ...samplingOptionsMod.SDCPP_SCHEDULER_OPTIONS,
+      ...samplingOptionsMod.REMOTE_EXTRA_SCHEDULER_OPTIONS,
+      ...samplingOptionsMod.getSamplerOptionsForBackend('sd', 'custom_sampler_x'),
+      ...samplingOptionsMod.getSchedulerOptionsForBackend('sd', 'custom_sched_x'),
+    ]) {
+      assert.equal(/[()]/.test(opt.label), false, `unexpected parens in sampling option: ${opt.label}`);
+    }
+
+    // Server toggle & polling guards when serverIntegrationEnabled is false
+    assert.ok(
+      appSrc.includes('const serverIntegrationEnabled = isDesktopHost ? true : studio?.serverIntegrationEnabled !== false;')
+    );
+    assert.ok(appSrc.includes('if (!window.rona || !serverIntegrationEnabled) return;'));
+    assert.ok(appSrc.includes('if (!isDesktopHost && !serverIntegrationEnabled) return null;'));
+    assert.ok(appSrc.includes("!(!serverIntegrationEnabled && b.id === 'server')"));
   });
 });
