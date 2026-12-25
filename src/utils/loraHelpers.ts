@@ -53,8 +53,8 @@ export function inferModelVariantTag(hints: {
     .join(' ');
 
   if (!parts.trim()) return undefined;
-  const hasSft = /(?:^|[\s._\-/(\[])sft(?:$|[\s._\-/)\]]|v?\d)/i.test(parts);
-  const hasBase = /(?:^|[\s._\-/(\[])base(?:$|[\s._\-/)\]]|v?\d)/i.test(parts);
+  const hasSft = /(?:^|[\s._/([-])sft(?:$|[\s._/)\]-]|v?\d)/i.test(parts);
+  const hasBase = /(?:^|[\s._/([-])base(?:$|[\s._/)\]-]|v?\d)/i.test(parts);
   if (hasSft && hasBase) return undefined;
   if (hasSft) return 'sft';
   if (hasBase) return 'base';

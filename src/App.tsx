@@ -13,7 +13,6 @@ import {
   Film,
   Globe,
   GripVertical,
-  Image as ImageIcon,
   Images,
   Info,
   Layers,
@@ -149,7 +148,6 @@ import {
   type LanaPrefixPreset,
 } from './utils/promptStateStore';
 import {
-  ASPECT_RATIO_PRESETS,
   SD_DIM_STEP,
   applyAspectRatioPreset,
   computeLinkedDimensions,
@@ -4707,7 +4705,7 @@ export const App: React.FC = () => {
                 </select>
                 <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0 pointer-events-none absolute right-2.5" />
               </div>
-            ) : (
+            ) : tab !== 'generate' ? (
               <button
                 type="button"
                 disabled={generating}
@@ -4751,7 +4749,7 @@ export const App: React.FC = () => {
                   })()}
                 {!generating && <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />}
               </button>
-            )}
+            ) : null}
 
             {!(activeStudioMode === 'video' ? videoSubmitting : generating) && (
               <>
@@ -5078,6 +5076,28 @@ export const App: React.FC = () => {
                       {(studio?.vaultFiles || []).filter((f) => f.category === 'loras').length} · 업스케일러{' '}
                       {localUpscalers.length}
                     </span>
+                    {effectiveImageBackend === 'sd' &&
+                      selectedModel &&
+                      (() => {
+                        const sv =
+                          normalizeModelVariantTag(selectedModel.modelVariant) ||
+                          inferModelVariantTag({
+                            name: selectedModel.name,
+                            filePath: selectedModel.ditModelPath || selectedModel.checkpointPath,
+                            tags: selectedModel.tags,
+                          });
+                        return sv ? (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase shrink-0 ${
+                              sv === 'sft'
+                                ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                                : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                            }`}
+                          >
+                            {sv}
+                          </span>
+                        ) : null;
+                      })()}
                   </div>
                 )}
               </section>
