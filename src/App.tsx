@@ -95,14 +95,19 @@ import {
 import { LanaSamplingCard } from './components/LanaSamplingCard';
 import {
   generateBatchSeeds,
+  normalizeBackendDisplayLabel,
   normalizeHiresFixStepsInput,
   normalizeMutuallyExclusiveEnhancement,
   resolveExclusiveEnhancementToggle,
+  resolveHiresUpscaleModeFromSnapshot,
   resolveImageModelDefaultPreset,
   resolveLanaProgressPresentation,
   resolvePreviewAspectRatio,
   resolveSdLogDiagnosticsView,
   shouldPollSdLogsLive,
+  summarizeBackendBadge,
+  toHiresFixUpscalerValue,
+  type HiresUpscaleMode,
   type LanaRunStatus,
   type SdLogFrozenTimings,
 } from './utils/sdLogDiagnostics';
@@ -253,6 +258,7 @@ interface LanaStudioPersistMirror {
   hiresFixScale?: 1.5 | 2;
   hiresFixDenoise?: number;
   hiresFixSteps?: number;
+  hiresUpscaleMode?: HiresUpscaleMode;
   updatedAt?: string;
 }
 
@@ -272,6 +278,7 @@ interface LanaPerModelSettingSet {
   hiresFixScale?: 1.5 | 2;
   hiresFixDenoise?: number;
   hiresFixSteps?: number;
+  hiresUpscaleMode?: HiresUpscaleMode;
   updatedAt: string;
 }
 
@@ -302,28 +309,9 @@ function buildPerModelSettingSetFromSnap(snap: RonaSdStudioSnapshot): LanaPerMod
         ? Math.min(0.65, Math.max(0.15, snap.hiresFixDenoise))
         : 0.35,
     hiresFixSteps: normalizeHiresFixStepsInput(snap.hiresFixSteps),
+    hiresUpscaleMode: resolveHiresUpscaleModeFromSnapshot(snap),
     updatedAt: new Date().toISOString(),
   };
-}
-
-function summarizeBackendBadge(raw?: string): string {
-  const clean = (raw || '').trim();
-  if (!clean) return '';
-  const head = clean.split('·')[0]?.trim() || clean;
-  if (/^hexagon|htp/i.test(head)) {
-    const htpMatch = head.match(/\((HTP[^)]+)\)/i);
-    if (htpMatch?.[1]) return `Hexagon NPU · ${htpMatch[1]}`;
-    return 'Hexagon NPU (HTP)';
-  }
-  if (/^opencl/i.test(head)) {
-    const adrenoMatch = head.match(/Adreno(?:\(TM\))?\s*([0-9A-Za-z]+)/i);
-    if (adrenoMatch?.[1]) return `OpenCL · Adreno ${adrenoMatch[1]}`;
-    if (/adreno/i.test(head)) return 'OpenCL · Adreno';
-    return 'OpenCL GPU';
-  }
-  if (/^vulkan/i.test(head)) return 'Vulkan GPU';
-  if (/^cpu$/i.test(head)) return 'CPU';
-  return head.length > 26 ? `${head.slice(0, 24)}…` : head;
 }
 
 function buildSliderProgressStyle(value: number, min: number, max: number): React.CSSProperties {
@@ -913,6 +901,7 @@ export const App: React.FC = () => {
   const [hiresFixScale, setHiresFixScale] = useState<1.5 | 2>(1.5);
   const [hiresFixDenoise, setHiresFixDenoise] = useState<number>(0.35);
   const [hiresFixSteps, setHiresFixSteps] = useState<number>(0);
+  const [hiresUpscaleMode, setHiresUpscaleMode] = useState<HiresUpscaleMode>('latent');
   const [hiresUpscalerModel, setHiresUpscalerModel] = useState<string>('');
   const [hiresTileSize, setHiresTileSize] = useState<number>(128);
   const [upscalerActionBusy, setUpscalerActionBusy] = useState<string | null>(null);
@@ -982,6 +971,7 @@ export const App: React.FC = () => {
     wasRandomSeed?: boolean;
     model: string;
     backend: string;
+    accelerator?: string;
     elapsedMs: number;
     width?: number;
     height?: number;
@@ -1261,6 +1251,7 @@ export const App: React.FC = () => {
         : 0.35
     );
     setHiresFixSteps(normalizeHiresFixStepsInput(snap.hiresFixSteps));
+    setHiresUpscaleMode(resolveHiresUpscaleModeFromSnapshot(snap));
     setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
     setHiresTileSize(
       typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
@@ -1411,6 +1402,7 @@ export const App: React.FC = () => {
           ? Math.min(0.65, Math.max(0.15, nextSnap.hiresFixDenoise))
           : 0.35,
       hiresFixSteps: normalizeHiresFixStepsInput(nextSnap.hiresFixSteps),
+      hiresUpscaleMode: resolveHiresUpscaleModeFromSnapshot(nextSnap),
       updatedAt: new Date().toISOString(),
     };
     studioPersistRef.current = next;
@@ -1549,6 +1541,7 @@ export const App: React.FC = () => {
               : 0.35
           );
           setHiresFixSteps(normalizeHiresFixStepsInput(snap.hiresFixSteps));
+          setHiresUpscaleMode(resolveHiresUpscaleModeFromSnapshot(snap));
           setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
           setHiresTileSize(
             typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
@@ -2160,6 +2153,17 @@ export const App: React.FC = () => {
     [commitParamPatch]
   );
 
+  const handleChangeHiresUpscaleMode = useCallback(
+    (next: HiresUpscaleMode) => {
+      setHiresUpscaleMode(next);
+      void commitParamPatch({
+        hiresUpscaleMode: next,
+        hiresFixUpscaler: toHiresFixUpscalerValue(next),
+      });
+    },
+    [commitParamPatch]
+  );
+
   const handlePickInitImage = useCallback(() => {
     void window.rona?.gallery
       .pick({ title: 'img2img 원본 이미지 선택' })
@@ -2341,6 +2345,8 @@ export const App: React.FC = () => {
       hiresFixScale,
       hiresFixDenoise,
       hiresFixSteps: committedHiresSteps,
+      hiresUpscaleMode,
+      hiresFixUpscaler: toHiresFixUpscalerValue(hiresUpscaleMode),
       autoUpscale,
       autoUpscaleScale,
       hiresUpscalerModel,
@@ -2359,6 +2365,7 @@ export const App: React.FC = () => {
     hiresFixScale,
     hiresFixDenoise,
     hiresFixSteps,
+    hiresUpscaleMode,
     autoUpscale,
     autoUpscaleScale,
     hiresUpscalerModel,
@@ -2433,6 +2440,7 @@ export const App: React.FC = () => {
             hiresFixScale: workState.hiresFixScale,
             hiresFixDenoise: workState.hiresFixDenoise,
             hiresFixSteps: workState.hiresFixSteps,
+            hiresUpscaleMode: workState.hiresUpscaleMode,
             updatedAt: new Date().toISOString(),
           });
         }
@@ -2479,6 +2487,12 @@ export const App: React.FC = () => {
                   ...(typeof savedTarget.hiresFixSteps === 'number'
                     ? { hiresFixSteps: savedTarget.hiresFixSteps }
                     : { hiresFixSteps: 0 }),
+                  ...(savedTarget.hiresUpscaleMode
+                    ? {
+                        hiresUpscaleMode: savedTarget.hiresUpscaleMode,
+                        hiresFixUpscaler: toHiresFixUpscalerValue(savedTarget.hiresUpscaleMode),
+                      }
+                    : {}),
                 }
               : { hiresFixSteps: 0 }),
           };
@@ -2606,6 +2620,7 @@ export const App: React.FC = () => {
           hiresFixScale: workState.hiresFixScale,
           hiresFixDenoise: workState.hiresFixDenoise,
           hiresFixSteps: workState.hiresFixSteps,
+          hiresUpscaleMode: workState.hiresUpscaleMode,
           updatedAt: new Date().toISOString(),
         });
       }
@@ -2638,6 +2653,12 @@ export const App: React.FC = () => {
                 ...(typeof savedTarget.hiresFixSteps === 'number'
                   ? { hiresFixSteps: savedTarget.hiresFixSteps }
                   : { hiresFixSteps: 0 }),
+                ...(savedTarget.hiresUpscaleMode
+                  ? {
+                      hiresUpscaleMode: savedTarget.hiresUpscaleMode,
+                      hiresFixUpscaler: toHiresFixUpscalerValue(savedTarget.hiresUpscaleMode),
+                    }
+                  : {}),
               }
             : { hiresFixSteps: 0 }),
           ...(savedTargetPrompt || savedTarget
@@ -2846,6 +2867,9 @@ export const App: React.FC = () => {
   }, [hiresUpscalerModel, localUpscalers, remoteUpscalers, effectiveImageBackend]);
 
   const hiresUpscaleMethodSummary = useMemo(() => {
+    if (hiresUpscaleMode !== 'esrgan') {
+      return '잠재 공간 보간';
+    }
     const stripExt = (raw: string) => raw.replace(/\.(pth|safetensors|gguf|pt|bin)$/i, '');
     const selectedRaw = hiresUpscalerModel.trim();
     if (selectedRaw && selectedRaw.toLowerCase() !== 'default') {
@@ -2855,13 +2879,34 @@ export const App: React.FC = () => {
           u.path.toLowerCase() === selectedRaw.toLowerCase() ||
           stripExt(u.name).toLowerCase() === stripExt(selectedRaw).toLowerCase()
       );
-      const label = matchedLocal
-        ? matchedLocal.displayName || stripExt(matchedLocal.name)
-        : stripExt(selectedRaw);
-      return `ESRGAN · ${label}`;
+      if (matchedLocal) {
+        return `ESRGAN · ${matchedLocal.displayName || stripExt(matchedLocal.name)}`;
+      }
+      const matchedRemote = remoteUpscalers.find(
+        (r) =>
+          r.toLowerCase() === selectedRaw.toLowerCase() ||
+          stripExt(r).toLowerCase() === stripExt(selectedRaw).toLowerCase()
+      );
+      if (matchedRemote) {
+        return `ESRGAN · ${stripExt(matchedRemote)}`;
+      }
+      if (localUpscalers.length > 0 || remoteUpscalers.length > 0) {
+        return `ESRGAN · ${stripExt(selectedRaw)}`;
+      }
+      return '잠재 공간 보간';
     }
-    return '고품질 리사이즈';
-  }, [hiresUpscalerModel, localUpscalers]);
+    if (effectiveImageBackend === 'server' && remoteUpscalers.length > 0) {
+      return `ESRGAN · ${stripExt(remoteUpscalers[0])}`;
+    }
+    if (localUpscalers.length > 0) {
+      const first = localUpscalers[0];
+      return `ESRGAN · ${first.displayName || stripExt(first.name)}`;
+    }
+    if (remoteUpscalers.length > 0) {
+      return `ESRGAN · ${stripExt(remoteUpscalers[0])}`;
+    }
+    return '잠재 공간 보간';
+  }, [hiresUpscaleMode, hiresUpscalerModel, localUpscalers, remoteUpscalers, effectiveImageBackend]);
 
   const RECOMMENDED_LANA_UPSCALERS: ReadonlyArray<{
     id: 'realesrgan-x4plus' | 'realesrgan-x4plus-anime-6b';
@@ -3008,6 +3053,8 @@ export const App: React.FC = () => {
         hiresFixScale: workState.hiresFixScale,
         hiresFixDenoise: workState.hiresFixDenoise,
         hiresFixSteps: workState.hiresFixSteps,
+        hiresUpscaleMode: workState.hiresUpscaleMode,
+        hiresFixUpscaler: workState.hiresFixUpscaler,
         autoUpscale: workState.autoUpscale,
         autoUpscaleScale: workState.autoUpscaleScale,
         hiresUpscalerModel: workState.hiresUpscalerModel,
@@ -4681,7 +4728,11 @@ export const App: React.FC = () => {
                 </div>
                 <p
                   className="text-[11px] text-[var(--kora-text-muted)] truncate tabular-nums"
-                  title={engineStatus?.sdActiveBackend || undefined}
+                  title={
+                    engineStatus?.sdActiveBackend
+                      ? normalizeBackendDisplayLabel(engineStatus.sdActiveBackend)
+                      : undefined
+                  }
                 >
                   {activeStudioMode === 'video'
                     ? `영상 모드 · ${activeVideoCapability.label}`
@@ -5736,19 +5787,27 @@ export const App: React.FC = () => {
                       </div>
                       {(latestResult.timingSummary ||
                         engineStatus?.sdTimingSummary ||
+                        latestResult.accelerator ||
                         engineStatus?.sdActiveBackend) && (
                         <details className="pt-0.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
                           <summary className="cursor-pointer select-none font-semibold hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
                             상세 타이밍 · 엔진 정보
                           </summary>
                           <div className="mt-1 space-y-0.5 break-words">
-                            {engineStatus?.sdActiveBackend && (
+                            {(latestResult.accelerator || engineStatus?.sdActiveBackend) && (
                               <p className="font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
-                                {engineStatus.sdActiveBackend}
+                                {normalizeBackendDisplayLabel(
+                                  latestResult.accelerator || engineStatus?.sdActiveBackend
+                                )}
                               </p>
                             )}
                             {(latestResult.timingSummary || engineStatus?.sdTimingSummary) && (
-                              <p>단계별: {latestResult.timingSummary || engineStatus?.sdTimingSummary}</p>
+                              <p>
+                                단계별:{' '}
+                                {normalizeBackendDisplayLabel(
+                                  latestResult.timingSummary || engineStatus?.sdTimingSummary
+                                )}
+                              </p>
                             )}
                           </div>
                         </details>
@@ -6692,7 +6751,15 @@ export const App: React.FC = () => {
                     hiresFixScale={hiresFixScale}
                     hiresFixDenoise={hiresFixDenoise}
                     hiresFixSteps={hiresFixSteps}
+                    hiresUpscaleMode={hiresUpscaleMode}
                     hiresUpscaleMethodSummary={hiresUpscaleMethodSummary}
+                    showMobileHires2xHint={
+                      !isDesktopHost &&
+                      !isServerMode &&
+                      width * height >= 800000 &&
+                      hiresFixEnabled &&
+                      hiresFixScale === 2
+                    }
                     initImage={initImage}
                     denoise={denoise}
                     widthCommitRef={widthCommitRef}
@@ -6716,6 +6783,7 @@ export const App: React.FC = () => {
                     onChangeHiresFixScale={handleChangeHiresFixScale}
                     onChangeHiresFixDenoise={handleChangeHiresFixDenoise}
                     onChangeHiresFixSteps={handleChangeHiresFixSteps}
+                    onChangeHiresUpscaleMode={handleChangeHiresUpscaleMode}
                     onPickInitImage={handlePickInitImage}
                     onChangeDenoise={setDenoise}
                     onClearInitImage={handleClearInitImage}

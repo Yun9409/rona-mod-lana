@@ -166,11 +166,12 @@ describe('Lana batch seed uniqueness, Hires.fix sizing, SD log diag guards & pre
     assert.equal(normalizeHiresFixStepsInput(0), 0);
     assert.equal(normalizeHiresFixStepsInput(-3), 0);
 
-    // Turbo / lightning models (steps <= 8): keep base steps (min 2)
-    assert.equal(resolveHiresFixSteps(0, 4), 4);
-    assert.equal(resolveHiresFixSteps(undefined, 4), 4);
+    // Turbo / lightning models (steps <= 8): half steps (ceil, min 2)
+    assert.equal(resolveHiresFixSteps(0, 4), 2);
+    assert.equal(resolveHiresFixSteps(undefined, 4), 2);
+    assert.equal(resolveHiresFixSteps(0, 6), 3);
     assert.equal(resolveHiresFixSteps(0, 1), 2);
-    assert.equal(resolveHiresFixSteps(0, 8), 8);
+    assert.equal(resolveHiresFixSteps(0, 8), 4);
 
     // Normal models (steps > 8): Math.max(4, Math.round(steps * 0.5))
     assert.equal(resolveHiresFixSteps(0, 9), 5);
@@ -652,5 +653,41 @@ describe('Lana batch seed uniqueness, Hires.fix sizing, SD log diag guards & pre
     assert.ok(appSrc.includes('if (!window.rona || !serverIntegrationEnabled) return;'));
     assert.ok(appSrc.includes('if (!isDesktopHost && !serverIntegrationEnabled) return null;'));
     assert.ok(appSrc.includes("!(!serverIntegrationEnabled && b.id === 'server')"));
+  });
+
+  it('hides HTP detail from general backend badge/info and defaults Hires.fix to latent interpolation', async () => {
+    const diagMod = await import('../src/utils/sdLogDiagnostics.ts');
+    assert.equal(diagMod.summarizeBackendBadge('Hexagon NPU (HTP0)'), 'Hexagon NPU');
+    assert.equal(diagMod.summarizeBackendBadge('Hexagon NPU (HTP0~3 풀로드)'), 'Hexagon NPU');
+    assert.equal(diagMod.summarizeBackendBadge('Hexagon HTP'), 'Hexagon NPU');
+    assert.equal(
+      diagMod.normalizeBackendDisplayLabel('Hexagon NPU (HTP0) · VAE:CPU'),
+      'Hexagon NPU · VAE:CPU'
+    );
+
+    assert.equal(diagMod.resolveHiresUpscaleModeFromSnapshot({}), 'latent');
+    assert.equal(
+      diagMod.resolveHiresUpscaleModeFromSnapshot({
+        hiresFixUpscaler: 'Latent (bicubic antialiased)',
+      }),
+      'latent'
+    );
+    assert.equal(
+      diagMod.resolveHiresUpscaleModeFromSnapshot({ hiresFixUpscaler: 'esrgan' }),
+      'esrgan'
+    );
+    assert.equal(
+      diagMod.toHiresFixUpscalerValue('latent'),
+      'Latent (bicubic antialiased)'
+    );
+    assert.equal(diagMod.toHiresFixUpscalerValue('esrgan'), 'esrgan');
+
+    const samplingSrc = readFileSync(
+      path.join(repoRoot, 'src', 'components', 'LanaSamplingCard.tsx'),
+      'utf8'
+    );
+    assert.ok(samplingSrc.includes('잠재 공간 고속'));
+    assert.ok(samplingSrc.includes('ESRGAN 픽셀'));
+    assert.ok(samplingSrc.includes('모바일 고해상도는 1.5× 또는 Auto Upscale ×2가 훨씬 빠릅니다.'));
   });
 });

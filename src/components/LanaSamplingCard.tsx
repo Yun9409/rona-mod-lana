@@ -38,7 +38,9 @@ export interface LanaSamplingCardProps {
   hiresFixScale: 1.5 | 2;
   hiresFixDenoise: number;
   hiresFixSteps: number;
+  hiresUpscaleMode: 'latent' | 'esrgan';
   hiresUpscaleMethodSummary: string;
+  showMobileHires2xHint?: boolean;
   initImage: string;
   denoise: number;
   widthCommitRef: React.MutableRefObject<(() => number) | null>;
@@ -62,6 +64,7 @@ export interface LanaSamplingCardProps {
   onChangeHiresFixScale: (next: 1.5 | 2) => void;
   onChangeHiresFixDenoise: (next: number) => void;
   onChangeHiresFixSteps: (next: number) => void;
+  onChangeHiresUpscaleMode: (next: 'latent' | 'esrgan') => void;
   onPickInitImage: () => void;
   onChangeDenoise: (next: number) => void;
   onClearInitImage: () => void;
@@ -102,7 +105,9 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
     hiresFixScale,
     hiresFixDenoise,
     hiresFixSteps,
+    hiresUpscaleMode,
     hiresUpscaleMethodSummary,
+    showMobileHires2xHint,
     initImage,
     denoise,
     widthCommitRef,
@@ -126,6 +131,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
     onChangeHiresFixScale,
     onChangeHiresFixDenoise,
     onChangeHiresFixSteps,
+    onChangeHiresUpscaleMode,
     onPickInitImage,
     onChangeDenoise,
     onClearInitImage,
@@ -348,6 +354,38 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
 
           {hiresFixEnabled && (
             <div className="space-y-2 pt-0.5">
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-slate-500 dark:text-slate-400">보간 방식</span>
+                <div
+                  data-testid="generate-hires-upscale-mode-group"
+                  className="inline-flex rounded-xl p-0.5 bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200/80 dark:border-white/10"
+                >
+                  {(
+                    [
+                      { id: 'latent', label: '잠재 공간 고속' },
+                      { id: 'esrgan', label: 'ESRGAN 픽셀' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = hiresUpscaleMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`generate-hires-upscale-mode-${opt.id}`}
+                        aria-pressed={active}
+                        onClick={() => onChangeHiresUpscaleMode(opt.id)}
+                        className={`h-6 px-2.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2 text-[11px]">
@@ -400,6 +438,14 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
               >
                 {`${width}×${height} → ${hiresTarget.width}×${hiresTarget.height} · ${hiresUpscaleMethodSummary}`}
               </p>
+              {showMobileHires2xHint && (
+                <p
+                  data-testid="generate-hires-mobile-2x-hint"
+                  className="text-[11px] text-amber-600 dark:text-amber-400 leading-snug"
+                >
+                  모바일 고해상도는 1.5× 또는 Auto Upscale ×2가 훨씬 빠릅니다.
+                </p>
+              )}
             </div>
           )}
         </div>

@@ -90,6 +90,54 @@ export function normalizeHiresFixStepsInput(raw: unknown): number {
   return Math.min(100, Math.max(1, Math.round(n)));
 }
 
+export type HiresUpscaleMode = 'latent' | 'esrgan';
+export const DEFAULT_HIRES_LATENT_UPSCALER = 'Latent (bicubic antialiased)';
+
+export function resolveHiresUpscaleModeFromSnapshot(snap?: {
+  hiresUpscaleMode?: unknown;
+  hiresFixUpscaler?: unknown;
+} | null): HiresUpscaleMode {
+  const rawMode =
+    typeof snap?.hiresUpscaleMode === 'string' ? snap.hiresUpscaleMode.trim().toLowerCase() : '';
+  if (rawMode === 'esrgan' || rawMode === 'model') return 'esrgan';
+  if (rawMode === 'latent') return 'latent';
+  const rawUp =
+    typeof snap?.hiresFixUpscaler === 'string' ? snap.hiresFixUpscaler.trim().toLowerCase() : '';
+  if (rawUp === 'esrgan' || rawUp === 'model') return 'esrgan';
+  return 'latent';
+}
+
+export function toHiresFixUpscalerValue(mode: HiresUpscaleMode): string {
+  return mode === 'esrgan' ? 'esrgan' : DEFAULT_HIRES_LATENT_UPSCALER;
+}
+
+export function normalizeBackendDisplayLabel(raw?: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return '';
+  return clean
+    .replace(/Hexagon\s*NPU\s*\([^)]*\)/gi, 'Hexagon NPU')
+    .replace(/Hexagon\s*HTP(?:\s*\([^)]*\))?/gi, 'Hexagon NPU')
+    .trim();
+}
+
+export function summarizeBackendBadge(raw?: string): string {
+  const clean = normalizeBackendDisplayLabel(raw);
+  if (!clean) return '';
+  const head = clean.split('·')[0]?.trim() || clean;
+  if (/^hexagon|htp/i.test(head)) {
+    return 'Hexagon NPU';
+  }
+  if (/^opencl/i.test(head)) {
+    const adrenoMatch = head.match(/Adreno(?:\(TM\))?\s*([0-9A-Za-z]+)/i);
+    if (adrenoMatch?.[1]) return `OpenCL · Adreno ${adrenoMatch[1]}`;
+    if (/adreno/i.test(head)) return 'OpenCL · Adreno';
+    return 'OpenCL GPU';
+  }
+  if (/^vulkan/i.test(head)) return 'Vulkan GPU';
+  if (/^cpu$/i.test(head)) return 'CPU';
+  return head.length > 26 ? `${head.slice(0, 24)}…` : head;
+}
+
 export function resolveHiresFixSteps(configuredSteps: unknown, baseSteps: number): number {
   const normalized = normalizeHiresFixStepsInput(configuredSteps);
   if (normalized > 0) {
@@ -97,7 +145,7 @@ export function resolveHiresFixSteps(configuredSteps: unknown, baseSteps: number
   }
   const safeBase = Number.isFinite(baseSteps) && baseSteps > 0 ? Math.round(baseSteps) : 20;
   if (safeBase <= 8) {
-    return Math.max(2, safeBase);
+    return Math.max(2, Math.ceil(safeBase * 0.5));
   }
   return Math.max(4, Math.round(safeBase * 0.5));
 }

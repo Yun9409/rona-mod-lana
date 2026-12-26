@@ -243,6 +243,8 @@ export interface RonaImageGenerateRequest {
   hiresFixScale?: 1.5 | 2;
   hiresFixDenoise?: number;
   hiresFixSteps?: number;
+  hiresFixUpscaler?: string;
+  hiresUpscaleMode?: 'latent' | 'esrgan';
   autoUpscale?: boolean;
   autoUpscaleScale?: 2 | 4;
   hiresUpscalerModel?: string;
@@ -261,6 +263,7 @@ export interface RonaImageGenerateResponse {
   height?: number;
   galleryItemId?: string;
   timingSummary?: string;
+  accelerator?: string;
   elapsedMs?: number;
   batchCompleted?: number;
   batchTotal?: number;
@@ -573,6 +576,8 @@ export interface RonaSdStudioSnapshot {
   hiresFixScale?: 1.5 | 2;
   hiresFixDenoise?: number;
   hiresFixSteps?: number;
+  hiresFixUpscaler?: string;
+  hiresUpscaleMode?: 'latent' | 'esrgan';
   hiresUpscalerModel?: string;
   hiresTileSize?: number;
   remoteUpscalers?: string[];
