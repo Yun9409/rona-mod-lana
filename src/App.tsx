@@ -52,6 +52,10 @@ import type {
 } from './rona-sdk';
 import { NumericInput, normalizeNumericDraftInput } from './components/NumericInput';
 import {
+  resolveLocalTaeDecodeState,
+  resolveResultSeedBarState,
+} from './utils/seedControl';
+import {
   DEFAULT_VIDEO_FRAMING,
   VideoFramingControl,
   VideoFramingLivePreview,
@@ -975,6 +979,7 @@ export const App: React.FC = () => {
     id?: string;
     dataUrl: string;
     seed: number;
+    wasRandomSeed?: boolean;
     model: string;
     backend: string;
     elapsedMs: number;
@@ -987,6 +992,7 @@ export const App: React.FC = () => {
       id: string;
       dataUrl: string;
       seed: number;
+      wasRandomSeed?: boolean;
       model: string;
       backend: string;
       elapsedMs: number;
@@ -1772,6 +1778,9 @@ export const App: React.FC = () => {
           });
           const hydratedTarget: RonaSdStudioSnapshot = {
             ...mergedNext,
+            ...(typeof patch.seed === 'number' && Number.isFinite(patch.seed)
+              ? { seed: patch.seed }
+              : {}),
             prompt: restoredTarget.prompt,
             negativePrompt: restoredTarget.negativePrompt,
             promptPrefixId: restoredTarget.promptPrefixId,
@@ -1872,19 +1881,6 @@ export const App: React.FC = () => {
     }
   }, [serverIntegrationEnabled]);
 
-  const handleSwitchBackendSource = useCallback(
-    async (target: 'sd' | 'server') => {
-      if (generating) return;
-      if (!serverIntegrationEnabled && target === 'server') return;
-      setStudio((prev) => (prev ? { ...prev, imageBackend: target } : prev));
-      await commitParamPatch({ imageBackend: target });
-      if (target === 'server' && serverIntegrationEnabled) {
-        void refreshServerCatalog(false);
-      }
-    },
-    [commitParamPatch, generating, refreshServerCatalog, serverIntegrationEnabled]
-  );
-
   const handleSwitchDesktopTarget = useCallback(
     async (target: 'local_cuda' | 'mobile_node') => {
       if (generating) return;
@@ -1911,6 +1907,16 @@ export const App: React.FC = () => {
       null
     );
   }, [studio]);
+
+  const localTaeState = useMemo(
+    () =>
+      resolveLocalTaeDecodeState({
+        serverBackendActive,
+        selectedModel,
+        snapshot: studio,
+      }),
+    [serverBackendActive, selectedModel, studio]
+  );
 
   const loadedModelDisplayName = useMemo(() => {
     const raw = (engineStatus?.sdLoadedModel || '').trim();
@@ -2335,6 +2341,10 @@ export const App: React.FC = () => {
       hiresFixScale,
       hiresFixDenoise,
       hiresFixSteps: committedHiresSteps,
+      autoUpscale,
+      autoUpscaleScale,
+      hiresUpscalerModel,
+      hiresTileSize,
       activeLoras: effectiveLoras,
     };
   }, [
@@ -2349,6 +2359,10 @@ export const App: React.FC = () => {
     hiresFixScale,
     hiresFixDenoise,
     hiresFixSteps,
+    autoUpscale,
+    autoUpscaleScale,
+    hiresUpscalerModel,
+    hiresTileSize,
     flushLoraWeightDraft,
     sampler,
     scheduler,
@@ -2357,11 +2371,41 @@ export const App: React.FC = () => {
     denoise,
   ]);
 
+  const handleSwitchBackendSource = useCallback(
+    async (target: 'sd' | 'server') => {
+      if (generating) return;
+      if (!serverIntegrationEnabled && target === 'server') return;
+      const workState = buildCurrentWorkState();
+      if (workState.seed !== seed) {
+        setSeed(workState.seed);
+      }
+      setStudio((prev) =>
+        prev ? { ...prev, imageBackend: target, seed: workState.seed } : prev
+      );
+      await commitParamPatch({ imageBackend: target, seed: workState.seed });
+      if (target === 'server' && serverIntegrationEnabled) {
+        void refreshServerCatalog(false);
+      }
+    },
+    [
+      buildCurrentWorkState,
+      commitParamPatch,
+      generating,
+      refreshServerCatalog,
+      seed,
+      serverIntegrationEnabled,
+    ]
+  );
+
   const handleSelectSdModel = useCallback(
     async (modelId: string) => {
       if (!window.rona) return;
       try {
         const workState = buildCurrentWorkState();
+        const preservedSeed = workState.seed;
+        if (preservedSeed !== seed) {
+          setSeed(preservedSeed);
+        }
         const prevKey = resolveActiveModelSettingsKey(studioRef.current);
         if (prevKey) {
           persistCurrentModelPromptState(
@@ -2413,6 +2457,7 @@ export const App: React.FC = () => {
             negativePrompt: nextNegVal,
             promptPrefixId: nextPrefixIdVal,
             promptPrefixText: nextPrefixTextVal,
+            seed: preservedSeed,
             ...(savedTarget
               ? {
                   activeLoras: savedTarget.activeLoras,
@@ -2464,27 +2509,48 @@ export const App: React.FC = () => {
                       : { hiresFixSteps: 0 }),
                   }
                 : { hiresFixSteps: 0 }),
+              seed: preservedSeed,
               prompt: nextPromptVal,
               negativePrompt: nextNegVal,
               promptPrefixId: nextPrefixIdVal,
               promptPrefixText: nextPrefixTextVal,
             }));
-          setStudio(syncedSnap);
-          hydrateStudioInputs(syncedSnap);
+          const preservedSnap: RonaSdStudioSnapshot = {
+            ...syncedSnap,
+            seed: preservedSeed,
+          };
+          setStudio(preservedSnap);
+          hydrateStudioInputs(preservedSnap);
         } else {
-          setStudio(snap);
-          if (snap) {
-            setAutoUpscale(Boolean(snap.autoUpscale));
-            setAutoUpscaleScale(snap.autoUpscaleScale === 4 ? 4 : 2);
-            setHiresUpscalerModel(typeof snap.hiresUpscalerModel === 'string' ? snap.hiresUpscalerModel : '');
+          const syncedBaseSnap =
+            snap && snap.seed !== preservedSeed
+              ? await window.rona.images
+                  .updateStudioState({ seed: preservedSeed })
+                  .catch(() => ({ ...snap, seed: preservedSeed }))
+              : snap;
+          const preservedSnap: RonaSdStudioSnapshot = {
+            ...syncedBaseSnap,
+            seed: preservedSeed,
+          };
+          setStudio(preservedSnap);
+          if (preservedSnap) {
+            setAutoUpscale(Boolean(preservedSnap.autoUpscale));
+            setAutoUpscaleScale(preservedSnap.autoUpscaleScale === 4 ? 4 : 2);
+            setHiresUpscalerModel(
+              typeof preservedSnap.hiresUpscalerModel === 'string'
+                ? preservedSnap.hiresUpscalerModel
+                : ''
+            );
             setHiresTileSize(
-              typeof snap.hiresTileSize === 'number' && Number.isFinite(snap.hiresTileSize) && snap.hiresTileSize >= 32
-                ? Math.round(snap.hiresTileSize)
+              typeof preservedSnap.hiresTileSize === 'number' &&
+                Number.isFinite(preservedSnap.hiresTileSize) &&
+                preservedSnap.hiresTileSize >= 32
+                ? Math.round(preservedSnap.hiresTileSize)
                 : 128
             );
           }
-          hydrateStudioInputs(snap);
-          savePerModelSettingSet(targetKey, buildPerModelSettingSetFromSnap(snap));
+          hydrateStudioInputs(preservedSnap);
+          savePerModelSettingSet(targetKey, buildPerModelSettingSetFromSnap(preservedSnap));
         }
         setModelPickerOpen(false);
       } catch (err) {
@@ -2494,7 +2560,13 @@ export const App: React.FC = () => {
         });
       }
     },
-    [buildCurrentWorkState, hydrateStudioInputs, persistCurrentModelPromptState, savePerModelSettingSet]
+    [
+      buildCurrentWorkState,
+      hydrateStudioInputs,
+      persistCurrentModelPromptState,
+      savePerModelSettingSet,
+      seed,
+    ]
   );
 
   const handleSelectServerSdModel = useCallback(
@@ -2503,6 +2575,10 @@ export const App: React.FC = () => {
       const cleanNext = (nextServerModelId || '').trim();
       const prevServerId = (studioRef.current?.serverSelectedModelId || '').trim();
       const workState = buildCurrentWorkState();
+      const preservedSeed = workState.seed;
+      if (preservedSeed !== seed) {
+        setSeed(preservedSeed);
+      }
       if (prevServerId && prevServerId !== cleanNext) {
         const prevKey = `server:${prevServerId}`;
         persistCurrentModelPromptState(
@@ -2540,6 +2616,7 @@ export const App: React.FC = () => {
       try {
         const patch: Record<string, unknown> = {
           serverSelectedModelId: cleanNext,
+          seed: preservedSeed,
           ...(savedTarget
             ? {
                 activeLoras: savedTarget.activeLoras,
@@ -2573,11 +2650,15 @@ export const App: React.FC = () => {
             : {}),
         };
         const nextSnap = await window.rona.images.updateStudioState(patch);
-        setStudio(nextSnap);
-        saveStudioPersistMirror(nextSnap);
-        hydrateStudioInputs(nextSnap);
+        const preservedSnap: RonaSdStudioSnapshot = {
+          ...nextSnap,
+          seed: preservedSeed,
+        };
+        setStudio(preservedSnap);
+        saveStudioPersistMirror(preservedSnap);
+        hydrateStudioInputs(preservedSnap);
         if (targetKey && !savedTarget && !savedTargetPrompt) {
-          savePerModelSettingSet(targetKey, buildPerModelSettingSetFromSnap(nextSnap));
+          savePerModelSettingSet(targetKey, buildPerModelSettingSetFromSnap(preservedSnap));
         }
       } catch (err) {
         setNotice({
@@ -2592,6 +2673,7 @@ export const App: React.FC = () => {
       persistCurrentModelPromptState,
       savePerModelSettingSet,
       saveStudioPersistMirror,
+      seed,
     ]
   );
 
@@ -2815,7 +2897,7 @@ export const App: React.FC = () => {
     if (effectiveBatchCount !== batchCount) {
       setBatchCount(effectiveBatchCount);
     }
-    void commitParamPatch(workState);
+    const wasRandomSeedRequest = workState.seed < 0;
     const startTs = Date.now();
     let activeBatchIdx = 1;
     cancelRequestedRef.current = false;
@@ -2860,6 +2942,7 @@ export const App: React.FC = () => {
       id?: string;
       dataUrl: string;
       seed: number;
+      wasRandomSeed?: boolean;
       model: string;
       backend: string;
       elapsedMs: number;
@@ -2872,7 +2955,11 @@ export const App: React.FC = () => {
         lastGeneratedSeedRef.current = Math.floor(item.seed);
       }
       const entryId = item.id || `lana-res-${Date.now()}-${item.seed}`;
-      const normalized = { ...item, id: entryId };
+      const normalized = {
+        ...item,
+        id: entryId,
+        wasRandomSeed: item.wasRandomSeed ?? wasRandomSeedRequest,
+      };
       setLatestResult(normalized);
       setRecentResults((prev) => {
         const deduped = prev.filter(
@@ -2921,6 +3008,10 @@ export const App: React.FC = () => {
         hiresFixScale: workState.hiresFixScale,
         hiresFixDenoise: workState.hiresFixDenoise,
         hiresFixSteps: workState.hiresFixSteps,
+        autoUpscale: workState.autoUpscale,
+        autoUpscaleScale: workState.autoUpscaleScale,
+        hiresUpscalerModel: workState.hiresUpscalerModel,
+        hiresTileSize: workState.hiresTileSize,
         loras: payloadLoras,
         initImageDataUrl: initImage || undefined,
         denoisingStrength: initImage ? denoise : undefined,
@@ -5598,46 +5689,73 @@ export const App: React.FC = () => {
                 )}
 
                 {/* Elapsed Time & Stage Timing Summary Badge (hidden while actively generating) */}
-                {activeStudioMode === 'image' && !generating && latestResult && (
-                  <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[11px] space-y-1">
-                    <div className="flex items-center justify-between gap-2 font-semibold">
-                      <span className="flex items-center gap-1.5 text-[#0EA5E9] dark:text-[#F472B6] tabular-nums">
-                        <Clock className="w-3.5 h-3.5" />
-                        완료 시간: {formatSeconds(latestResult.elapsedMs)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSeed(latestResult.seed);
-                          void commitParamPatch({ seed: latestResult.seed });
-                          void window.rona?.ui.toast(`시드 ${latestResult.seed} 고정됨`);
-                        }}
-                        className="font-mono text-slate-600 dark:text-slate-300 hover:text-[#0EA5E9] dark:hover:text-[#F472B6] hover:underline"
-                      >
-                        Seed {latestResult.seed} 고정
-                      </button>
-                    </div>
-                    {(latestResult.timingSummary ||
-                      engineStatus?.sdTimingSummary ||
-                      engineStatus?.sdActiveBackend) && (
-                      <details className="pt-0.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
-                        <summary className="cursor-pointer select-none font-semibold hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
-                          상세 타이밍 · 엔진 정보
-                        </summary>
-                        <div className="mt-1 space-y-0.5 break-words">
-                          {engineStatus?.sdActiveBackend && (
-                            <p className="font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
-                              {engineStatus.sdActiveBackend}
-                            </p>
-                          )}
-                          {(latestResult.timingSummary || engineStatus?.sdTimingSummary) && (
-                            <p>단계별: {latestResult.timingSummary || engineStatus?.sdTimingSummary}</p>
-                          )}
+                {activeStudioMode === 'image' && !generating && latestResult && (() => {
+                  const seedBar = resolveResultSeedBarState(
+                    seed,
+                    latestResult.seed,
+                    latestResult.wasRandomSeed
+                  );
+                  return (
+                    <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[11px] space-y-1">
+                      <div className="flex items-center justify-between gap-2 font-semibold flex-wrap">
+                        <span className="flex items-center gap-1.5 text-[#0EA5E9] dark:text-[#F472B6] tabular-nums">
+                          <Clock className="w-3.5 h-3.5" />
+                          완료 시간: {formatSeconds(latestResult.elapsedMs)}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-slate-600 dark:text-slate-300 select-text">
+                            <span>Seed {latestResult.seed}</span>
+                            {seedBar.badgeText && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-sans font-semibold ${
+                                  seedBar.isPinned
+                                    ? 'bg-[#29B6F6]/15 text-[#0284C7] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
+                                    : 'bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-slate-300'
+                                }`}
+                              >
+                                {seedBar.badgeText}
+                              </span>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSeed(seedBar.nextSeed);
+                              void commitParamPatch({ seed: seedBar.nextSeed });
+                              void window.rona?.ui.toast(seedBar.toastMessage);
+                            }}
+                            className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                              seedBar.isPinned
+                                ? 'border-[#29B6F6]/50 bg-[#29B6F6]/10 text-[#0284C7] hover:bg-[#29B6F6]/20 dark:border-[#F472B6]/50 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:hover:bg-[#F472B6]/25'
+                                : 'border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
+                            }`}
+                          >
+                            {seedBar.buttonLabel}
+                          </button>
                         </div>
-                      </details>
-                    )}
-                  </div>
-                )}
+                      </div>
+                      {(latestResult.timingSummary ||
+                        engineStatus?.sdTimingSummary ||
+                        engineStatus?.sdActiveBackend) && (
+                        <details className="pt-0.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                          <summary className="cursor-pointer select-none font-semibold hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
+                            상세 타이밍 · 엔진 정보
+                          </summary>
+                          <div className="mt-1 space-y-0.5 break-words">
+                            {engineStatus?.sdActiveBackend && (
+                              <p className="font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                                {engineStatus.sdActiveBackend}
+                              </p>
+                            )}
+                            {(latestResult.timingSummary || engineStatus?.sdTimingSummary) && (
+                              <p>단계별: {latestResult.timingSummary || engineStatus?.sdTimingSummary}</p>
+                            )}
+                          </div>
+                        </details>
+                      )}
+                    </div>
+                  );
+                })()}
 
               </section>
 
@@ -7723,6 +7841,40 @@ export const App: React.FC = () => {
               })()}
 
             <div className="space-y-2 pt-1">
+              {localTaeState.available && (
+                <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-200/60 dark:border-white/5">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-medium block">TAE 디코딩 방식</span>
+                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block">
+                      고속 디코딩은 전체 VAE 대신 경량 TAE로 결과 이미지를 빠르게 복원합니다.
+                    </span>
+                  </div>
+                  <div className="inline-flex shrink-0 rounded-xl p-0.5 bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10">
+                    {(
+                      [
+                        { id: 'preview_only', label: '미리보기 전용' },
+                        { id: 'fast_decode', label: '고속 디코딩' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setStudio((prev) => (prev ? { ...prev, taeDecodeMode: opt.id } : prev));
+                          void commitParamPatch({ taeDecodeMode: opt.id });
+                        }}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                          localTaeState.mode === opt.id
+                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {(
                 [
                   { key: 'vaeTiling', label: 'VAE 타일링' },

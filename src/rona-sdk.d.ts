@@ -243,6 +243,10 @@ export interface RonaImageGenerateRequest {
   hiresFixScale?: 1.5 | 2;
   hiresFixDenoise?: number;
   hiresFixSteps?: number;
+  autoUpscale?: boolean;
+  autoUpscaleScale?: 2 | 4;
+  hiresUpscalerModel?: string;
+  hiresTileSize?: number;
   saveToGallery?: boolean;
   signal?: AbortSignal;
   onProgress?: (progress: RonaImageProgress) => void;
@@ -532,6 +536,8 @@ export interface RonaSdModelSummary {
   checkpointPath?: string;
   ditModelPath?: string;
   vaePath?: string;
+  taePath?: string;
+  taeDecodeMode?: 'preview_only' | 'fast_decode';
   t5xxlPath?: string;
   clipLPath?: string;
   clipGPath?: string;
@@ -586,6 +592,9 @@ export interface RonaSdStudioSnapshot {
   backendAccelerator?: string;
   vramBudgetMb?: number;
   vaeTiling?: string;
+  hasTae?: boolean;
+  taeAvailable?: boolean;
+  taeDecodeMode?: 'preview_only' | 'fast_decode';
   flashAttn?: string;
   offloadParamsToCpu?: string;
   keepClipOnCpu?: string;
