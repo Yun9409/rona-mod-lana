@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  RonaBridgeImageGenerationSnapshot,
   RonaEngineStatusSnapshot,
   RonaGallerySearchHit,
   RonaImageBackendInfo,
@@ -94,6 +95,7 @@ import {
 } from './components/LanaPromptComposer';
 import { LanaSamplingCard } from './components/LanaSamplingCard';
 import {
+  formatSdDiagBackendHeader,
   generateBatchSeeds,
   normalizeBackendDisplayLabel,
   normalizeHiresFixStepsInput,
@@ -104,6 +106,7 @@ import {
   resolveLanaProgressPresentation,
   resolvePreviewAspectRatio,
   resolveSdLogDiagnosticsView,
+  resolveServerDisconnectedSubError,
   shouldPollSdLogsLive,
   summarizeBackendBadge,
   toHiresFixUpscalerValue,
@@ -286,6 +289,119 @@ interface LanaPerModelSettingSet {
 function resolveActiveModelSettingsKey(snap?: RonaSdStudioSnapshot | null): string {
   if (!snap) return '';
   return resolveModelPromptKey(snap);
+}
+
+function toEpochMs(v: unknown): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  if (typeof v === 'string' && v.trim()) {
+    const parsed = Date.parse(v);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function normalizeHostWorkStateToLanaSet(
+  raw: Record<string, unknown> | null | undefined,
+  fallbackSnap: RonaSdStudioSnapshot
+): LanaPerModelSettingSet | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rawLoras = Array.isArray(raw.loras)
+    ? raw.loras
+    : Array.isArray(raw.activeLoras)
+      ? raw.activeLoras
+      : fallbackSnap.activeLoras;
+  const activeLoras: RonaLoraInput[] = Array.isArray(rawLoras)
+    ? rawLoras
+        .filter((l): l is Record<string, unknown> => Boolean(l && typeof l === 'object'))
+        .map((l) => ({
+          id: typeof l.id === 'string' ? l.id : String(l.name || l.path || ''),
+          name: typeof l.name === 'string' ? l.name : '',
+          ...(typeof l.path === 'string' && l.path
+            ? { path: l.path }
+            : typeof l.filePath === 'string' && l.filePath
+              ? { path: l.filePath }
+              : {}),
+          weight: typeof l.weight === 'number' && Number.isFinite(l.weight) ? l.weight : 0.8,
+          enabled: l.enabled !== false,
+        }))
+        .filter((l) => Boolean(l.id))
+    : [];
+  const hiresObj =
+    raw.hiresFix && typeof raw.hiresFix === 'object'
+      ? (raw.hiresFix as Record<string, unknown>)
+      : null;
+  const hiresEnabled =
+    typeof raw.hiresFixEnabled === 'boolean'
+      ? raw.hiresFixEnabled
+      : hiresObj?.enabled === 'on';
+  const hiresScaleRaw =
+    raw.hiresFixScale !== undefined ? raw.hiresFixScale : hiresObj?.scale;
+  const hiresDenoiseRaw =
+    typeof raw.hiresFixDenoise === 'number'
+      ? raw.hiresFixDenoise
+      : typeof hiresObj?.denoisingStrength === 'number'
+        ? hiresObj.denoisingStrength
+        : undefined;
+  const hiresStepsRaw =
+    typeof raw.hiresFixSteps === 'number'
+      ? raw.hiresFixSteps
+      : typeof hiresObj?.steps === 'number'
+        ? hiresObj.steps
+        : undefined;
+  const hiresUpscalerRaw =
+    typeof raw.hiresUpscaleMode === 'string'
+      ? raw.hiresUpscaleMode
+      : typeof hiresObj?.upscaler === 'string'
+        ? hiresObj.upscaler
+        : '';
+  const hiresUpscaleMode: HiresUpscaleMode =
+    /^(esrgan|model)$/i.test(hiresUpscalerRaw.trim()) ? 'esrgan' : 'latent';
+  return {
+    prompt: typeof raw.prompt === 'string' ? raw.prompt : fallbackSnap.prompt || '',
+    promptPrefixId: typeof raw.promptPrefixId === 'string' ? raw.promptPrefixId : '',
+    promptPrefixText: typeof raw.promptPrefixText === 'string' ? raw.promptPrefixText : '',
+    activeLoras,
+    width:
+      typeof raw.width === 'number' && Number.isFinite(raw.width)
+        ? raw.width
+        : fallbackSnap.width || 832,
+    height:
+      typeof raw.height === 'number' && Number.isFinite(raw.height)
+        ? raw.height
+        : fallbackSnap.height || 1216,
+    steps:
+      typeof raw.steps === 'number' && Number.isFinite(raw.steps)
+        ? raw.steps
+        : fallbackSnap.steps || 24,
+    cfgScale:
+      typeof raw.cfgScale === 'number' && Number.isFinite(raw.cfgScale)
+        ? raw.cfgScale
+        : fallbackSnap.cfgScale || 6.0,
+    sampler:
+      typeof raw.sampler === 'string' && raw.sampler
+        ? raw.sampler
+        : fallbackSnap.sampler || 'default',
+    scheduler:
+      typeof raw.scheduler === 'string' && raw.scheduler
+        ? raw.scheduler
+        : fallbackSnap.scheduler || 'default',
+    negativePrompt:
+      typeof raw.negativePrompt === 'string'
+        ? raw.negativePrompt
+        : fallbackSnap.negativePrompt || '',
+    hiresFixEnabled: Boolean(hiresEnabled),
+    hiresFixScale: hiresScaleRaw === 2 ? 2 : 1.5,
+    hiresFixDenoise:
+      typeof hiresDenoiseRaw === 'number' && Number.isFinite(hiresDenoiseRaw)
+        ? Math.min(0.65, Math.max(0.15, hiresDenoiseRaw))
+        : 0.35,
+    hiresFixSteps: normalizeHiresFixStepsInput(hiresStepsRaw),
+    hiresUpscaleMode,
+    updatedAt:
+      typeof raw.updatedAt === 'string' && raw.updatedAt.trim()
+        ? raw.updatedAt.trim()
+        : new Date().toISOString(),
+  };
 }
 
 function buildPerModelSettingSetFromSnap(snap: RonaSdStudioSnapshot): LanaPerModelSettingSet {
@@ -749,7 +865,7 @@ const LanaSdLogViewer: React.FC<{
               {mode === 'live' && snap && (
                 <div className="space-y-0.5 break-words">
                   <div className="font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
-                    {snap.backendKind} {snap.backend}
+                    {formatSdDiagBackendHeader(snap.backendKind, snap.backend)}
                   </div>
                   {snap.cliArgsSummary && <div>{snap.cliArgsSummary}</div>}
                   {(diag.timingBadges.length > 0 || (diag.isRunning && diag.stageLabel)) && (
@@ -984,6 +1100,9 @@ export const App: React.FC = () => {
   const highWaterPercentRef = useRef<number>(0);
   const activeRunHiresFixRef = useRef<boolean>(false);
   const activeGenStartTsRef = useRef<number>(0);
+  const detachedPollTimerRef = useRef<number | null>(null);
+  const localGeneratingRef = useRef<boolean>(false);
+  const legacyPerModelMigratedRef = useRef<boolean>(false);
   const [batchCount, setBatchCount] = useState<number>(1);
   const [batchProgress, setBatchProgress] = useState<{
     current: number;
@@ -1154,23 +1273,26 @@ export const App: React.FC = () => {
           .set(LANA_PER_MODEL_PROMPTS_KEY, nextPromptsMap)
           .catch(() => undefined);
         const existingSet = perModelSettingsRef.current[modelKey];
-        if (existingSet) {
-          const updatedSet: LanaPerModelSettingSet = {
-            ...existingSet,
-            prompt: merged.prompt,
-            negativePrompt: merged.negativePrompt,
-            promptPrefixId: merged.promptPrefixId,
-            promptPrefixText: merged.promptPrefixText,
-            updatedAt: new Date(now).toISOString(),
-          };
-          perModelSettingsRef.current = {
-            ...perModelSettingsRef.current,
-            [modelKey]: updatedSet,
-          };
-          void window.rona?.storage
-            .set(PER_MODEL_SETTINGS_STORAGE_KEY, perModelSettingsRef.current)
-            .catch(() => undefined);
-        }
+        const nextSet: LanaPerModelSettingSet = {
+          ...(existingSet || buildPerModelSettingSetFromSnap(studioRef.current || ({} as RonaSdStudioSnapshot))),
+          prompt: merged.prompt,
+          negativePrompt: merged.negativePrompt,
+          promptPrefixId: merged.promptPrefixId,
+          promptPrefixText: merged.promptPrefixText,
+          updatedAt: new Date(now).toISOString(),
+        };
+        perModelSettingsRef.current = {
+          ...perModelSettingsRef.current,
+          [modelKey]: nextSet,
+        };
+        void window.rona?.storage
+          .set(PER_MODEL_SETTINGS_STORAGE_KEY, perModelSettingsRef.current)
+          .catch(() => undefined);
+        void window.rona?.images
+          .updateStudioState({
+            sdPerModelSettings: { [modelKey]: nextSet },
+          })
+          .catch(() => undefined);
       }
       const lastPrefix: LanaLastPrefixState = {
         modelKey,
@@ -1197,19 +1319,25 @@ export const App: React.FC = () => {
     (modelKey: string, setVal: LanaPerModelSettingSet) => {
       const cleanKey = (modelKey || '').trim();
       if (!cleanKey) return;
+      const entryPayload: LanaPerModelSettingSet = {
+        ...setVal,
+        activeLoras: Array.isArray(setVal.activeLoras)
+          ? setVal.activeLoras.map((l) => ({ ...l }))
+          : [],
+        updatedAt: new Date().toISOString(),
+      };
       const nextMap: Record<string, LanaPerModelSettingSet> = {
         ...perModelSettingsRef.current,
-        [cleanKey]: {
-          ...setVal,
-          activeLoras: Array.isArray(setVal.activeLoras)
-            ? setVal.activeLoras.map((l) => ({ ...l }))
-            : [],
-          updatedAt: new Date().toISOString(),
-        },
+        [cleanKey]: entryPayload,
       };
       perModelSettingsRef.current = nextMap;
       void window.rona?.storage
         .set(PER_MODEL_SETTINGS_STORAGE_KEY, nextMap)
+        .catch(() => undefined);
+      void window.rona?.images
+        .updateStudioState({
+          sdPerModelSettings: { [cleanKey]: entryPayload },
+        })
         .catch(() => undefined);
       if (
         typeof setVal.prompt === 'string' ||
@@ -1449,14 +1577,156 @@ export const App: React.FC = () => {
     void window.rona?.storage.set(STUDIO_PERSIST_STORAGE_KEY, next).catch(() => undefined);
   }, []);
 
+  const applyRecoveredGenerationResult = useCallback(
+    (res: NonNullable<RonaBridgeImageGenerationSnapshot['result']>, fallbackPrompt?: string) => {
+      if (!res?.dataUrl) return;
+      if (typeof res.seed === 'number' && Number.isFinite(res.seed) && res.seed > 0) {
+        lastGeneratedSeedRef.current = Math.floor(res.seed);
+      }
+      const entryId = res.galleryItemId || `lana-res-${Date.now()}-${res.seed}`;
+      const normalized = {
+        id: entryId,
+        dataUrl: res.dataUrl,
+        seed: res.seed,
+        model: res.model,
+        backend: res.backend,
+        elapsedMs: res.elapsedMs,
+        ...(typeof res.width === 'number' ? { width: res.width } : {}),
+        ...(typeof res.height === 'number' ? { height: res.height } : {}),
+        ...(res.timingSummary ? { timingSummary: res.timingSummary } : {}),
+        prompt: fallbackPrompt,
+      };
+      setLatestResult((prev) => (prev && prev.id === entryId ? prev : normalized));
+      setRecentResults((prev) => {
+        if (prev.some((x) => x.id === entryId || x.dataUrl === res.dataUrl)) return prev;
+        return [normalized, ...prev].slice(0, 20);
+      });
+    },
+    []
+  );
+
+  const stopDetachedGenPoll = useCallback(() => {
+    if (detachedPollTimerRef.current !== null) {
+      window.clearInterval(detachedPollTimerRef.current);
+      detachedPollTimerRef.current = null;
+    }
+  }, []);
+
+  const applyDetachedProgress = useCallback(
+    (activeGen: RonaBridgeImageGenerationSnapshot) => {
+      const startTs =
+        typeof activeGen.startedAt === 'number' && activeGen.startedAt > 0
+          ? activeGen.startedAt
+          : activeGenStartTsRef.current || Date.now();
+      activeGenStartTsRef.current = startTs;
+      setGenStartedAt(startTs);
+      setGenRunStatus('running');
+      setGenerating(true);
+      if (typeof activeGen.batchTotal === 'number' && activeGen.batchTotal > 1) {
+        setBatchProgress({
+          current: typeof activeGen.batchIndex === 'number' && activeGen.batchIndex >= 1 ? activeGen.batchIndex : 1,
+          total: activeGen.batchTotal,
+          completed: typeof activeGen.batchCompleted === 'number' ? activeGen.batchCompleted : 0,
+        });
+      }
+      const rawProg = (activeGen.progress || {}) as unknown as RonaImageProgress;
+      const resolved = resolveLanaProgressPresentation(rawProg, startTs, {
+        hiresFixEnabled: activeRunHiresFixRef.current,
+        highWaterPercent: highWaterPercentRef.current,
+      });
+      highWaterPercentRef.current = resolved.percent;
+      setProgress((prev) => ({
+        ...prev,
+        ...rawProg,
+        phase: resolved.phaseLabel || activeGen.label || '이미지 생성 중...',
+        step: resolved.step,
+        totalSteps: resolved.totalSteps || rawProg.totalSteps,
+        percent: resolved.percent,
+        previewDataUrl: rawProg.previewDataUrl ?? prev?.previewDataUrl,
+      }));
+      if (activeGen.result?.dataUrl) {
+        applyRecoveredGenerationResult(activeGen.result, activeGen.prompt);
+      }
+    },
+    [applyRecoveredGenerationResult]
+  );
+
+  const reconcileActiveGenerationState = useCallback(
+    (candidate: RonaBridgeImageGenerationSnapshot | null | undefined) => {
+      if (localGeneratingRef.current) return;
+      if (!candidate) return;
+      if (candidate.active) {
+        applyDetachedProgress(candidate);
+        if (detachedPollTimerRef.current !== null) return;
+        detachedPollTimerRef.current = window.setInterval(() => {
+          if (localGeneratingRef.current) {
+            stopDetachedGenPoll();
+            return;
+          }
+          void window.rona?.images
+            .getGenerationState?.()
+            .then((latest) => {
+              if (localGeneratingRef.current) {
+                stopDetachedGenPoll();
+                return;
+              }
+              if (!latest || !latest.active) {
+                stopDetachedGenPoll();
+                highWaterPercentRef.current = 0;
+                activeRunHiresFixRef.current = false;
+                setGenerating(false);
+                setGenStartedAt(null);
+                setProgress(null);
+                setBatchProgress(null);
+                if (latest?.result?.dataUrl) {
+                  applyRecoveredGenerationResult(latest.result, latest.prompt);
+                  setGenRunStatus(latest.error ? 'cancelled' : 'done');
+                } else if (latest?.error) {
+                  const isCancel = /중단|abort|cancel/i.test(latest.error);
+                  setGenRunStatus(isCancel ? 'cancelled' : 'error');
+                  if (!isCancel) {
+                    setNotice({ kind: 'error', text: latest.error });
+                  }
+                } else {
+                  setGenRunStatus('done');
+                }
+                return;
+              }
+              applyDetachedProgress(latest);
+            })
+            .catch(() => undefined);
+        }, 500);
+        return;
+      }
+      if (
+        candidate.result?.dataUrl &&
+        typeof candidate.finishedAt === 'number' &&
+        Date.now() - candidate.finishedAt < 120_000
+      ) {
+        applyRecoveredGenerationResult(candidate.result, candidate.prompt);
+      }
+    },
+    [applyDetachedProgress, applyRecoveredGenerationResult, stopDetachedGenPoll]
+  );
+
   const loadStudioAll = useCallback(
     async (hydrateInputs = false) => {
       if (!window.rona) return;
-      if (!hydrateInputs && mutatingStudioRef.current > 0) return;
+      if (
+        !hydrateInputs &&
+        (mutatingStudioRef.current > 0 ||
+          promptSaveTimerRef.current !== null ||
+          negativePromptSaveTimerRef.current !== null ||
+          prefixSaveTimerRef.current !== null ||
+          persistPromptTimerRef.current !== null)
+      ) {
+        return;
+      }
       try {
         const [
           info,
           rawSnap,
+          liveActiveGen,
           st,
           bks,
           savedPresets,
@@ -1473,6 +1743,7 @@ export const App: React.FC = () => {
         ] = await Promise.all([
           window.rona.info.get(),
           window.rona.images.getStudioState(),
+          window.rona.images.getGenerationState?.().catch(() => null) ?? Promise.resolve(null),
           window.rona.models.getStatus(),
           window.rona.images.listBackends(),
           window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
@@ -1638,8 +1909,41 @@ export const App: React.FC = () => {
         if (savedLoraExt && typeof savedLoraExt === 'object' && !Array.isArray(savedLoraExt)) {
           setLoraExtMetaMap(savedLoraExt);
         }
+        // 단일 저장소(host settings.sdStudio.sdPerModelSettings)를 우선 복원하고, 구 로컬 저장소 항목만 1회 병합 이관합니다.
+        const mergedPerModel: Record<string, LanaPerModelSettingSet> = {};
+        if (snap?.sdPerModelSettings && typeof snap.sdPerModelSettings === 'object') {
+          for (const [rawKey, rawVal] of Object.entries(snap.sdPerModelSettings)) {
+            const normKey = rawKey.startsWith('server:') || rawKey.startsWith('local:')
+              ? rawKey
+              : `local:${rawKey}`;
+            const normalized = normalizeHostWorkStateToLanaSet(rawVal, snap);
+            if (!normalized) continue;
+            const prev = mergedPerModel[normKey];
+            if (!prev || toEpochMs(normalized.updatedAt) >= toEpochMs(prev.updatedAt)) {
+              mergedPerModel[normKey] = normalized;
+            }
+          }
+        }
+        const legacyMigrationPatch: Record<string, LanaPerModelSettingSet> = {};
         if (savedPerModelMap && typeof savedPerModelMap === 'object' && !Array.isArray(savedPerModelMap)) {
-          perModelSettingsRef.current = savedPerModelMap;
+          for (const [rawKey, val] of Object.entries(savedPerModelMap)) {
+            if (!val || typeof val !== 'object') continue;
+            const normKey = rawKey.startsWith('server:') || rawKey.startsWith('local:')
+              ? rawKey
+              : `local:${rawKey}`;
+            const existingHost = mergedPerModel[normKey];
+            if (!existingHost || toEpochMs(val.updatedAt) > toEpochMs(existingHost.updatedAt)) {
+              mergedPerModel[normKey] = val;
+              legacyMigrationPatch[normKey] = val;
+            }
+          }
+        }
+        perModelSettingsRef.current = mergedPerModel;
+        if (hydrateInputs && !legacyPerModelMigratedRef.current && Object.keys(legacyMigrationPatch).length > 0) {
+          legacyPerModelMigratedRef.current = true;
+          void window.rona.images
+            .updateStudioState({ sdPerModelSettings: legacyMigrationPatch })
+            .catch(() => undefined);
         }
         // 기존 호스트 설정(imgPromptPrefixPresets)과 Lana 저장소 프리픽스 프리셋을 손실 없이 병합 복원합니다.
         const mergedPrefixPresets = mergePrefixPresets(
@@ -1720,6 +2024,13 @@ export const App: React.FC = () => {
             savePerModelSettingSet(activeKey, buildPerModelSettingSetFromSnap(mergedSnap));
           }
         }
+        const preferredActiveGen =
+          liveActiveGen?.active
+            ? liveActiveGen
+            : snap?.activeGeneration?.active
+              ? snap.activeGeneration
+              : liveActiveGen || snap?.activeGeneration || null;
+        reconcileActiveGenerationState(preferredActiveGen);
       } catch (err) {
         setNotice({
           kind: 'error',
@@ -1727,16 +2038,20 @@ export const App: React.FC = () => {
         });
       }
     },
-    [hydrateStudioInputs, saveStudioPersistMirror]
+    [hydrateStudioInputs, reconcileActiveGenerationState, savePerModelSettingSet, saveStudioPersistMirror]
   );
 
   useEffect(() => {
     void loadStudioAll(true);
     if (!window.rona) return;
-    return window.rona.ui.onThemeChange((theme) => {
+    const unsubTheme = window.rona.ui.onThemeChange((theme) => {
       document.documentElement.classList.toggle('dark', theme === 'dark');
     });
-  }, [loadStudioAll]);
+    return () => {
+      stopDetachedGenPoll();
+      unsubTheme?.();
+    };
+  }, [loadStudioAll, stopDetachedGenPoll]);
 
   // Pick up Model Hub renames (main model / LoRA display names) when returning to Lana.
   useEffect(() => {
@@ -3121,6 +3436,8 @@ export const App: React.FC = () => {
     if (explicitBatchSeeds.length > 0) {
       lastGeneratedSeedRef.current = explicitBatchSeeds[explicitBatchSeeds.length - 1];
     }
+    stopDetachedGenPoll();
+    localGeneratingRef.current = true;
     setNotice(null);
     setStudioDiagViewerOpen(false);
     highWaterPercentRef.current = 0;
@@ -3353,6 +3670,7 @@ export const App: React.FC = () => {
         setNotice({ kind: 'error', text: msg });
       }
     } finally {
+      localGeneratingRef.current = false;
       cancelRequestedRef.current = false;
       highWaterPercentRef.current = 0;
       activeRunHiresFixRef.current = false;
@@ -4742,6 +5060,12 @@ export const App: React.FC = () => {
 
   const renderServerDisconnectedBanner = (testId = 'server-disconnected-banner') => {
     const isDesktopLocal = isDesktopHost && !isDesktopMobileActive;
+    const bannerTitle = isDesktopLocal
+      ? '로컬 엔진 연결 확인 중입니다. 잠시 후 다시 시도하거나 로컬 엔진 재시작을 눌러 주세요.'
+      : isDesktopMobileActive
+        ? '모바일 노드가 연결되지 않았습니다 · 홈 > 로컬 엔진 · 기기 연동에서 모바일 기기를 연결하세요'
+        : 'PC 서버가 연결되지 않았습니다 · 홈 > 서버 · 기기 연동에서 연결하세요';
+    const subError = resolveServerDisconnectedSubError(bannerTitle, serverStatus?.error);
     return (
       <div
         data-testid={testId}
@@ -4751,15 +5075,11 @@ export const App: React.FC = () => {
           <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
           <div className="min-w-0 flex-1 space-y-0.5">
             <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 break-words leading-snug">
-              {isDesktopLocal
-                ? '로컬 엔진 연결 확인 중입니다. 잠시 후 다시 시도하거나 로컬 엔진 재시작을 눌러 주세요.'
-                : isDesktopMobileActive
-                  ? '모바일 노드가 연결되지 않았습니다 · 홈 > 로컬 엔진 · 기기 연동에서 모바일 기기를 연결하세요'
-                  : 'PC 서버가 연결되지 않았습니다 · 홈 > 서버 · 기기 연동에서 연결하세요'}
+              {bannerTitle}
             </p>
-            {serverStatus?.error && (
+            {subError && (
               <p className="text-xs text-amber-800/80 dark:text-amber-300/80 break-words">
-                {serverStatus.error}
+                {subError}
               </p>
             )}
           </div>

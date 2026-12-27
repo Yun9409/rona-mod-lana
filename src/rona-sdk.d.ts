@@ -626,6 +626,7 @@ export interface RonaSdStudioSnapshot {
   serverModels?: RonaServerModelsCatalog;
   serverStatus?: RonaServerStatusSnapshot;
   ontologyAdviceEnabled?: boolean;
+  sdPerModelSettings?: Record<string, Record<string, unknown>>;
   activeGeneration?: RonaBridgeImageGenerationSnapshot | null;
 }
 
@@ -651,6 +652,8 @@ export interface RonaBridgeImageGenerationSnapshot {
     model: string;
     backend: string;
     elapsedMs: number;
+    width?: number;
+    height?: number;
     galleryItemId?: string;
     timingSummary?: string;
   } | null;

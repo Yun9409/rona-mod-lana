@@ -120,6 +120,33 @@ export function normalizeBackendDisplayLabel(raw?: string): string {
     .trim();
 }
 
+/**
+ * Deduplicates diagnostic log header tokens so `CUDA CUDA` renders as `CUDA`.
+ */
+export function formatSdDiagBackendHeader(backendKind?: string | null, backend?: string | null): string {
+  const kind = String(backendKind || '').trim();
+  const back = String(backend || '').trim();
+  if (!kind) return back;
+  if (!back) return kind;
+  if (kind.toLowerCase() === back.toLowerCase()) return kind;
+  return `${kind} ${back}`;
+}
+
+/**
+ * Returns the banner secondary error string only when it adds new information beyond `title`.
+ */
+export function resolveServerDisconnectedSubError(
+  title: string,
+  error?: string | null
+): string | null {
+  const cleanErr = String(error || '').replace(/\s+/g, ' ').trim();
+  if (!cleanErr) return null;
+  const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim();
+  if (!cleanTitle) return cleanErr;
+  if (cleanErr === cleanTitle || cleanTitle.includes(cleanErr)) return null;
+  return cleanErr;
+}
+
 export function summarizeBackendBadge(raw?: string): string {
   const clean = normalizeBackendDisplayLabel(raw);
   if (!clean) return '';
