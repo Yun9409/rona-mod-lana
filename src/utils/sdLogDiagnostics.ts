@@ -615,6 +615,7 @@ export function resolveLanaProgressPresentation(
   // Hires.fix stage (45~90%)
   if (isHiresStage) {
     const cleanPhase = sanitizeClampedPhaseRatio(rawPhase, effectiveStep, effectiveTotalSteps);
+    const hasExplicitHiresPhase = /Hires\.fix/i.test(cleanPhase);
     if (/Hires\.fix\s*확대/i.test(cleanPhase) && effectiveStep === 0) {
       return {
         phaseLabel: cleanPhase,
@@ -629,13 +630,15 @@ export function resolveLanaProgressPresentation(
     }
     const hiresPct = hasSteps
       ? computeBoundedStepPercent(effectiveStep, effectiveTotalSteps, 45, 90, rawPct)
-      : Math.min(90, Math.max(45, rawPct !== undefined && rawPct >= 45 && rawPct <= 90 ? rawPct : 55));
+      : rawPct !== undefined && rawPct > 45 && rawPct <= 90
+        ? rawPct
+        : Math.min(89, Math.max(45, 45 + Math.round(44 * (1 - Math.exp(-elapsedSec / 25)))));
     return {
-      phaseLabel:
-        cleanPhase ||
-        (hasSteps
-          ? `Hires.fix 2단계 디퓨전 중 (${effectiveStep}/${effectiveTotalSteps})`
-          : 'Hires.fix 2단계 디퓨전 중...'),
+      phaseLabel: hasExplicitHiresPhase
+        ? cleanPhase
+        : hasSteps
+          ? `Hires.fix (${effectiveStep}/${effectiveTotalSteps})`
+          : 'Hires.fix 적용 중...',
       stageBadge: hasSteps ? `Hires.fix ${effectiveStep}/${effectiveTotalSteps}` : 'Hires.fix',
       percent: applyHighWater(hiresPct),
       stageKey: 'hires',

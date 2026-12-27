@@ -1,5 +1,5 @@
 import React from 'react';
-import { Dices, Image as ImageIcon, Layers, RotateCcw, Sparkles } from 'lucide-react';
+import { Dices, Image as ImageIcon, Layers, RotateCcw, Sparkles, Zap } from 'lucide-react';
 import { NumericInput } from './NumericInput';
 import {
   ASPECT_RATIO_PRESETS,
@@ -42,6 +42,12 @@ export interface LanaSamplingCardProps {
   hiresUpscaleMethodSummary: string;
   hasValidEsrganUpscaler?: boolean;
   showMobileHires2xHint?: boolean;
+  showSageAttention?: boolean;
+  sageAttentionEnabled?: boolean;
+  sageAttentionMode?: string;
+  sageAttentionBusy?: boolean;
+  sageAttentionDisabled?: boolean;
+  onChangeSageAttention?: (next: boolean) => void;
   initImage: string;
   denoise: number;
   widthCommitRef: React.MutableRefObject<(() => number) | null>;
@@ -110,6 +116,12 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
     hiresUpscaleMethodSummary,
     hasValidEsrganUpscaler = false,
     showMobileHires2xHint,
+    showSageAttention = false,
+    sageAttentionEnabled = true,
+    sageAttentionMode = 'sage',
+    sageAttentionBusy = false,
+    sageAttentionDisabled = false,
+    onChangeSageAttention,
     initImage,
     denoise,
     widthCommitRef,
@@ -525,10 +537,56 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
 
         <p
           data-testid="generate-hires-upscale-exclusive-note"
-          className="text-[11px] text-slate-500 dark:text-slate-400 px-1"
+          className="text-xs text-slate-500 dark:text-slate-400 px-1"
         >
           Hires.fix와 Auto Upscale은 중복 확대를 막기 위해 하나만 켜집니다.
         </p>
+
+        {showSageAttention && onChangeSageAttention && (
+          <div
+            data-testid="generate-sage-attention-box"
+            className="rounded-xl border border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] px-3 py-2.5 space-y-1 min-w-0"
+          >
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Zap className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                <span className="text-xs font-bold truncate">SageAttention 가속</span>
+                <span
+                  className={`px-1.5 py-0.5 rounded-md text-xs font-semibold shrink-0 whitespace-nowrap ${
+                    sageAttentionEnabled
+                      ? 'bg-[#29B6F6]/15 text-[#0369A1] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                      : 'bg-slate-200/70 text-slate-600 dark:bg-white/10 dark:text-slate-300'
+                  }`}
+                >
+                  {sageAttentionEnabled ? `ON · ${sageAttentionMode || 'sage'}` : 'OFF'}
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                data-testid="generate-sage-attention-toggle"
+                aria-checked={sageAttentionEnabled}
+                aria-label="SageAttention 가속"
+                disabled={sageAttentionBusy || sageAttentionDisabled}
+                onClick={() => onChangeSageAttention(!sageAttentionEnabled)}
+                className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 disabled:opacity-50 ${
+                  sageAttentionEnabled
+                    ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                    : 'bg-slate-300 dark:bg-white/20'
+                }`}
+              >
+                <div
+                  className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
+                    sageAttentionEnabled ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              PC GPU 어텐션 가속 설정과 양방향으로 연동됩니다.
+            </p>
+          </div>
+        )}
 
         {/* img2img Reference Image Picker */}
         <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">

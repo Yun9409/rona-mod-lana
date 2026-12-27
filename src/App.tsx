@@ -931,6 +931,10 @@ export const App: React.FC = () => {
   const [hiresUpscaleMode, setHiresUpscaleMode] = useState<HiresUpscaleMode>('latent');
   const [hiresUpscalerModel, setHiresUpscalerModel] = useState<string>('');
   const [hiresTileSize, setHiresTileSize] = useState<number>(128);
+  const [sageAttentionEnabled, setSageAttentionEnabled] = useState<boolean>(true);
+  const [sageAttentionMode, setSageAttentionMode] = useState<string>('sage');
+  const [sageAttentionBusy, setSageAttentionBusy] = useState<boolean>(false);
+  const [restartingLocalEngine, setRestartingLocalEngine] = useState<boolean>(false);
   const [upscalerActionBusy, setUpscalerActionBusy] = useState<string | null>(null);
   const [appliedFlowShift, setAppliedFlowShift] = useState<number | undefined>(undefined);
   const [appliedDistilledGuidance, setAppliedDistilledGuidance] = useState<number | undefined>(undefined);
@@ -1285,6 +1289,12 @@ export const App: React.FC = () => {
         ? Math.round(snap.hiresTileSize)
         : 128
     );
+    if (typeof snap.sageAttentionEnabled === 'boolean') {
+      setSageAttentionEnabled(snap.sageAttentionEnabled);
+    }
+    if (typeof snap.sageAttentionMode === 'string' && snap.sageAttentionMode.trim()) {
+      setSageAttentionMode(snap.sageAttentionMode.trim());
+    }
     const nextPrompt =
       typeof snap.prompt === 'string' ? snap.prompt : latestPromptValuesRef.current.prompt;
     const nextPrefixId = typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '';
@@ -1578,6 +1588,12 @@ export const App: React.FC = () => {
               ? Math.round(snap.hiresTileSize)
               : 128
           );
+          if (typeof snap.sageAttentionEnabled === 'boolean') {
+            setSageAttentionEnabled(snap.sageAttentionEnabled);
+          }
+          if (typeof snap.sageAttentionMode === 'string' && snap.sageAttentionMode.trim()) {
+            setSageAttentionMode(snap.sageAttentionMode.trim());
+          }
         }
         if (nextServerIntegrationEnabled) {
           if (snap?.serverModels) setServerModels(snap.serverModels);
@@ -1779,6 +1795,12 @@ export const App: React.FC = () => {
             ? { ...next, hexagonDevices: patch.hexagonDevices }
             : next;
         setStudio(mergedNext);
+        if (typeof mergedNext.sageAttentionEnabled === 'boolean') {
+          setSageAttentionEnabled(mergedNext.sageAttentionEnabled);
+        }
+        if (typeof mergedNext.sageAttentionMode === 'string' && mergedNext.sageAttentionMode.trim()) {
+          setSageAttentionMode(mergedNext.sageAttentionMode.trim());
+        }
         saveStudioPersistMirror(mergedNext);
         if (isDesktopHost || mergedNext.serverIntegrationEnabled !== false) {
           if (mergedNext.serverModels) setServerModels(mergedNext.serverModels);
@@ -1903,6 +1925,63 @@ export const App: React.FC = () => {
       setLoadingServerModels(false);
     }
   }, [serverIntegrationEnabled]);
+
+  const handleRestartLocalEngine = useCallback(async () => {
+    if (!window.rona || restartingLocalEngine) return;
+    setRestartingLocalEngine(true);
+    try {
+      const res = await window.rona.models.restartLocalServer?.();
+      if (res && !res.ok) {
+        setNotice({
+          kind: 'error',
+          text: res.error || '로컬 엔진을 다시 시작하지 못했습니다.',
+        });
+      } else {
+        void window.rona.ui.toast('로컬 엔진을 다시 시작했습니다.').catch(() => undefined);
+        await refreshServerCatalog(false);
+      }
+    } catch (err) {
+      setNotice({
+        kind: 'error',
+        text: err instanceof Error ? err.message : '로컬 엔진을 다시 시작하지 못했습니다.',
+      });
+    } finally {
+      setRestartingLocalEngine(false);
+    }
+  }, [restartingLocalEngine, refreshServerCatalog]);
+
+  const handleToggleSageAttention = useCallback(
+    async (next: boolean) => {
+      if (!window.rona || sageAttentionBusy) return;
+      setSageAttentionBusy(true);
+      const prev = sageAttentionEnabled;
+      setSageAttentionEnabled(next);
+      try {
+        const updated = await window.rona.images.updateStudioState({ sageAttentionEnabled: next });
+        if (updated) {
+          setStudio(updated);
+          if (typeof updated.sageAttentionEnabled === 'boolean') {
+            setSageAttentionEnabled(updated.sageAttentionEnabled);
+          }
+          if (typeof updated.sageAttentionMode === 'string' && updated.sageAttentionMode.trim()) {
+            setSageAttentionMode(updated.sageAttentionMode.trim());
+          }
+        }
+        void window.rona.ui
+          .toast(next ? 'SageAttention 가속을 켰습니다.' : 'SageAttention 가속을 껐습니다.')
+          .catch(() => undefined);
+      } catch (err) {
+        setSageAttentionEnabled(prev);
+        setNotice({
+          kind: 'error',
+          text: err instanceof Error ? err.message : 'SageAttention 설정을 변경하지 못했습니다.',
+        });
+      } finally {
+        setSageAttentionBusy(false);
+      }
+    },
+    [sageAttentionBusy, sageAttentionEnabled]
+  );
 
   const handleSwitchDesktopTarget = useCallback(
     async (target: 'local_cuda' | 'mobile_node') => {
@@ -4661,38 +4740,57 @@ export const App: React.FC = () => {
     );
   };
 
-  const renderServerDisconnectedBanner = (testId = 'server-disconnected-banner') => (
-    <div
-      data-testid={testId}
-      className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0"
-    >
-      <div className="flex items-start gap-2 min-w-0 flex-1">
-        <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 break-words leading-snug">
-            {isDesktopMobileActive
-              ? '모바일 노드가 연결되지 않았습니다 · 홈 > 서버 · 기기 연동에서 모바일 기기를 연결하세요'
-              : 'PC 서버가 연결되지 않았습니다 · 홈 > 서버 · 기기 연동에서 연결하세요'}
-          </p>
-          {serverStatus?.error && (
-            <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80 break-words">
-              {serverStatus.error}
+  const renderServerDisconnectedBanner = (testId = 'server-disconnected-banner') => {
+    const isDesktopLocal = isDesktopHost && !isDesktopMobileActive;
+    return (
+      <div
+        data-testid={testId}
+        className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0"
+      >
+        <div className="flex items-start gap-2 min-w-0 flex-1">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 break-words leading-snug">
+              {isDesktopLocal
+                ? '로컬 엔진 연결 확인 중입니다. 잠시 후 다시 시도하거나 로컬 엔진 재시작을 눌러 주세요.'
+                : isDesktopMobileActive
+                  ? '모바일 노드가 연결되지 않았습니다 · 홈 > 로컬 엔진 · 기기 연동에서 모바일 기기를 연결하세요'
+                  : 'PC 서버가 연결되지 않았습니다 · 홈 > 서버 · 기기 연동에서 연결하세요'}
             </p>
+            {serverStatus?.error && (
+              <p className="text-xs text-amber-800/80 dark:text-amber-300/80 break-words">
+                {serverStatus.error}
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          {isDesktopLocal && (
+            <button
+              type="button"
+              disabled={restartingLocalEngine}
+              data-testid="lana-restart-local-engine-btn"
+              onClick={() => void handleRestartLocalEngine()}
+              className="min-h-[36px] px-3 rounded-lg bg-[#29B6F6] dark:bg-[#F472B6] text-[#090D16] dark:text-[#1A0914] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-opacity disabled:opacity-60"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${restartingLocalEngine ? 'animate-spin' : ''}`} />
+              <span>로컬 엔진 재시작</span>
+            </button>
           )}
+          <button
+            type="button"
+            disabled={loadingServerModels || restartingLocalEngine}
+            data-testid={`${testId}-refresh`}
+            onClick={() => void refreshServerCatalog(false)}
+            className="min-h-[36px] px-3 rounded-lg border border-amber-500/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loadingServerModels ? 'animate-spin' : ''}`} />
+            <span>새로고침</span>
+          </button>
         </div>
       </div>
-      <button
-        type="button"
-        disabled={loadingServerModels}
-        data-testid={`${testId}-refresh`}
-        onClick={() => void refreshServerCatalog(false)}
-        className="h-8 px-3 rounded-lg border border-amber-500/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
-      >
-        <RefreshCw className={`w-3.5 h-3.5 ${loadingServerModels ? 'animate-spin' : ''}`} />
-        <span>새로고침</span>
-      </button>
-    </div>
-  );
+    );
+  };
 
   const renderServerModelsSection = () => {
     const selectCls = `w-full min-w-0 min-h-[44px] px-3.5 py-2.5 text-xs truncate ${inputSurfaceCls}`;
@@ -7147,6 +7245,12 @@ export const App: React.FC = () => {
                       hiresFixEnabled &&
                       hiresFixScale === 2
                     }
+                    showSageAttention={isDesktopCudaActive || (!isDesktopHost && isServerMode)}
+                    sageAttentionEnabled={sageAttentionEnabled}
+                    sageAttentionMode={sageAttentionMode}
+                    sageAttentionBusy={sageAttentionBusy}
+                    sageAttentionDisabled={!isServerConnected || loadingServerModels}
+                    onChangeSageAttention={(next) => void handleToggleSageAttention(next)}
                     initImage={initImage}
                     denoise={denoise}
                     widthCommitRef={widthCommitRef}
@@ -8023,11 +8127,11 @@ export const App: React.FC = () => {
                 {isDesktopCudaActive
                   ? isServerConnected
                     ? `PC GPU 사용 중 · ${serverStatus?.gpu?.deviceName || 'NVIDIA GPU'}`
-                    : 'PC GPU 서버 연결 대기 중'
+                    : '로컬 엔진 연결 확인 중'
                   : isDesktopMobileActive
                     ? isServerConnected
                       ? `모바일 노드 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
-                      : '모바일 노드 미연결 · 홈 > 서버 · 기기 연동'
+                      : '모바일 노드 미연결 · 홈 > 로컬 엔진 · 기기 연동'
                     : isServerMode
                       ? isServerConnected
                         ? `PC 서버 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`

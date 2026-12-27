@@ -583,6 +583,8 @@ export interface RonaSdStudioSnapshot {
   hiresUpscalerModel?: string;
   hiresTileSize?: number;
   remoteUpscalers?: string[];
+  sageAttentionEnabled?: boolean;
+  sageAttentionMode?: string;
   negativePrompt: string;
   denoisingStrength: number;
   activeLoras: RonaLoraInput[];
@@ -1239,6 +1241,7 @@ export interface RonaSdk {
       key: string,
       meta: RonaLoraMetadataEntry
     ) => Promise<void>;
+    restartLocalServer?: () => Promise<{ ok: boolean; baseUrl?: string; error?: string }>;
     convertSdModel: (opts: {
       modelPath?: string;
       modelId?: string;
