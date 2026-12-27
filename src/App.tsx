@@ -1722,61 +1722,88 @@ export const App: React.FC = () => {
       ) {
         return;
       }
+      const pickSettled = <T,>(res: PromiseSettledResult<T>, fallback: T): T =>
+        res.status === 'fulfilled' ? res.value : fallback;
       try {
-        const [
-          info,
-          rawSnap,
-          liveActiveGen,
-          st,
-          bks,
-          savedPresets,
-          savedDraft,
-          savedLoraExt,
-          savedPerModelMap,
-          savedStudioPersist,
-          savedPrefixPresets,
-          savedPerModelPrompts,
-          savedLastPrefix,
-          savedOntologyPref,
-          savedVideoSpecWarningPref,
-          videoCaps,
-        ] = await Promise.all([
+        // 1단계: 서버/환경 정보, 현재 생성 상태, 스튜디오 상태를 우선 복원 (지연·실패 호출과 격리)
+        const [infoRes, liveActiveGenRes, rawSnapRes] = await Promise.allSettled([
           window.rona.info.get(),
+          window.rona.images.getGenerationState?.() ?? Promise.resolve(null),
           window.rona.images.getStudioState(),
-          window.rona.images.getGenerationState?.().catch(() => null) ?? Promise.resolve(null),
+        ]);
+        const info = pickSettled(infoRes, null);
+        const liveActiveGen = pickSettled(liveActiveGenRes, null);
+        const rawSnap = pickSettled(rawSnapRes, null);
+
+        if (info?.theme) {
+          document.documentElement.classList.toggle('dark', info.theme === 'dark');
+        }
+        const detectedDesktop = Boolean(
+          info?.isDesktop || rawSnap?.isDesktop || (info?.platform && info.platform !== 'android')
+        );
+        if (info || rawSnap) {
+          setIsDesktopHost(detectedDesktop);
+        }
+
+        // 진행 중인 생성 작업이 감지되면 모델·LoRA 목록 조회를 기다리지 않고 즉시 상태를 복원합니다.
+        const earlyActiveGen =
+          liveActiveGen?.active
+            ? liveActiveGen
+            : rawSnap?.activeGeneration?.active
+              ? rawSnap.activeGeneration
+              : null;
+        if (earlyActiveGen) {
+          reconcileActiveGenerationState(earlyActiveGen);
+        }
+
+        // 2단계: 모델 상태·백엔드·로컬 저장소 등 부가 데이터를 Promise.allSettled로 개별 격리 조회
+        const [
+          stRes,
+          bksRes,
+          savedPresetsRes,
+          savedDraftRes,
+          savedLoraExtRes,
+          savedPerModelMapRes,
+          savedStudioPersistRes,
+          savedPrefixPresetsRes,
+          savedPerModelPromptsRes,
+          savedLastPrefixRes,
+          savedOntologyPrefRes,
+          savedVideoSpecWarningPrefRes,
+          videoCapsRes,
+        ] = await Promise.allSettled([
           window.rona.models.getStatus(),
           window.rona.images.listBackends(),
           window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
           window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
           window.rona.storage.get<Record<string, RonaLoraMetadataEntry>>(LORA_EXT_META_STORAGE_KEY),
-          window.rona.storage
-            .get<Record<string, LanaPerModelSettingSet>>(PER_MODEL_SETTINGS_STORAGE_KEY)
-            .catch(() => null),
-          window.rona.storage
-            .get<LanaStudioPersistMirror>(STUDIO_PERSIST_STORAGE_KEY)
-            .catch(() => null),
-          window.rona.storage
-            .get<LanaPrefixPreset[]>(LANA_PREFIX_PRESETS_KEY)
-            .catch(() => null),
-          window.rona.storage
-            .get<Record<string, LanaPerModelPromptState>>(LANA_PER_MODEL_PROMPTS_KEY)
-            .catch(() => null),
-          window.rona.storage
-            .get<LanaLastPrefixState>(LANA_LAST_PREFIX_KEY)
-            .catch(() => null),
-          window.rona.storage.get<boolean>(ONTOLOGY_ADVICE_STORAGE_KEY).catch(() => null),
+          window.rona.storage.get<Record<string, LanaPerModelSettingSet>>(PER_MODEL_SETTINGS_STORAGE_KEY),
+          window.rona.storage.get<LanaStudioPersistMirror>(STUDIO_PERSIST_STORAGE_KEY),
+          window.rona.storage.get<LanaPrefixPreset[]>(LANA_PREFIX_PRESETS_KEY),
+          window.rona.storage.get<Record<string, LanaPerModelPromptState>>(LANA_PER_MODEL_PROMPTS_KEY),
+          window.rona.storage.get<LanaLastPrefixState>(LANA_LAST_PREFIX_KEY),
+          window.rona.storage.get<boolean>(ONTOLOGY_ADVICE_STORAGE_KEY),
           VIDEO_MODE_ENABLED
-            ? window.rona.storage.get<boolean>(VIDEO_SPEC_WARNING_STORAGE_KEY).catch(() => null)
+            ? window.rona.storage.get<boolean>(VIDEO_SPEC_WARNING_STORAGE_KEY)
             : Promise.resolve(null),
           VIDEO_MODE_ENABLED
-            ? window.rona.videos?.getCapabilities?.().catch(() => null) ?? Promise.resolve(null)
+            ? window.rona.videos?.getCapabilities?.() ?? Promise.resolve(null)
             : Promise.resolve(null),
         ]);
-        document.documentElement.classList.toggle('dark', info.theme === 'dark');
-        const detectedDesktop = Boolean(
-          info.isDesktop || rawSnap?.isDesktop || info.platform !== 'android'
-        );
-        setIsDesktopHost(detectedDesktop);
+        const st = pickSettled(stRes, null);
+        const bks = pickSettled(bksRes, null);
+        const savedPresets = pickSettled(savedPresetsRes, null);
+        const savedDraft = pickSettled(savedDraftRes, null);
+        const savedLoraExt = pickSettled(savedLoraExtRes, null);
+        const savedPerModelMap = pickSettled(savedPerModelMapRes, null);
+        const savedStudioPersist = pickSettled(savedStudioPersistRes, null);
+        const savedPrefixPresets = pickSettled(savedPrefixPresetsRes, null);
+        const savedPerModelPrompts = pickSettled(savedPerModelPromptsRes, null);
+        const savedLastPrefix = pickSettled(savedLastPrefixRes, null);
+        const savedOntologyPref = pickSettled(savedOntologyPrefRes, null);
+        const savedVideoSpecWarningPref = pickSettled(savedVideoSpecWarningPrefRes, null);
+        const videoCaps = pickSettled(videoCapsRes, null);
+
         if (savedStudioPersist && typeof savedStudioPersist === 'object') {
           studioPersistRef.current = savedStudioPersist;
         }
@@ -1835,8 +1862,8 @@ export const App: React.FC = () => {
         }
         if (snap) {
           saveStudioPersistMirror(snap);
+          setStudio(snap);
         }
-        setStudio(snap);
         if (snap) {
           const normInitEnh = normalizeMutuallyExclusiveEnhancement(
             Boolean(snap.hiresFixEnabled),
@@ -1904,8 +1931,8 @@ export const App: React.FC = () => {
             setVideoRecommendedModels(videoCaps.recommendedModels);
           }
         }
-        setEngineStatus(st);
-        setBackends(bks || []);
+        if (st) setEngineStatus(st);
+        if (Array.isArray(bks)) setBackends(bks);
         if (savedLoraExt && typeof savedLoraExt === 'object' && !Array.isArray(savedLoraExt)) {
           setLoraExtMetaMap(savedLoraExt);
         }
@@ -4952,19 +4979,26 @@ export const App: React.FC = () => {
     (!isDesktopHost && !isServerMode && studio?.hasHexagon !== false);
   const showCudaBackendUi = isDesktopCudaActive || (!isDesktopHost && isServerMode);
 
+  const activeGeneratingPhaseLabel = progress?.phase?.trim() || '이미지 생성 준비 중';
   const serverSubtitle = serverStatus?.reachable
     ? isDesktopCudaActive
-      ? `PC GPU · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
+      ? `PC GPU · ${serverStatus.gpu?.deviceName || 'GPU'} · ${generating ? activeGeneratingPhaseLabel : serverStatus.stateLabel || '대기 중'}`
       : isDesktopMobileActive
-        ? `모바일 기기 · ${serverStatus.gpu?.deviceName || '모바일 노드'} · ${serverStatus.stateLabel || '대기 중'}`
-        : `PC 서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
-    : serverStatus
-      ? isDesktopMobileActive
-        ? '모바일 노드가 연결되지 않았습니다'
-        : 'PC 서버가 연결되지 않았습니다'
-      : isDesktopCudaActive
-        ? 'PC GPU 엔진 준비 중'
-        : '서버 연결 대기 중';
+        ? `모바일 기기 · ${serverStatus.gpu?.deviceName || '모바일 노드'} · ${generating ? activeGeneratingPhaseLabel : serverStatus.stateLabel || '대기 중'}`
+        : `PC 서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${generating ? activeGeneratingPhaseLabel : serverStatus.stateLabel || '대기 중'}`
+    : generating
+      ? isDesktopCudaActive
+        ? `PC GPU · ${activeGeneratingPhaseLabel}`
+        : isDesktopMobileActive
+          ? `모바일 기기 · ${activeGeneratingPhaseLabel}`
+          : `PC 서버 · ${activeGeneratingPhaseLabel}`
+      : serverStatus
+        ? isDesktopMobileActive
+          ? '모바일 노드가 연결되지 않았습니다'
+          : 'PC 서버가 연결되지 않았습니다'
+        : isDesktopCudaActive
+          ? 'PC GPU 엔진 준비 중'
+          : '서버 연결 대기 중';
 
   const renderBackendSourceToggle = (testIdPrefix: string, compact = false) => {
     if (!isDesktopHost && !serverIntegrationEnabled) return null;
@@ -5132,11 +5166,22 @@ export const App: React.FC = () => {
         <div data-testid="server-models-section" className={`${cardSurfaceCls} p-3.5 space-y-2.5`}>
           <div className="flex items-center justify-between gap-2 min-w-0">
             <p className="text-xs font-bold truncate">{sectionTitle}</p>
-            <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
-              {loadingServerModels ? '확인 중' : '연결 안 됨'}
+            <span
+              className={`px-2 py-0.5 rounded-full text-[12px] font-semibold shrink-0 whitespace-nowrap ${
+                generating
+                  ? 'bg-[#29B6F6]/15 text-[#0284C7] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+              }`}
+            >
+              {generating ? '생성 진행 중' : loadingServerModels ? '확인 중' : '연결 안 됨'}
             </span>
           </div>
-          {loadingServerModels ? (
+          {generating ? (
+            <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 py-2">
+              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#29B6F6] dark:text-[#F472B6]" />
+              <span className="truncate">{activeGeneratingPhaseLabel}</span>
+            </div>
+          ) : loadingServerModels ? (
             <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-2">
               <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#29B6F6] dark:text-[#F472B6]" />
               <span>모델 목록을 불러오는 중...</span>
@@ -5941,11 +5986,13 @@ export const App: React.FC = () => {
                         className={`flex-1 min-w-0 h-10 px-2.5 text-xs font-semibold truncate disabled:opacity-60 ${inputSurfaceCls}`}
                       >
                         <option value="">
-                          {isServerConnected
-                            ? serverMainModels.length > 0
-                              ? '서버 모델 선택'
-                              : '서버 모델 없음'
-                            : '서버 연결 안 됨'}
+                          {generating
+                            ? activeGeneratingPhaseLabel
+                            : isServerConnected
+                              ? serverMainModels.length > 0
+                                ? '서버 모델 선택'
+                                : '서버 모델 없음'
+                              : '서버 연결 안 됨'}
                         </option>
                         {serverMainModels.map((m) => (
                           <option key={m.id} value={m.id}>
@@ -6004,6 +6051,14 @@ export const App: React.FC = () => {
                         <RefreshCw className={`w-3 h-3 ${loadingServerModels ? 'animate-spin' : ''}`} />
                         <span>새로고침</span>
                       </button>
+                    </div>
+                  ) : generating ? (
+                    <div
+                      data-testid="generate-server-busy-status"
+                      className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 py-1 min-w-0"
+                    >
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                      <span className="truncate">{activeGeneratingPhaseLabel}</span>
                     </div>
                   ) : loadingServerModels ? (
                     <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-1">
