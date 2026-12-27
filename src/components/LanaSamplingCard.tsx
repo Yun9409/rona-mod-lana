@@ -40,6 +40,7 @@ export interface LanaSamplingCardProps {
   hiresFixSteps: number;
   hiresUpscaleMode: 'latent' | 'esrgan';
   hiresUpscaleMethodSummary: string;
+  hasValidEsrganUpscaler?: boolean;
   showMobileHires2xHint?: boolean;
   initImage: string;
   denoise: number;
@@ -107,6 +108,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
     hiresFixSteps,
     hiresUpscaleMode,
     hiresUpscaleMethodSummary,
+    hasValidEsrganUpscaler = false,
     showMobileHires2xHint,
     initImage,
     denoise,
@@ -361,12 +363,15 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                   className="inline-flex rounded-xl p-0.5 bg-[#F4F9FD] dark:bg-[#181B24] border border-slate-200/80 dark:border-white/10"
                 >
                   {(
-                    [
-                      { id: 'latent', label: '잠재 공간 고속' },
-                      { id: 'esrgan', label: 'ESRGAN 픽셀' },
-                    ] as const
+                    hasValidEsrganUpscaler
+                      ? ([
+                          { id: 'latent', label: '잠재 공간 고속' },
+                          { id: 'esrgan', label: 'ESRGAN 픽셀' },
+                        ] as const)
+                      : ([{ id: 'latent', label: '잠재 공간 고속' }] as const)
                   ).map((opt) => {
-                    const active = hiresUpscaleMode === opt.id;
+                    const effectiveMode = hasValidEsrganUpscaler ? hiresUpscaleMode : 'latent';
+                    const active = effectiveMode === opt.id;
                     return (
                       <button
                         key={opt.id}

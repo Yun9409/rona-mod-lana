@@ -2824,14 +2824,37 @@ export const App: React.FC = () => {
     [loadStudioAll]
   );
 
+  const sanitizeUpscalerStem = useCallback((raw?: string | null): string => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return '';
+    if (/^(none|null|off|disabled|default|esrgan|model|lanczos|nearest|bilinear|bicubic|latent(\s*\(.*\))?)$/i.test(trimmed)) {
+      return '';
+    }
+    const base = trimmed.split(/[\\/]/).pop() || '';
+    const stem = base.replace(/\.(pth|safetensors|gguf|ckpt|pt|bin|sft)$/i, '').trim();
+    if (!stem || /[\\/]/.test(stem) || /\.[a-z0-9]{2,12}$/i.test(stem)) return '';
+    if (/^(?:diffusion_pytorch_model|pytorch_model|model|unet|vae|ae|taesd|clip[_-]?[lg]?|t5[_-]?xxl|lora|adapter_model)(?:[._-].*)?$/i.test(stem)) {
+      return '';
+    }
+    return stem;
+  }, []);
+
   const localUpscalers = useMemo(
-    () => (studio?.vaultFiles || []).filter((f) => f.category === 'upscalers'),
-    [studio?.vaultFiles]
+    () =>
+      (studio?.vaultFiles || []).filter(
+        (f) => f.category === 'upscalers' && Boolean(sanitizeUpscalerStem(f.name))
+      ),
+    [studio?.vaultFiles, sanitizeUpscalerStem]
   );
 
   const remoteUpscalers = useMemo(
-    () => (Array.isArray(studio?.remoteUpscalers) ? studio.remoteUpscalers.filter(Boolean) : []),
-    [studio?.remoteUpscalers]
+    () =>
+      Array.isArray(studio?.remoteUpscalers)
+        ? studio.remoteUpscalers
+            .map((r) => sanitizeUpscalerStem(r))
+            .filter(Boolean)
+        : [],
+    [studio?.remoteUpscalers, sanitizeUpscalerStem]
   );
 
   const activeUpscalerSummary = useMemo(() => {
@@ -3439,14 +3462,28 @@ export const App: React.FC = () => {
   const serverUpscalerNames = useMemo(() => {
     const names = new Set<string>();
     for (const m of serverUpscalerModels) {
-      const n = (m.displayName || m.filename || m.id || '').trim();
+      const n = sanitizeUpscalerStem(m.filename || m.displayName || m.id || '');
       if (n) names.add(n);
     }
     for (const n of remoteUpscalers) {
-      if (n.trim()) names.add(n.trim());
+      const clean = sanitizeUpscalerStem(n);
+      if (clean) names.add(clean);
     }
     return Array.from(names);
-  }, [serverUpscalerModels, remoteUpscalers]);
+  }, [serverUpscalerModels, remoteUpscalers, sanitizeUpscalerStem]);
+
+  const hasValidEsrganUpscaler = useMemo(() => {
+    if (effectiveImageBackend === 'server') return serverUpscalerNames.length > 0;
+    if (localUpscalers.length > 0) return true;
+    if (effectiveImageBackend !== 'sd' && remoteUpscalers.length > 0) return true;
+    return false;
+  }, [effectiveImageBackend, serverUpscalerNames.length, localUpscalers.length, remoteUpscalers.length]);
+
+  useEffect(() => {
+    if (!hasValidEsrganUpscaler && hiresUpscaleMode === 'esrgan') {
+      setHiresUpscaleMode('latent');
+    }
+  }, [hasValidEsrganUpscaler, hiresUpscaleMode]);
   const isServerConnected = Boolean(serverStatus?.reachable) || serverCatalogModels.length > 0;
   const serverSelectedMain = useMemo(
     () => serverMainModels.find((m) => m.id === studio?.serverSelectedModelId),
@@ -6751,8 +6788,11 @@ export const App: React.FC = () => {
                     hiresFixScale={hiresFixScale}
                     hiresFixDenoise={hiresFixDenoise}
                     hiresFixSteps={hiresFixSteps}
-                    hiresUpscaleMode={hiresUpscaleMode}
-                    hiresUpscaleMethodSummary={hiresUpscaleMethodSummary}
+                    hiresUpscaleMode={hasValidEsrganUpscaler ? hiresUpscaleMode : 'latent'}
+                    hiresUpscaleMethodSummary={
+                      hasValidEsrganUpscaler ? hiresUpscaleMethodSummary : '잠재 공간 보간'
+                    }
+                    hasValidEsrganUpscaler={hasValidEsrganUpscaler}
                     showMobileHires2xHint={
                       !isDesktopHost &&
                       !isServerMode &&
@@ -8056,11 +8096,11 @@ export const App: React.FC = () => {
                       {localUpscalers.length > 0 && (
                         <optgroup label="기기 보관함 업스케일러">
                           {localUpscalers.map((u) => {
-                            const cleanLabel =
-                              u.displayName || u.name.replace(/\.(pth|safetensors|gguf)$/i, '');
+                            const pureStem = sanitizeUpscalerStem(u.name);
+                            const cleanLabel = u.displayName || pureStem;
                             return (
-                              <option key={u.path} value={u.name}>
-                                {cleanLabel} · {u.name}
+                              <option key={u.path} value={pureStem}>
+                                {cleanLabel}
                               </option>
                             );
                           })}
