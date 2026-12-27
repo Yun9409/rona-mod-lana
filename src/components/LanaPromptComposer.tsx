@@ -207,7 +207,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
             type="button"
             disabled={refining}
             onClick={() => void handleAiRefinePrompt()}
-            className="h-7 px-2.5 rounded-lg bg-[#29B6F6]/14 hover:bg-[#29B6F6]/22 text-[#0EA5E9] border border-[#29B6F6]/35 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:text-[#F472B6] dark:border-[#F472B6]/35 text-[11px] font-semibold flex items-center gap-1 disabled:opacity-50 transition-colors"
+            className="h-7 px-2.5 rounded-lg bg-[#29B6F6]/14 hover:bg-[#29B6F6]/22 text-[#0EA5E9] border border-[#29B6F6]/35 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:text-[#F472B6] dark:border-[#F472B6]/35 text-[12px] font-semibold flex items-center gap-1 disabled:opacity-50 transition-colors"
           >
             {refining ? (
               <Loader2 className="w-3 h-3 animate-spin" />
@@ -256,12 +256,12 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                 key={s.tag}
                 type="button"
                 onClick={() => handleApplyTagSuggestion(s.tag)}
-                className="h-8 w-full min-w-0 px-2.5 rounded-lg bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 border border-[#29B6F6]/35 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:border-[#F472B6]/35 text-[11px] flex items-center justify-between gap-1.5 transition-colors"
+                className="h-8 w-full min-w-0 px-2.5 rounded-lg bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 border border-[#29B6F6]/35 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:border-[#F472B6]/35 text-[12px] flex items-center justify-between gap-1.5 transition-colors"
               >
                 <span className="font-mono font-semibold text-[#0EA5E9] dark:text-[#F472B6] truncate">
                   {s.tag}
                 </span>
-                <span className="text-slate-500 dark:text-slate-400 truncate text-[10px] shrink-0 max-w-[45%]">
+                <span className="text-slate-500 dark:text-slate-400 truncate text-[12px] shrink-0 max-w-[45%]">
                   {s.ko}
                 </span>
               </button>
@@ -305,7 +305,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
           {typeof cfgScale === 'number' && Number.isFinite(cfgScale) && cfgScale <= 1.0 && (
             <p
               data-testid="negative-prompt-cfg-hint"
-              className="text-[11px] text-amber-600 dark:text-amber-400 pt-0.5"
+              className="text-[12px] text-amber-600 dark:text-amber-400 pt-0.5"
             >
               CFG 1.0 이하에서는 부정 프롬프트가 반영되지 않습니다
             </p>
@@ -314,10 +314,10 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
 
         <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] p-2.5 space-y-2">
           <div className="flex items-center justify-between gap-2">
-            <label className="text-[11px] font-semibold text-slate-600 dark:text-slate-300 block">
+            <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300 block">
               프롬프트 접두사
             </label>
-            <span className="text-[10.5px] text-slate-400 dark:text-slate-500">
+            <span className="text-[12px] text-slate-400 dark:text-slate-500">
               선택한 칩이 프롬프트 앞에 자동 결합됩니다
             </span>
           </div>
@@ -332,7 +332,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
               return (
                 <div
                   key={preset.id}
-                  className={`inline-flex items-center rounded-lg border text-[11px] transition-colors max-w-full ${
+                  className={`inline-flex items-center rounded-lg border text-[12px] transition-colors max-w-full ${
                     isActive
                       ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0284C7] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6] font-semibold'
                       : 'border-slate-200/90 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-700 dark:text-slate-300'
@@ -444,7 +444,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                   setPrefixPresetDraftLabel('');
                   setPrefixPresetSaveOpen((prev) => !prev);
                 }}
-                className="h-8 px-2.5 rounded-lg bg-[#29B6F6]/14 hover:bg-[#29B6F6]/22 text-[#0284C7] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:text-[#F472B6] dark:border-[#F472B6]/30 text-[11px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
+                className="h-8 px-2.5 rounded-lg bg-[#29B6F6]/14 hover:bg-[#29B6F6]/22 text-[#0284C7] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:hover:bg-[#F472B6]/25 dark:text-[#F472B6] dark:border-[#F472B6]/30 text-[12px] font-semibold inline-flex items-center gap-1 transition-colors whitespace-nowrap"
               >
                 <Plus className="w-3 h-3 shrink-0" />
                 <span>접두사 저장</span>
@@ -465,7 +465,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                       { promptPrefixId: '', promptPrefixText: '' }
                     );
                   }}
-                  className="h-8 px-2.5 rounded-lg border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-white/[0.04] text-[11px] text-[var(--kora-text-muted)] hover:text-[#FB7185] hover:border-[#FB7185]/40 font-medium transition-colors whitespace-nowrap"
+                  className="h-8 px-2.5 rounded-lg border border-slate-200/90 dark:border-white/12 bg-white/80 dark:bg-white/[0.04] text-[12px] text-[var(--kora-text-muted)] hover:text-[#FB7185] hover:border-[#FB7185]/40 font-medium transition-colors whitespace-nowrap"
                 >
                   비우기
                 </button>

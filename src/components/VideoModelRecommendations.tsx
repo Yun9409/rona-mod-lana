@@ -41,7 +41,7 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
             <Sparkles className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
             <span className="truncate">{headingOverride || '추천 영상 모델'}</span>
           </p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words mt-0.5">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400 break-words mt-0.5">
             {execMode === 'local'
               ? '필수 구성품이 모두 준비된 모델은 내려받은 직후 바로 생성할 수 있습니다.'
               : 'PC 서버에 감지된 영상 모델이 없습니다. 아래 공개 저장소를 모델허브에서 확인해 보세요.'}
@@ -76,13 +76,13 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
                     <h4 className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                       {item.title}
                     </h4>
-                    <p className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 break-all mt-0.5">
+                    <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 break-all mt-0.5">
                       {item.repoId}
                     </p>
                   </div>
                   {installInfo && (
                     <span
-                      className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 whitespace-nowrap ${
+                      className={`px-1.5 py-0.5 rounded-md text-[12px] font-semibold shrink-0 whitespace-nowrap ${
                         state === 'installed'
                           ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                           : state === 'partial'
@@ -100,11 +100,11 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1 min-w-0">
-                  <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/14 text-[#0284C7] dark:bg-[#F472B6]/16 dark:text-[#F472B6] text-[10px] font-semibold whitespace-nowrap">
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/14 text-[#0284C7] dark:bg-[#F472B6]/16 dark:text-[#F472B6] text-[12px] font-semibold whitespace-nowrap">
                     {item.taskBadge}
                   </span>
                   <span
-                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap ${
+                    className={`px-1.5 py-0.5 rounded-md text-[12px] font-semibold whitespace-nowrap ${
                       item.envTier === 'mobile_local'
                         ? 'bg-emerald-500/14 text-emerald-700 dark:text-emerald-300'
                         : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
@@ -113,18 +113,18 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
                     {item.envBadge}
                   </span>
                   {item.isGguf && (
-                    <span className="px-1.5 py-0.5 rounded-md bg-slate-500/12 text-slate-700 dark:text-slate-300 text-[10px] font-semibold whitespace-nowrap">
+                    <span className="px-1.5 py-0.5 rounded-md bg-slate-500/12 text-slate-700 dark:text-slate-300 text-[12px] font-semibold whitespace-nowrap">
                       GGUF
                     </span>
                   )}
                 </div>
 
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                <p className="text-[12px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
                   {item.summary}
                 </p>
 
                 {state === 'partial' && installInfo && installInfo.missingComponents.length > 0 && (
-                  <p className="text-[10.5px] text-amber-700 dark:text-amber-300 break-words">
+                  <p className="text-[12px] text-amber-700 dark:text-amber-300 break-words">
                     누락: {installInfo.missingComponents.slice(0, 3).join(', ')}
                     {installInfo.missingComponents.length > 3
                       ? ` 외 ${installInfo.missingComponents.length - 3}개`
@@ -135,7 +135,7 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
                 {specWarningEnabled && (
                   <div
                     data-testid={`video-rec-caution-${item.id}`}
-                    className="rounded-lg bg-amber-500/10 border border-amber-500/25 px-2.5 py-1.5 text-[10.5px] text-amber-900 dark:text-amber-200 leading-relaxed break-words flex items-start gap-1.5 min-w-0"
+                    className="rounded-lg bg-amber-500/10 border border-amber-500/25 px-2.5 py-1.5 text-[12px] text-amber-900 dark:text-amber-200 leading-relaxed break-words flex items-start gap-1.5 min-w-0"
                   >
                     <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                     <div className="min-w-0 flex-1">

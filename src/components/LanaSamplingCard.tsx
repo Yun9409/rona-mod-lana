@@ -155,14 +155,14 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
     return (
       <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
         <div className="flex items-center justify-between gap-2 min-w-0">
-          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+          <span className="text-[12px] font-semibold text-slate-500 dark:text-slate-400 truncate">
             해상도 · 샘플링 설정
           </span>
           <button
             type="button"
             data-testid="image-restore-defaults-btn"
             onClick={onRestoreDefaults}
-            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
           >
             <RotateCcw className="w-3 h-3 shrink-0" />
             <span>기본값 복원</span>
@@ -177,7 +177,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                 key={r.id}
                 type="button"
                 onClick={() => onSelectAspectRatio(r.id)}
-                className={`h-8 w-full rounded-xl text-[11px] font-semibold border flex items-center justify-center transition-colors ${
+                className={`h-8 w-full rounded-xl text-[12px] font-semibold border flex items-center justify-center transition-colors ${
                   active
                     ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
                     : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
@@ -191,7 +191,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
           <div>
-            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">가로</label>
+            <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">가로</label>
             <NumericInput
               min={minDim}
               max={maxDim}
@@ -206,7 +206,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
             />
           </div>
           <div>
-            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">세로</label>
+            <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">세로</label>
             <NumericInput
               min={minDim}
               max={maxDim}
@@ -221,7 +221,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
             />
           </div>
           <div>
-            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스텝</label>
+            <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">스텝</label>
             <NumericInput
               min={1}
               max={150}
@@ -235,7 +235,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
             />
           </div>
           <div>
-            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">CFG Scale</label>
+            <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">CFG Scale</label>
             <NumericInput
               min={1}
               max={30}
@@ -253,7 +253,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
           <div>
-            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">샘플러</label>
+            <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">샘플러</label>
             <select
               value={sampler}
               onChange={(e) => onChangeSampler(e.target.value)}
@@ -267,7 +267,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
             </select>
           </div>
           <div>
-            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">스케줄러</label>
+            <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">스케줄러</label>
             <select
               value={scheduler}
               onChange={(e) => onChangeScheduler(e.target.value)}
@@ -281,7 +281,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
             </select>
           </div>
           <div>
-            <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">시드</label>
+            <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">시드</label>
             <div className="flex items-center gap-1">
               <NumericInput
                 allowMinusOne
@@ -332,7 +332,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                         data-testid={`generate-hires-scale-${sc}`}
                         aria-pressed={active}
                         onClick={() => onChangeHiresFixScale(sc)}
-                        className={`h-6 px-2.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                        className={`h-6 px-2.5 rounded-lg text-[12px] font-bold transition-colors whitespace-nowrap ${
                           active
                             ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
                             : 'text-slate-600 dark:text-slate-300'
@@ -368,7 +368,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
 
           {hiresFixEnabled && (
             <div className="space-y-2 pt-0.5">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-[12px]">
                 <span className="text-slate-500 dark:text-slate-400">보간 방식</span>
                 <div
                   data-testid="generate-hires-upscale-mode-group"
@@ -391,7 +391,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                         data-testid={`generate-hires-upscale-mode-${opt.id}`}
                         aria-pressed={active}
                         onClick={() => onChangeHiresUpscaleMode(opt.id)}
-                        className={`h-6 px-2.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                        className={`h-6 px-2.5 rounded-lg text-[12px] font-bold transition-colors whitespace-nowrap ${
                           active
                             ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
                             : 'text-slate-600 dark:text-slate-300'
@@ -405,7 +405,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 text-[12px]">
                     <span className="text-slate-500 dark:text-slate-400">Denoise 강도</span>
                     <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
                       {hiresFixDenoise.toFixed(2)}
@@ -424,11 +424,11 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                   />
                 </div>
                 <div>
-                  <div className="flex items-center justify-between gap-2 text-[11px] mb-1">
+                  <div className="flex items-center justify-between gap-2 text-[12px] mb-1">
                     <span className="text-slate-500 dark:text-slate-400">2단계 스텝</span>
                     <span
                       data-testid="generate-hires-steps-hint"
-                      className="text-[10px] text-slate-400 dark:text-slate-500"
+                      className="text-[12px] text-slate-400 dark:text-slate-500"
                     >
                       {hiresFixSteps === 0
                         ? `자동 · ${resolvedHiresStepPreview}스텝`
@@ -451,14 +451,14 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
               </div>
               <p
                 data-testid="generate-hires-fix-summary"
-                className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+                className="text-[12px] text-slate-500 dark:text-slate-400 truncate"
               >
                 {`${width}×${height} → ${hiresTarget.width}×${hiresTarget.height} · ${hiresUpscaleMethodSummary}`}
               </p>
               {showMobileHires2xHint && (
                 <p
                   data-testid="generate-hires-mobile-2x-hint"
-                  className="text-[11px] text-amber-600 dark:text-amber-400 leading-snug"
+                  className="text-[12px] text-amber-600 dark:text-amber-400 leading-snug"
                 >
                   모바일 고해상도는 1.5× 또는 Auto Upscale ×2가 훨씬 빠릅니다.
                 </p>
@@ -492,7 +492,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                         data-testid={`generate-upscale-x${sc}`}
                         aria-pressed={active}
                         onClick={() => onChangeAutoUpscaleScale(sc)}
-                        className={`h-6 px-2.5 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                        className={`h-6 px-2.5 rounded-lg text-[12px] font-bold transition-colors whitespace-nowrap ${
                           active
                             ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
                             : 'text-slate-600 dark:text-slate-300'
@@ -528,7 +528,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
           {autoUpscale && (
             <p
               data-testid="generate-auto-upscale-summary"
-              className="text-[11px] text-slate-500 dark:text-slate-400 truncate"
+              className="text-[12px] text-slate-500 dark:text-slate-400 truncate"
             >
               {activeUpscalerSummary}
             </p>
@@ -600,7 +600,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
           </button>
           {initImage && (
             <div className="flex items-center gap-2">
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Denoise {denoise}</span>
+              <span className="text-[12px] text-slate-500 dark:text-slate-400">Denoise {denoise}</span>
               <input
                 type="range"
                 min={0.1}
@@ -614,7 +614,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
               <button
                 type="button"
                 onClick={onClearInitImage}
-                className="text-[#FB7185] text-[11px] font-semibold hover:underline"
+                className="text-[#FB7185] text-[12px] font-semibold hover:underline"
               >
                 해제
               </button>

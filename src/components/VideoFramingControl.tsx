@@ -314,7 +314,7 @@ export const VideoFramingLivePreview: React.FC<VideoFramingPreviewProps> = ({
 
   return (
     <div className="space-y-2 min-w-0">
-      <div className="flex items-center justify-between gap-2 text-[11px] min-w-0">
+      <div className="flex items-center justify-between gap-2 text-[12px] min-w-0">
         <span className="font-semibold text-[#0EA5E9] dark:text-[#F472B6] truncate">
           실시간 구도 미리보기 · {modeBadge}
         </span>
@@ -379,7 +379,7 @@ export const VideoFramingLivePreview: React.FC<VideoFramingPreviewProps> = ({
                 <div className="border-r border-white/60" />
                 <div />
               </div>
-              <span className="pointer-events-none absolute bottom-2 left-2 px-2 py-0.5 rounded-full bg-black/70 text-[10px] font-semibold text-white flex items-center gap-1">
+              <span className="pointer-events-none absolute bottom-2 left-2 px-2 py-0.5 rounded-full bg-black/70 text-[12px] font-semibold text-white flex items-center gap-1">
                 <Move className="w-3 h-3" />
                 드래그해 위치 조정
               </span>
@@ -522,7 +522,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
         <div className="min-w-0">
           <p className="text-xs font-bold truncate">참조 이미지 프레이밍</p>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400">
             원본 이미지가 임의로 잘리지 않도록 구도를 선택하세요.
           </p>
         </div>
@@ -530,7 +530,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
           <button
             type="button"
             onClick={onClearImage}
-            className="h-8 px-2.5 rounded-lg text-[11px] font-semibold text-[#FB7185] hover:bg-[#FB7185]/10 inline-flex items-center gap-1 shrink-0"
+            className="h-8 px-2.5 rounded-lg text-[12px] font-semibold text-[#FB7185] hover:bg-[#FB7185]/10 inline-flex items-center gap-1 shrink-0"
           >
             <X className="w-3.5 h-3.5" />
             제거
@@ -568,7 +568,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
       {imageDataUrl && (
         <div className="space-y-3 pt-1">
           {framing.sourceWidth > 0 && framing.sourceHeight > 0 && (
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <div className="flex items-center justify-between gap-2 text-[12px] text-slate-500 dark:text-slate-400">
               <span>원본 크기</span>
               <span className="font-mono tabular-nums">
                 {framing.sourceWidth}×{framing.sourceHeight} ({formatRatioBadge(framing.sourceWidth, framing.sourceHeight)})
@@ -585,7 +585,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                   key={id}
                   type="button"
                   onClick={() => handleSelectFitMode(id)}
-                  className={`h-9 px-2 rounded-xl border text-[11px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors ${
+                  className={`h-9 px-2 rounded-xl border text-[12px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors ${
                     active
                       ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
                       : 'border-slate-200 dark:border-white/12 bg-[#F4F9FD] dark:bg-[#181B24] text-slate-600 dark:text-slate-300'
@@ -600,7 +600,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
 
           {framing.fitMode === 'contain_pad' && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2 text-[12px]">
                 <span className="text-slate-500 dark:text-slate-400 break-words">
                   {reverseCropAuto
                     ? `내부 추론 ${internalWidth ?? 512}×${internalHeight ?? 320} → 생성 후 역크롭 출력 ${outputWidth}×${outputHeight} (${formatRatioBadge(outputWidth, outputHeight)})로 여백 없이 저장됩니다.`
@@ -615,7 +615,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => onChangeFraming({ ...framing, padColor: opt.id })}
-                      className={`h-8 px-2 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                      className={`h-8 px-2 rounded-lg border text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                         active
                           ? 'border-[#29B6F6] bg-[#29B6F6]/14 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/16 dark:text-[#F472B6]'
                           : 'border-slate-200 dark:border-white/12 text-slate-600 dark:text-slate-300'
@@ -634,7 +634,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
           )}
 
           {framing.fitMode === 'crop_frame' && (
-            <div className="space-y-2 text-[11px]">
+            <div className="space-y-2 text-[12px]">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-slate-600 dark:text-slate-300">
                   확대 배율 ({framing.zoom.toFixed(2)}x)
@@ -642,7 +642,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                 <button
                   type="button"
                   onClick={() => onChangeFraming({ ...framing, panX: 0, panY: 0, zoom: 1 })}
-                  className="h-7 px-2 rounded-lg border border-slate-200 dark:border-white/12 text-[10.5px] font-semibold inline-flex items-center gap-1 hover:border-[#29B6F6] dark:hover:border-[#F472B6]"
+                  className="h-7 px-2 rounded-lg border border-slate-200 dark:border-white/12 text-[12px] font-semibold inline-flex items-center gap-1 hover:border-[#29B6F6] dark:hover:border-[#F472B6]"
                 >
                   <RotateCcw className="w-3 h-3" />
                   초기화
@@ -662,7 +662,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
               />
               <div className="grid grid-cols-2 gap-2.5">
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10.5px] text-slate-500 dark:text-slate-400">
+                  <div className="flex items-center justify-between text-[12px] text-slate-500 dark:text-slate-400">
                     <span>좌우 이동</span>
                     <span className="font-mono tabular-nums">{Math.round(framing.panX * 100)}%</span>
                   </div>
@@ -680,7 +680,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                   />
                 </div>
                 <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10.5px] text-slate-500 dark:text-slate-400">
+                  <div className="flex items-center justify-between text-[12px] text-slate-500 dark:text-slate-400">
                     <span>상하 이동</span>
                     <span className="font-mono tabular-nums">{Math.round(framing.panY * 100)}%</span>
                   </div>
@@ -702,7 +702,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
           )}
 
           {framing.fitMode === 'match_source' && (
-            <div className="rounded-lg bg-[#29B6F6]/10 dark:bg-[#F472B6]/10 border border-[#29B6F6]/30 dark:border-[#F472B6]/30 px-3 py-2 text-[11px] flex items-center justify-between gap-2 min-w-0">
+            <div className="rounded-lg bg-[#29B6F6]/10 dark:bg-[#F472B6]/10 border border-[#29B6F6]/30 dark:border-[#F472B6]/30 px-3 py-2 text-[12px] flex items-center justify-between gap-2 min-w-0">
               <span className="min-w-0 break-words">
                 {reverseCropAuto
                   ? `내부 추론 ${internalWidth ?? 512}×${internalHeight ?? 320} → 역크롭 출력 ${outputWidth}×${outputHeight} (${formatRatioBadge(outputWidth, outputHeight)})로 참조 이미지 비율을 유지합니다.`
@@ -716,7 +716,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                       computeMatchedVideoDimensions(framing.sourceWidth, framing.sourceHeight)
                     )
                   }
-                  className="h-7 px-2 rounded-lg border border-current/25 text-[10.5px] font-semibold shrink-0 whitespace-nowrap"
+                  className="h-7 px-2 rounded-lg border border-current/25 text-[12px] font-semibold shrink-0 whitespace-nowrap"
                 >
                   다시 맞춤
                 </button>

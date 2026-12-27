@@ -708,11 +708,11 @@ const LanaSdLogViewer: React.FC<{
     });
     const statusLine = diag.statusLine;
     const btnCls =
-      'h-8 w-full px-2 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors';
+      'h-8 w-full px-2 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors';
 
     return (
       <details
-        className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[10.5px] font-mono text-slate-500 dark:text-slate-400"
+        className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[12px] font-mono text-slate-500 dark:text-slate-400"
         open={open}
         onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
@@ -722,7 +722,7 @@ const LanaSdLogViewer: React.FC<{
             {!hideCollapsedStatus && diag.isRunning ? ' · 생성 중' : ''}
           </span>
           {(!hideCollapsedStatus || open) && statusLine && (
-            <span className="min-w-0 truncate text-[10px] opacity-80">{statusLine}</span>
+            <span className="min-w-0 truncate text-[12px] opacity-80">{statusLine}</span>
           )}
         </summary>
         <div className="mt-2 space-y-2">
@@ -780,7 +780,7 @@ const LanaSdLogViewer: React.FC<{
                 </div>
               )}
               {mode === 'last' && lastRun?.path && <div className="opacity-70 break-all">{lastRun.path}</div>}
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-slate-900/[0.05] dark:bg-black/30 p-2 text-[10px] leading-snug">
+              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-slate-900/[0.05] dark:bg-black/30 p-2 text-[12px] leading-snug">
                 {mode === 'live'
                   ? snap?.fullLogs || snap?.recentLogs || (window.rona?.models.getSdLogs ? '로그 대기 중...' : '호스트 앱을 업데이트해야 로그를 볼 수 있습니다')
                   : lastRun
@@ -4812,7 +4812,7 @@ export const App: React.FC = () => {
         <div data-testid="server-models-section" className={`${cardSurfaceCls} p-3.5 space-y-2.5`}>
           <div className="flex items-center justify-between gap-2 min-w-0">
             <p className="text-xs font-bold truncate">{sectionTitle}</p>
-            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
+            <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
               {loadingServerModels ? '확인 중' : '연결 안 됨'}
             </span>
           </div>
@@ -4837,7 +4837,7 @@ export const App: React.FC = () => {
         | 'serverSelectedLlmEncoderId'
     ) => (
       <label className="min-w-0 space-y-1 block">
-        <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">{label}</span>
+        <span className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">{label}</span>
         <select
           value={(studio?.[key] as string | undefined) || ''}
           onChange={(e) => void commitParamPatch({ [key]: e.target.value })}
@@ -4857,7 +4857,7 @@ export const App: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
           <div className="min-w-0 flex-1">
             <p className="text-xs font-bold truncate">{sectionTitle}</p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
               {gpu ? [gpu.deviceName, vramText].filter(Boolean).join(' · ') : serverSubtitle}
             </p>
           </div>
@@ -4884,9 +4884,9 @@ export const App: React.FC = () => {
 
         <label className="block min-w-0 space-y-1">
           <div className="flex items-center justify-between gap-2 min-w-0">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">메인 모델</span>
+            <span className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">메인 모델</span>
             {serverOntologyGuidance.architectureLabel && (
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30 truncate max-w-[60%]">
+              <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30 truncate max-w-[60%]">
                 {serverOntologyGuidance.architectureLabel}
               </span>
             )}
@@ -4913,10 +4913,10 @@ export const App: React.FC = () => {
           >
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-[11px] font-semibold text-violet-700 dark:text-violet-300 truncate">
+                <p className="text-[12px] font-semibold text-violet-700 dark:text-violet-300 truncate">
                   GGUF 양자화 변환 (VRAM 절감 · INT8 자동 역양자화)
                 </p>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
                   선택한 .safetensors 모델을 원하는 등급의 GGUF로 변환해 즉시 실행합니다.
                 </p>
               </div>
@@ -4926,7 +4926,7 @@ export const App: React.FC = () => {
                   pcConvertJob && (pcConvertJob.status === 'queued' || pcConvertJob.status === 'running')
                 )}
                 onClick={() => setPcConvertPanelOpen((v) => !v)}
-                className="min-h-[34px] px-2.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-violet-700 dark:text-violet-200 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                className="min-h-[34px] px-2.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-violet-700 dark:text-violet-200 text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>{pcConvertPanelOpen ? '접기' : 'GGUF 변환'}</span>
@@ -4954,15 +4954,15 @@ export const App: React.FC = () => {
                           : 'border-slate-200/80 dark:border-white/10 bg-white/60 dark:bg-white/[0.04] text-slate-700 dark:text-slate-200'
                       }`}
                     >
-                      <p className="text-[11px] font-mono font-bold">{opt.label}</p>
-                      <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                      <p className="text-[12px] font-mono font-bold">{opt.label}</p>
+                      <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
                         {opt.desc}
                       </p>
                     </button>
                   ))}
                 </div>
 
-                <label className="inline-flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <label className="inline-flex items-center gap-2 text-[12px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={pcConvertDeleteSource}
@@ -5003,7 +5003,7 @@ export const App: React.FC = () => {
                     {pcConvertJob.weightType} GGUF 변환 중 · {pcConvertJob.sourceDisplayName}
                   </span>
                 </p>
-                <div className="flex flex-wrap items-center gap-1 mt-1 text-[10px]">
+                <div className="flex flex-wrap items-center gap-1 mt-1 text-[12px]">
                   <span
                     className={`px-1.5 py-0.5 rounded font-semibold ${
                       pcConvertJob.stage === 'dequantizing'
@@ -5034,13 +5034,13 @@ export const App: React.FC = () => {
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                <span className="text-[11px] font-mono font-semibold tabular-nums text-violet-700 dark:text-violet-200">
+                <span className="text-[12px] font-mono font-semibold tabular-nums text-violet-700 dark:text-violet-200">
                   {pcConvertJob.percent}%
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleCancelPcServerModelConvert()}
-                  className="min-h-[30px] px-2.5 rounded-lg bg-rose-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                  className="min-h-[30px] px-2.5 rounded-lg bg-rose-500 text-white text-[12px] font-semibold inline-flex items-center gap-1"
                 >
                   <Square className="w-3 h-3" />
                   <span>취소</span>
@@ -5054,7 +5054,7 @@ export const App: React.FC = () => {
               />
             </div>
             {pcConvertJob.message && (
-              <p className="text-[10.5px] font-mono text-slate-600 dark:text-slate-300 break-words">
+              <p className="text-[12px] font-mono text-slate-600 dark:text-slate-300 break-words">
                 {pcConvertJob.message}
               </p>
             )}
@@ -5062,7 +5062,7 @@ export const App: React.FC = () => {
         )}
 
         <div className="space-y-1">
-          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">LoRA 추가</span>
+          <span className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">LoRA 추가</span>
           <div className="flex items-center gap-1.5 min-w-0">
             <select
               data-testid="server-lora-select"
@@ -5098,7 +5098,7 @@ export const App: React.FC = () => {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
           <label className="block min-w-0 space-y-1">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">VAE</span>
+            <span className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">VAE</span>
             <select
               data-testid="server-vae-select"
               value={studio?.serverSelectedVaeId || ''}
@@ -5115,7 +5115,7 @@ export const App: React.FC = () => {
           </label>
 
           <label className="block min-w-0 space-y-1">
-            <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">업스케일러</span>
+            <span className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">업스케일러</span>
             <select
               data-testid="server-upscaler-select"
               value={hiresUpscalerModel}
@@ -5146,7 +5146,7 @@ export const App: React.FC = () => {
         <div className="pt-2 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-3 min-w-0">
           <div className="min-w-0 flex-1">
             <p className="text-xs font-semibold truncate">권장 설정 알림 끄기</p>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+            <p className="text-[12px] text-slate-500 dark:text-slate-400 break-words">
               {ontologyAdviceEnabled
                 ? '모델과 LoRA 조합에 맞는 권장 설정 안내를 표시합니다.'
                 : '권장 설정 안내와 서버 경고를 표시하지 않습니다.'}
@@ -5174,7 +5174,7 @@ export const App: React.FC = () => {
         </div>
 
         {serverCatalogModels.length === 0 && (
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-[12px] text-slate-500 dark:text-slate-400">
             모델 목록이 비어 있습니다. 서버가 켜져 있는지 확인하고 폴더 재스캔을 눌러 주세요.
           </p>
         )}
@@ -5204,12 +5204,12 @@ export const App: React.FC = () => {
                   <h1 className="text-base sm:text-lg font-semibold tracking-tight truncate">
                     Lana <span className="text-[var(--kora-accent)]">Studio</span>
                   </h1>
-                  <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-medium tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
+                  <span className="px-2 py-0.5 rounded-lg text-[12px] font-mono font-medium tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
                     v{moduleManifest.version}
                   </span>
                 </div>
                 <p
-                  className="text-[11px] text-[var(--kora-text-muted)] truncate tabular-nums"
+                  className="text-[12px] text-[var(--kora-text-muted)] truncate tabular-nums"
                   title={
                     engineStatus?.sdActiveBackend
                       ? normalizeBackendDisplayLabel(engineStatus.sdActiveBackend)
@@ -5361,7 +5361,7 @@ export const App: React.FC = () => {
                       });
                     return sv ? (
                       <span
-                        className={`px-1 py-0.2 rounded text-[9px] font-mono font-bold uppercase shrink-0 ${
+                        className={`px-1 py-0.2 rounded text-[12px] font-mono font-bold uppercase shrink-0 ${
                           sv === 'sft'
                             ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                             : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
@@ -5485,7 +5485,7 @@ export const App: React.FC = () => {
                     setStudioDiagViewerOpen(true);
                     if (tab !== 'generate') switchStudioTab('generate');
                   }}
-                  className="px-2 py-1 rounded-lg border border-current/35 bg-white/60 dark:bg-black/25 text-[11px] font-semibold whitespace-nowrap hover:bg-white/90 dark:hover:bg-black/40 transition-colors"
+                  className="px-2 py-1 rounded-lg border border-current/35 bg-white/60 dark:bg-black/25 text-[12px] font-semibold whitespace-nowrap hover:bg-white/90 dark:hover:bg-black/40 transition-colors"
                 >
                   진단 로그 보기
                 </button>
@@ -5526,12 +5526,12 @@ export const App: React.FC = () => {
                   )}
                   <span className="text-xs font-bold">권장 설정 안내</span>
                   {serverOntologyGuidance.architectureLabel && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/70 dark:bg-black/30 border border-current/15 truncate max-w-[160px]">
+                    <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-white/70 dark:bg-black/30 border border-current/15 truncate max-w-[160px]">
                       {serverOntologyGuidance.architectureLabel}
                     </span>
                   )}
                   {serverOntologyGuidance.hasTurboLora && (
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-800 dark:text-amber-300 shrink-0">
+                    <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-amber-500/20 text-amber-800 dark:text-amber-300 shrink-0">
                       터보 LoRA
                     </span>
                   )}
@@ -5555,19 +5555,19 @@ export const App: React.FC = () => {
                     <li key={adv.code} className="min-w-0 leading-relaxed break-words">
                       <span className="font-semibold">{adv.title}</span>
                       {adv.detail && (
-                        <p className="text-[11px] opacity-85 mt-0.5 break-words">{adv.detail}</p>
+                        <p className="text-[12px] opacity-85 mt-0.5 break-words">{adv.detail}</p>
                       )}
                     </li>
                   ))}
                 </ul>
               )}
               {serverOntologyGuidance.recommendedApply?.summaryText && (
-                <p className="text-[11px] opacity-80 break-words">
+                <p className="text-[12px] opacity-80 break-words">
                   적용 예정: {serverOntologyGuidance.recommendedApply.summaryText} · 직접 변경한 값은 유지됩니다
                 </p>
               )}
               <div className="pt-1.5 border-t border-current/15 flex items-center justify-between gap-2 min-w-0">
-                <span className="text-[11px] font-semibold inline-flex items-center gap-1.5 min-w-0 truncate">
+                <span className="text-[12px] font-semibold inline-flex items-center gap-1.5 min-w-0 truncate">
                   <BellOff className="w-3.5 h-3.5 shrink-0 opacity-80" />
                   <span className="truncate">권장 설정 알림 끄기</span>
                 </span>
@@ -5669,7 +5669,7 @@ export const App: React.FC = () => {
 
                 {isServerMode ? (
                   isServerConnected ? (
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 min-w-0">
+                    <div className="flex items-center justify-between gap-2 text-[12px] text-slate-500 dark:text-slate-400 min-w-0">
                       <span className="truncate">
                         {serverStatus?.gpu?.deviceName || '연결된 서버'} · 모델 {serverMainModels.length} · VAE{' '}
                         {serverVaeModels.length} · 인코더 {serverEncoderModels.length} · LoRA {serverLoraModels.length} · 업스케일러{' '}
@@ -5679,7 +5679,7 @@ export const App: React.FC = () => {
                         type="button"
                         disabled={loadingServerModels}
                         onClick={() => void refreshServerCatalog(false)}
-                        className="text-[11px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                        className="text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                       >
                         <RefreshCw className={`w-3 h-3 ${loadingServerModels ? 'animate-spin' : ''}`} />
                         <span>새로고침</span>
@@ -5694,7 +5694,7 @@ export const App: React.FC = () => {
                     renderServerDisconnectedBanner('generate-server-disconnected')
                   )
                 ) : (
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 min-w-0">
+                  <div className="flex items-center justify-between gap-2 text-[12px] text-slate-500 dark:text-slate-400 min-w-0">
                     <span className="truncate">
                       기기 보관함 · 모델 {(studio?.models || []).length} · LoRA{' '}
                       {(studio?.vaultFiles || []).filter((f) => f.category === 'loras').length} · 업스케일러{' '}
@@ -5712,7 +5712,7 @@ export const App: React.FC = () => {
                           });
                         return sv ? (
                           <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold uppercase shrink-0 ${
+                            className={`px-1.5 py-0.5 rounded text-[12px] font-mono font-bold uppercase shrink-0 ${
                               sv === 'sft'
                                 ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
                                 : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
@@ -5751,7 +5751,7 @@ export const App: React.FC = () => {
                           className="w-full h-full max-h-[340px] object-contain"
                         />
                       </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] min-w-0">
                         <span
                           data-testid="video-result-metadata"
                           className="font-mono text-slate-500 dark:text-slate-400 break-words tabular-nums min-w-0"
@@ -5763,7 +5763,7 @@ export const App: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setVideoResult(null)}
-                              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 text-[11px] font-semibold hover:border-[#29B6F6] dark:hover:border-[#F472B6]"
+                              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 text-[12px] font-semibold hover:border-[#29B6F6] dark:hover:border-[#F472B6]"
                             >
                               구도 편집
                             </button>
@@ -5772,7 +5772,7 @@ export const App: React.FC = () => {
                             type="button"
                             disabled={videoSaving}
                             onClick={() => void handleSaveVideo()}
-                            className="h-8 px-3 rounded-lg bg-[#29B6F6] dark:bg-[#F472B6] text-white dark:text-[#1F0714] text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-60"
+                            className="h-8 px-3 rounded-lg bg-[#29B6F6] dark:bg-[#F472B6] text-white dark:text-[#1F0714] text-[12px] font-bold inline-flex items-center gap-1 disabled:opacity-60"
                           >
                             <Download className="w-3.5 h-3.5 shrink-0" />
                             <span>{videoSaving ? '저장 중…' : '영상 저장'}</span>
@@ -5806,7 +5806,7 @@ export const App: React.FC = () => {
                         <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
                           {typeof videoProgress?.totalChunks === 'number' &&
                             typeof videoProgress?.targetFrames === 'number' && (
-                              <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums min-w-0">
+                              <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums min-w-0">
                                 <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
                                   {`청크 ${videoProgress.chunkIndex ?? 0}/${videoProgress.totalChunks} · ${videoProgress.framesDone ?? 0}/${videoProgress.targetFrames}프레임`}
                                 </span>
@@ -5823,11 +5823,11 @@ export const App: React.FC = () => {
                                 </span>
                               </div>
                             )}
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums min-w-0">
+                          <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums min-w-0">
                             <span
                               className={`truncate ${
                                 typeof videoProgress?.totalChunks === 'number'
-                                  ? 'text-[10.5px] text-slate-500 dark:text-slate-400'
+                                  ? 'text-[12px] text-slate-500 dark:text-slate-400'
                                   : 'font-semibold text-[#0EA5E9] dark:text-[#F472B6]'
                               }`}
                             >
@@ -5890,7 +5890,7 @@ export const App: React.FC = () => {
                           draggable={false}
                           className="hidden dark:block w-36 h-36 sm:w-40 sm:h-40 object-contain select-none"
                         />
-                        <span className="text-[11px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] flex items-center gap-1">
+                        <span className="text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] flex items-center gap-1">
                           <Film className="w-3 h-3 shrink-0" />
                           <span>
                             {videoInputMode === 'i2v'
@@ -5912,7 +5912,7 @@ export const App: React.FC = () => {
                         <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
                           {typeof videoProgress?.totalChunks === 'number' &&
                             typeof videoProgress?.targetFrames === 'number' && (
-                              <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums min-w-0">
+                              <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums min-w-0">
                                 <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
                                   {`청크 ${videoProgress.chunkIndex ?? 0}/${videoProgress.totalChunks} · ${videoProgress.framesDone ?? 0}/${videoProgress.targetFrames}프레임`}
                                 </span>
@@ -5929,11 +5929,11 @@ export const App: React.FC = () => {
                                 </span>
                               </div>
                             )}
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums min-w-0">
+                          <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums min-w-0">
                             <span
                               className={`truncate ${
                                 typeof videoProgress?.totalChunks === 'number'
-                                  ? 'text-[10.5px] text-slate-500 dark:text-slate-400'
+                                  ? 'text-[12px] text-slate-500 dark:text-slate-400'
                                   : 'font-semibold text-[#0EA5E9] dark:text-[#F472B6]'
                               }`}
                             >
@@ -6035,7 +6035,7 @@ export const App: React.FC = () => {
                     )}
 
                     {!generating && latestResult?.dataUrl && (
-                      <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-black/75 border border-white/15 text-[11px] font-semibold text-white flex items-center gap-1 opacity-90 group-hover:opacity-100">
+                      <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-black/75 border border-white/15 text-[12px] font-semibold text-white flex items-center gap-1 opacity-90 group-hover:opacity-100">
                         <Images className="w-3 h-3 text-[#38BDF8] dark:text-[#F472B6]" />
                         갤러리 열기
                       </span>
@@ -6048,7 +6048,7 @@ export const App: React.FC = () => {
                       });
                       return (
                         <div className="absolute inset-x-3 bottom-3 rounded-xl bg-[#0F1117]/95 border border-white/15 p-3 text-[#F1F5F9] space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                          <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums">
                             <span className="truncate flex items-center gap-1.5">
                               {batchProgress && batchProgress.total > 1 && (
                                 <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/25 text-[#38BDF8] dark:bg-[#F472B6]/25 dark:text-[#F472B6] font-bold shrink-0">
@@ -6108,7 +6108,7 @@ export const App: React.FC = () => {
                         draggable={false}
                         className="hidden dark:block w-36 h-36 sm:w-40 sm:h-40 object-contain select-none"
                       />
-                      <span className="text-[11px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] flex items-center gap-1">
+                      <span className="text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] flex items-center gap-1">
                         <Images className="w-3 h-3" />
                         탭하여 통합 갤러리 열기
                       </span>
@@ -6121,7 +6121,7 @@ export const App: React.FC = () => {
                       });
                       return (
                         <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums">
+                          <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums">
                             <span className="truncate flex items-center gap-1.5 font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
                               {batchProgress && batchProgress.total > 1 && (
                                 <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 dark:bg-[#F472B6]/15 font-bold shrink-0">
@@ -6156,7 +6156,7 @@ export const App: React.FC = () => {
                 {/* Recent Generated Strip */}
                 {activeStudioMode === 'image' && recentResults.length > 0 && (
                   <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center justify-between gap-2 text-[12px]">
                       <span className="font-semibold text-slate-500 dark:text-slate-400">
                         최근 생성 {recentResults.length}장
                       </span>
@@ -6188,7 +6188,7 @@ export const App: React.FC = () => {
                               alt={`생성 이미지 ${recentResults.length - idx}`}
                               className="w-full h-full object-cover"
                             />
-                            <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-[9px] font-mono text-white tabular-nums">
+                            <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-[12px] font-mono text-white tabular-nums">
                               #{recentResults.length - idx}
                             </span>
                           </button>
@@ -6229,7 +6229,7 @@ export const App: React.FC = () => {
                     latestResult.wasRandomSeed
                   );
                   return (
-                    <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[11px] space-y-1">
+                    <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[12px] space-y-1">
                       <div className="flex items-center justify-between gap-2 font-semibold flex-wrap">
                         <span className="flex items-center gap-1.5 text-[#0EA5E9] dark:text-[#F472B6] tabular-nums">
                           <Clock className="w-3.5 h-3.5" />
@@ -6240,7 +6240,7 @@ export const App: React.FC = () => {
                             <span>Seed {latestResult.seed}</span>
                             {seedBar.badgeText && (
                               <span
-                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-sans font-semibold ${
+                                className={`px-1.5 py-0.5 rounded-md text-[12px] font-sans font-semibold ${
                                   seedBar.isPinned
                                     ? 'bg-[#29B6F6]/15 text-[#0284C7] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
                                     : 'bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-slate-300'
@@ -6257,7 +6257,7 @@ export const App: React.FC = () => {
                               void commitParamPatch({ seed: seedBar.nextSeed });
                               void window.rona?.ui.toast(seedBar.toastMessage);
                             }}
-                            className={`h-7 px-2.5 rounded-lg border text-[11px] font-semibold transition-colors ${
+                            className={`h-7 px-2.5 rounded-lg border text-[12px] font-semibold transition-colors ${
                               seedBar.isPinned
                                 ? 'border-[#29B6F6]/50 bg-[#29B6F6]/10 text-[#0284C7] hover:bg-[#29B6F6]/20 dark:border-[#F472B6]/50 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:hover:bg-[#F472B6]/25'
                                 : 'border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
@@ -6271,7 +6271,7 @@ export const App: React.FC = () => {
                         engineStatus?.sdTimingSummary ||
                         latestResult.accelerator ||
                         engineStatus?.sdActiveBackend) && (
-                        <details className="pt-0.5 font-mono text-[10.5px] text-slate-500 dark:text-slate-400">
+                        <details className="pt-0.5 font-mono text-[12px] text-slate-500 dark:text-slate-400">
                           <summary className="cursor-pointer select-none font-semibold hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
                             상세 타이밍 · 엔진 정보
                           </summary>
@@ -6354,7 +6354,7 @@ export const App: React.FC = () => {
                       <span className="text-xs font-semibold text-[var(--kora-text)] block">
                         연속 생성 장수
                       </span>
-                      <span className="text-[11px] text-[var(--kora-text-muted)] block truncate tabular-nums">
+                      <span className="text-[12px] text-[var(--kora-text-muted)] block truncate tabular-nums">
                         {batchCount > 1
                           ? seed >= 0
                             ? `고정 시드 ${seed}부터 순차 증가`
@@ -6452,7 +6452,7 @@ export const App: React.FC = () => {
                   <section className={`${cardSurfaceCls} p-4 space-y-3 shadow-sm`}>
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-xs font-bold">긍정 프롬프트</label>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      <span className="text-[12px] text-slate-500 dark:text-slate-400">
                         {videoInputMode === 'i2v' ? '이미지 움직임 묘사' : '장면과 움직임 묘사'}
                       </span>
                     </div>
@@ -6473,7 +6473,7 @@ export const App: React.FC = () => {
                           부정 프롬프트
                         </label>
                         {selectedVideoVerifiedPreset.fixedCfg && (
-                          <span className="text-[10.5px] text-slate-400 dark:text-slate-500">
+                          <span className="text-[12px] text-slate-400 dark:text-slate-500">
                             증류 모델 미사용
                           </span>
                         )}
@@ -6499,7 +6499,7 @@ export const App: React.FC = () => {
                       <div className="flex items-center justify-between gap-2 min-w-0">
                         <span className="text-xs font-bold truncate">실행 모드</span>
                         {videoCapsReady && activeVideoCapability.status !== 'model_missing' && (
-                          <span className="px-2 py-0.5 rounded-full text-[10.5px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
+                          <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 shrink-0 whitespace-nowrap">
                             {activeVideoCapability.status === 'ready'
                               ? '준비됨'
                               : activeVideoCapability.status === 'preparing'
@@ -6582,7 +6582,7 @@ export const App: React.FC = () => {
                                 <span className="text-xs font-bold block truncate">
                                   {preset.label}
                                 </span>
-                                <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block truncate mt-0.5">
+                                <span className="text-[12px] text-slate-500 dark:text-slate-400 block truncate mt-0.5">
                                   {preset.shortSubLabel}
                                 </span>
                               </div>
@@ -6590,7 +6590,7 @@ export const App: React.FC = () => {
                                 {badges.map((badge) => (
                                   <span
                                     key={badge.text}
-                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap ${
+                                    className={`px-1.5 py-0.5 rounded-md text-[12px] font-semibold whitespace-nowrap ${
                                       badge.tone === 'emerald'
                                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                         : badge.tone === 'amber'
@@ -6610,7 +6610,7 @@ export const App: React.FC = () => {
                       </div>
 
                       {selectedVideoModelOption && (
-                        <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 px-3 py-2.5 space-y-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words min-w-0">
+                        <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10 px-3 py-2.5 space-y-2 text-[12px] text-slate-600 dark:text-slate-300 leading-relaxed break-words min-w-0">
                           <div className="space-y-1 min-w-0">
                             <div className="flex items-center justify-between gap-2 min-w-0">
                               <p className="font-semibold text-slate-800 dark:text-slate-100 truncate">
@@ -6619,7 +6619,7 @@ export const App: React.FC = () => {
                               {videoCapsReady && videoExecMode !== 'external_api' && selectedVideoInstallInfo && (
                                 <span
                                   data-testid="selected-video-model-status-badge"
-                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold shrink-0 whitespace-nowrap ${
+                                  className={`px-1.5 py-0.5 rounded-md text-[12px] font-semibold shrink-0 whitespace-nowrap ${
                                     selectedVideoInstallInfo.state === 'installed'
                                       ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
                                       : selectedVideoInstallInfo.state === 'partial'
@@ -6636,14 +6636,14 @@ export const App: React.FC = () => {
                               )}
                             </div>
                             <p className="break-words">{selectedVideoModelOption.requirementGuide}</p>
-                            <p className="text-[10.5px] text-slate-500 dark:text-slate-400 break-words">
+                            <p className="text-[12px] text-slate-500 dark:text-slate-400 break-words">
                               기본 설정: {selectedVideoVerifiedPreset.summaryLabel}
                             </p>
                             {selectedVideoInstallInfo?.state === 'partial' &&
                               selectedVideoInstallInfo.missingComponents.length > 0 && (
                                 <p
                                   data-testid="selected-video-missing-list"
-                                  className="text-[10.5px] text-amber-700 dark:text-amber-300 break-words"
+                                  className="text-[12px] text-amber-700 dark:text-amber-300 break-words"
                                 >
                                   누락 구성품: {selectedVideoInstallInfo.missingComponents.slice(0, 4).join(', ')}
                                   {selectedVideoInstallInfo.missingComponents.length > 4
@@ -6760,7 +6760,7 @@ export const App: React.FC = () => {
                                 <p className="text-xs font-bold break-words">
                                   {activeVideoSpecWarning.title}
                                 </p>
-                                <p className="text-[11px] leading-relaxed opacity-90 break-words">
+                                <p className="text-[12px] leading-relaxed opacity-90 break-words">
                                   {activeVideoSpecWarning.detail}
                                 </p>
                               </div>
@@ -6769,7 +6769,7 @@ export const App: React.FC = () => {
                               type="button"
                               data-testid="video-spec-warning-dismiss"
                               onClick={() => void handleToggleVideoSpecWarning(false)}
-                              className="h-7 px-2 rounded-lg border border-amber-500/35 bg-white/70 dark:bg-black/25 text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap hover:bg-white dark:hover:bg-black/40 transition-colors"
+                              className="h-7 px-2 rounded-lg border border-amber-500/35 bg-white/70 dark:bg-black/25 text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap hover:bg-white dark:hover:bg-black/40 transition-colors"
                             >
                               <BellOff className="w-3 h-3 shrink-0" />
                               <span>알림 끄기</span>
@@ -6806,7 +6806,7 @@ export const App: React.FC = () => {
                       {videoExecMode === 'external_api' && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-xs">
                           <div className="space-y-1">
-                            <label className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                            <label className="text-[12px] text-slate-500 dark:text-slate-400 block">
                               외부 API 주소
                             </label>
                             <input
@@ -6818,7 +6818,7 @@ export const App: React.FC = () => {
                             />
                           </div>
                           <div className="space-y-1">
-                            <label className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                            <label className="text-[12px] text-slate-500 dark:text-slate-400 block">
                               모델 이름
                             </label>
                             <input
@@ -6915,14 +6915,14 @@ export const App: React.FC = () => {
                       <div className="min-w-0 flex-1">
                         <span
                           data-testid="video-preset-status-label"
-                          className="text-[11px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] block truncate"
+                          className="text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] block truncate"
                         >
                           {hasVideoManualOverrides
                             ? '사용자 설정 적용 중'
                             : `검증 기본값 적용됨 · ${selectedVideoModelOption?.label || ''}`}
                         </span>
                         {selectedVideoVerifiedPreset.fixedResolution && (
-                          <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block break-words">
+                          <span className="text-[12px] text-slate-500 dark:text-slate-400 block break-words">
                             내부 512×320 고정 · I2V는 원본 비율로 자동 역크롭되어 검은 여백 없이 출력됩니다.
                           </span>
                         )}
@@ -6931,7 +6931,7 @@ export const App: React.FC = () => {
                         type="button"
                         data-testid="video-restore-defaults-btn"
                         onClick={handleRestoreVideoDefaults}
-                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
                       >
                         <RotateCcw className="w-3 h-3 shrink-0" />
                         <span>기본값 복원</span>
@@ -6955,7 +6955,7 @@ export const App: React.FC = () => {
                                 setVideoFraming((prev) => ({ ...prev, fitMode: 'contain_pad' }));
                               }
                             }}
-                            className={`h-8 w-full rounded-xl text-[11px] font-semibold border flex items-center justify-center transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
+                            className={`h-8 w-full rounded-xl text-[12px] font-semibold border flex items-center justify-center transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                               active
                                 ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
                                 : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
@@ -6969,7 +6969,7 @@ export const App: React.FC = () => {
 
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">가로</label>
+                        <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">가로</label>
                         <NumericInput
                           min={256}
                           max={1280}
@@ -6988,7 +6988,7 @@ export const App: React.FC = () => {
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">세로</label>
+                        <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">세로</label>
                         <NumericInput
                           min={256}
                           max={1280}
@@ -7007,7 +7007,7 @@ export const App: React.FC = () => {
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">길이 · 초</label>
+                        <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">길이 · 초</label>
                         <NumericInput
                           min={1}
                           max={300}
@@ -7024,7 +7024,7 @@ export const App: React.FC = () => {
                         />
                       </div>
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">
+                        <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">
                           FPS{selectedVideoVerifiedPreset.fixedFps ? ' · 고정' : ''}
                         </label>
                         <NumericInput
@@ -7060,7 +7060,7 @@ export const App: React.FC = () => {
                         <div className="space-y-1 min-w-0">
                           <p
                             data-testid="video-expected-schedule"
-                            className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400 break-words tabular-nums"
+                            className="text-[12px] font-mono text-slate-500 dark:text-slate-400 break-words tabular-nums"
                           >
                             실제 생성 예정: {sched.frames}프레임
                             {typeof sched.chunks === 'number' ? ` · ${sched.chunks}청크` : ''} · 재생{' '}
@@ -7069,7 +7069,7 @@ export const App: React.FC = () => {
                           {showLongNotice && (
                             <p
                               data-testid="video-long-duration-notice"
-                              className="text-[10.5px] text-amber-600 dark:text-amber-400 break-words leading-snug"
+                              className="text-[12px] text-amber-600 dark:text-amber-400 break-words leading-snug"
                             >
                               긴 영상·고프레임 설정입니다. 청크별 스트리밍 저장으로 메모리는 일정하게 유지되지만 생성 시간이 길어질 수 있습니다. (하단 사양 경고 끄기로 숨김 가능)
                             </p>
@@ -7080,7 +7080,7 @@ export const App: React.FC = () => {
 
                     <div className="grid grid-cols-3 gap-2.5 text-xs">
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">
+                        <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">
                           {selectedVideoVerifiedPreset.fixedSteps ? '단계 · 고정' : '스텝'}
                         </label>
                         <NumericInput
@@ -7101,13 +7101,13 @@ export const App: React.FC = () => {
                           className={`w-full h-9 px-2.5 placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
                         {selectedVideoVerifiedPreset.fixedSteps && (
-                          <span className="text-[10px] text-slate-400 dark:text-slate-500 block mt-0.5 leading-tight">
+                          <span className="text-[12px] text-slate-400 dark:text-slate-500 block mt-0.5 leading-tight">
                             고정 3단계 · 단계당 1회 추론
                           </span>
                         )}
                       </div>
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">
+                        <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">
                           CFG{selectedVideoVerifiedPreset.fixedCfg ? ' · 고정' : ''}
                         </label>
                         <NumericInput
@@ -7129,13 +7129,13 @@ export const App: React.FC = () => {
                           className={`w-full h-9 px-2.5 placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
                         {selectedVideoVerifiedPreset.fixedCfg && (
-                          <span className="text-[10px] text-slate-400 dark:text-slate-500 block mt-0.5 leading-tight">
+                          <span className="text-[12px] text-slate-400 dark:text-slate-500 block mt-0.5 leading-tight">
                             CFG 1.0 고정
                           </span>
                         )}
                       </div>
                       <div>
-                        <label className="text-[11px] text-slate-500 dark:text-slate-400 block mb-1">시드</label>
+                        <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">시드</label>
                         <div className="flex items-center gap-1">
                           <NumericInput
                             allowMinusOne
@@ -7164,7 +7164,7 @@ export const App: React.FC = () => {
                     <div className="pt-2.5 border-t border-slate-200/70 dark:border-white/10 flex items-center justify-between gap-3 min-w-0">
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-semibold truncate">사양 경고 끄기</p>
-                        <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+                        <p className="text-[12px] text-slate-500 dark:text-slate-400 break-words">
                           {videoSpecWarningEnabled
                             ? '고사양·대용량 경고와 추천 모델 용량 주의를 표시합니다.'
                             : '사양·용량 경고 알림을 숨깁니다. 모델 상태 배지는 유지됩니다.'}
@@ -7309,7 +7309,7 @@ export const App: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="min-w-0">
                   <h2 className="text-sm font-bold">LoRA 스택 · 가중치 · 트리거</h2>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="text-[12px] text-slate-500 dark:text-slate-400">
                     ON/OFF · 무제한 강도(±0.5) · 길게 눌러 순서 변경
                   </p>
                 </div>
@@ -7319,7 +7319,7 @@ export const App: React.FC = () => {
                     onClick={() =>
                       void window.rona?.models.openModelHub({ tab: 'manage', mode: 'lora' })
                     }
-                    className="h-8 px-2.5 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-[#0EA5E9] dark:text-[#F472B6] text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                    className="h-8 px-2.5 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-[#0EA5E9] dark:text-[#F472B6] text-[12px] font-semibold flex items-center gap-1 transition-colors"
                   >
                     <Layers className="w-3.5 h-3.5" />
                     <span>모델 허브</span>
@@ -7327,7 +7327,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setLoraPickerOpen((v) => !v)}
-                    className="h-8 px-2.5 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[11px] font-semibold flex items-center gap-1 transition-colors"
+                    className="h-8 px-2.5 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[12px] font-semibold flex items-center gap-1 transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>추가</span>
@@ -7339,7 +7339,7 @@ export const App: React.FC = () => {
               {loraPickerOpen && (
                 <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/40 dark:border-[#F472B6]/40 p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-bold">
+                    <span className="text-[12px] font-bold">
                       {isServerMode ? '연결된 서버 LoRA에서 선택하여 추가' : '로컬 보관함 LoRA에서 선택하여 추가'}
                     </span>
                     {!isServerMode && (
@@ -7348,7 +7348,7 @@ export const App: React.FC = () => {
                         onClick={() =>
                           void window.rona?.models.openModelHub({ tab: 'manage', mode: 'lora' })
                         }
-                        className="text-[10.5px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
+                        className="text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
                       >
                         새 LoRA 파일 등록/다운로드 →
                       </button>
@@ -7364,7 +7364,7 @@ export const App: React.FC = () => {
                       value={loraPickerSearch}
                       onChange={(e) => setLoraPickerSearch(e.target.value)}
                       placeholder="LoRA 표시명 · 원본 파일명 · 베이스 모델 검색..."
-                      className={`w-full h-8 px-2.5 text-[11px] ${inputSurfaceCls}`}
+                      className={`w-full h-8 px-2.5 text-[12px] ${inputSurfaceCls}`}
                     />
                     <div className="space-y-1.5 max-h-56 overflow-y-auto pr-0.5">
                       {filteredVaultLoras.map((lf) => {
@@ -7417,11 +7417,11 @@ export const App: React.FC = () => {
                             <div className="min-w-0 space-y-0.5">
                               <p className="text-xs font-mono font-semibold truncate">{displayName}</p>
                               {normalizeModelMatchKey(displayName) !== normalizeModelMatchKey(lf.name) && (
-                                <p className="text-[9.5px] font-mono text-slate-400 truncate">{lf.name}</p>
+                                <p className="text-[12px] font-mono text-slate-400 truncate">{lf.name}</p>
                               )}
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span
-                                  className={`px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
+                                  className={`px-1.5 py-0.5 rounded text-[12px] font-semibold ${
                                     fMeta?.baseModel
                                       ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
                                       : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
@@ -7431,7 +7431,7 @@ export const App: React.FC = () => {
                                 </span>
                                 {fVariant && (
                                   <span
-                                    className={`px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold uppercase ${
+                                    className={`px-1.5 py-0.5 rounded text-[12px] font-mono font-bold uppercase ${
                                       fVariant === 'sft'
                                         ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
                                         : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
@@ -7440,18 +7440,18 @@ export const App: React.FC = () => {
                                     {fVariant}
                                   </span>
                                 )}
-                                <span className="text-[10px] text-slate-500 dark:text-slate-400">
+                                <span className="text-[12px] text-slate-500 dark:text-slate-400">
                                   {(lf.sizeBytes / (1024 * 1024)).toFixed(1)} MB
                                 </span>
                                 {typeof recStrength === 'number' && (
-                                  <span className="text-[10px] font-mono text-[#0EA5E9] dark:text-[#E879F9]">
+                                  <span className="text-[12px] font-mono text-[#0EA5E9] dark:text-[#E879F9]">
                                     추천 {recStrength}
                                   </span>
                                 )}
                               </div>
                             </div>
                             <span
-                              className={`px-2 py-1 rounded-lg text-[10.5px] font-semibold shrink-0 ${
+                              className={`px-2 py-1 rounded-lg text-[12px] font-semibold shrink-0 ${
                                 alreadyAdded
                                   ? 'text-[#0EA5E9] dark:text-[#F472B6]'
                                   : 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
@@ -7465,7 +7465,7 @@ export const App: React.FC = () => {
                     </div>
                     </div>
                   ) : (
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 py-1">
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400 py-1">
                       {isServerMode
                         ? '연결된 서버에 등록된 LoRA가 없습니다. 서버 폴더 재스캔을 실행하거나 LoRA 파일을 추가해 주세요.'
                         : '로컬 보관함에 등록된 LoRA가 없습니다. [모델 허브]에서 LoRA를 다운로드하거나 등록해 주세요.'}
@@ -7622,7 +7622,7 @@ export const App: React.FC = () => {
                               />
                             </button>
                             <span
-                              className={`px-1.5 py-0.5 rounded-md text-[9.5px] font-mono font-bold shrink-0 ${
+                              className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono font-bold shrink-0 ${
                                 enabled
                                   ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
                                   : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
@@ -7645,13 +7645,13 @@ export const App: React.FC = () => {
                               {l.path &&
                                 normalizeModelMatchKey(displayName) !==
                                   normalizeModelMatchKey(vaultLf?.name || l.path) && (
-                                  <span className="block text-[9.5px] font-mono text-slate-400 truncate">
+                                  <span className="block text-[12px] font-mono text-slate-400 truncate">
                                     {vaultLf?.name || l.path.split(/[\\/]/).pop()}
                                   </span>
                                 )}
                               <div className="flex items-center gap-1 flex-wrap">
                                 <span
-                                  className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-semibold ${
+                                  className={`inline-block px-1.5 py-0.5 rounded text-[12px] font-semibold ${
                                     meta?.baseModel
                                       ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
                                       : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
@@ -7661,7 +7661,7 @@ export const App: React.FC = () => {
                                 </span>
                                 {loraVariant && (
                                   <span
-                                    className={`inline-block px-1.5 py-0.5 rounded text-[9.5px] font-mono font-bold uppercase ${
+                                    className={`inline-block px-1.5 py-0.5 rounded text-[12px] font-mono font-bold uppercase ${
                                       loraVariant === 'sft'
                                         ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
                                         : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
@@ -7783,7 +7783,7 @@ export const App: React.FC = () => {
                           >
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                                <span className="text-[12px] font-bold text-slate-500 dark:text-slate-400">
                                   트리거워드
                                 </span>
                                 {typeof recStrength === 'number' && (
@@ -7795,7 +7795,7 @@ export const App: React.FC = () => {
                                       );
                                       updateActiveLoras(next);
                                     }}
-                                    className={`px-1.5 py-0.5 rounded-md text-[10px] font-mono font-semibold border transition-colors ${
+                                    className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono font-semibold border transition-colors ${
                                       Math.abs(effectiveWeight - recStrength) < 0.001
                                         ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
                                         : 'border-[#29B6F6]/40 text-[#0EA5E9] dark:border-[#F472B6]/40 dark:text-[#F472B6]'
@@ -7810,7 +7810,7 @@ export const App: React.FC = () => {
                                     href={sourceUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
+                                    className="inline-flex items-center gap-0.5 text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
                                     title="원본 모델 페이지 열기"
                                   >
                                     <ExternalLink className="w-2.5 h-2.5" />
@@ -7836,7 +7836,7 @@ export const App: React.FC = () => {
                                       persistCurrentModelPromptState({ prompt: nextPrompt });
                                       schedulePromptSave(nextPrompt);
                                     }}
-                                    className="h-6 px-2 rounded-lg border border-[#29B6F6]/40 dark:border-[#F472B6]/40 text-[10px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:bg-[#29B6F6]/10 dark:hover:bg-[#F472B6]/10 transition-colors"
+                                    className="h-6 px-2 rounded-lg border border-[#29B6F6]/40 dark:border-[#F472B6]/40 text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:bg-[#29B6F6]/10 dark:hover:bg-[#F472B6]/10 transition-colors"
                                   >
                                     전체 삽입
                                   </button>
@@ -7859,7 +7859,7 @@ export const App: React.FC = () => {
                                     setEditLoraSourceUrl(meta?.sourceUrl || '');
                                     setEditLoraNotes(meta?.notes || '');
                                   }}
-                                  className="h-6 px-2 rounded-lg border border-slate-200 dark:border-white/12 text-[10px] font-semibold text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6] inline-flex items-center gap-1 transition-colors"
+                                  className="h-6 px-2 rounded-lg border border-slate-200 dark:border-white/12 text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6] inline-flex items-center gap-1 transition-colors"
                                 >
                                   <Edit3 className="w-2.5 h-2.5" />
                                   트리거/정보 편집
@@ -7889,7 +7889,7 @@ export const App: React.FC = () => {
                                         persistCurrentModelPromptState({ prompt: nextPrompt });
                                         schedulePromptSave(nextPrompt);
                                       }}
-                                      className={`px-2 py-0.5 rounded-lg text-[10.5px] font-mono border transition-colors ${
+                                      className={`px-2 py-0.5 rounded-lg text-[12px] font-mono border transition-colors ${
                                         active
                                           ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714] font-semibold'
                                           : 'bg-[#F4F9FD] dark:bg-[#181B24] border-slate-200 dark:border-white/12 text-[#1E293B] dark:text-[#F1F5F9] hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
@@ -7908,14 +7908,14 @@ export const App: React.FC = () => {
                               </div>
                             ) : (
                               !isEditingMeta && (
-                                <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                                <p className="text-[12px] text-slate-400 dark:text-slate-500">
                                   저장된 트리거워드가 없습니다. [트리거/정보 편집]으로 직접 등록할 수 있습니다.
                                 </p>
                               )
                             )}
 
                             {meta?.notes && !isEditingMeta && (
-                              <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
+                              <p className="text-[12px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
                                 {meta.notes}
                               </p>
                             )}
@@ -7924,7 +7924,7 @@ export const App: React.FC = () => {
                               <div className="rounded-xl bg-[#F4F9FD] dark:bg-[#181B24] border border-[#29B6F6]/40 dark:border-[#F472B6]/40 p-2.5 space-y-2">
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   <div>
-                                    <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                    <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                                       표시 이름
                                     </label>
                                     <input
@@ -7932,11 +7932,11 @@ export const App: React.FC = () => {
                                       value={editLoraDisplayName}
                                       onChange={(e) => setEditLoraDisplayName(e.target.value)}
                                       placeholder="사용자 지정 LoRA 이름"
-                                      className={`w-full h-8 px-2 text-[11px] ${inputSurfaceCls}`}
+                                      className={`w-full h-8 px-2 text-[12px] ${inputSurfaceCls}`}
                                     />
                                   </div>
                                   <div>
-                                    <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                    <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                                       베이스 모델 태그
                                     </label>
                                     <input
@@ -7944,7 +7944,7 @@ export const App: React.FC = () => {
                                       value={editLoraBaseModel}
                                       onChange={(e) => setEditLoraBaseModel(e.target.value)}
                                       placeholder="예: Illustrious, Pony, Flux.1 D"
-                                      className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
+                                      className={`w-full h-8 px-2 text-[12px] font-mono ${inputSurfaceCls}`}
                                     />
                                     <div className="grid grid-cols-3 gap-1 mt-1">
                                       {(
@@ -7958,7 +7958,7 @@ export const App: React.FC = () => {
                                           key={opt.id || 'auto'}
                                           type="button"
                                           onClick={() => setEditLoraVariant(opt.id)}
-                                          className={`h-6 rounded-md text-[10px] font-mono font-semibold border transition-colors ${
+                                          className={`h-6 rounded-md text-[12px] font-mono font-semibold border transition-colors ${
                                             editLoraVariant === opt.id
                                               ? opt.id === 'sft'
                                                 ? 'bg-amber-500 border-amber-500 text-white'
@@ -7975,7 +7975,7 @@ export const App: React.FC = () => {
                                   </div>
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                                     트리거워드
                                   </label>
                                   <input
@@ -7983,12 +7983,12 @@ export const App: React.FC = () => {
                                     value={editLoraTriggersText}
                                     onChange={(e) => setEditLoraTriggersText(e.target.value)}
                                     placeholder="쉼표로 구분해 입력 · 예: trigger_word, outfit"
-                                    className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
+                                    className={`w-full h-8 px-2 text-[12px] font-mono ${inputSurfaceCls}`}
                                   />
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   <div>
-                                    <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                    <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                                       추천 강도
                                     </label>
                                     <input
@@ -8008,11 +8008,11 @@ export const App: React.FC = () => {
                                         }
                                       }}
                                       placeholder="예: 0.8"
-                                      className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
+                                      className={`w-full h-8 px-2 text-[12px] font-mono ${inputSurfaceCls}`}
                                     />
                                   </div>
                                   <div>
-                                    <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                    <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                                       출처 링크
                                     </label>
                                     <input
@@ -8020,12 +8020,12 @@ export const App: React.FC = () => {
                                       value={editLoraSourceUrl}
                                       onChange={(e) => setEditLoraSourceUrl(e.target.value)}
                                       placeholder="https://civitai.com/models/..."
-                                      className={`w-full h-8 px-2 text-[11px] font-mono ${inputSurfaceCls}`}
+                                      className={`w-full h-8 px-2 text-[12px] font-mono ${inputSurfaceCls}`}
                                     />
                                   </div>
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                                  <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
                                     메모
                                   </label>
                                   <input
@@ -8033,21 +8033,21 @@ export const App: React.FC = () => {
                                     value={editLoraNotes}
                                     onChange={(e) => setEditLoraNotes(e.target.value)}
                                     placeholder="권장 스텝/사용 팁"
-                                    className={`w-full h-8 px-2 text-[11px] ${inputSurfaceCls}`}
+                                    className={`w-full h-8 px-2 text-[12px] ${inputSurfaceCls}`}
                                   />
                                 </div>
                                 <div className="flex justify-end gap-1.5">
                                   <button
                                     type="button"
                                     onClick={() => setEditingLoraMetaId(null)}
-                                    className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 text-[10.5px] font-semibold"
+                                    className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 text-[12px] font-semibold"
                                   >
                                     취소
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => void handleSaveLoraEditorMeta(l, idx, meta)}
-                                    className="h-7 px-2.5 rounded-lg bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[10.5px] font-semibold transition-colors"
+                                    className="h-7 px-2.5 rounded-lg bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[12px] font-semibold transition-colors"
                                   >
                                     저장
                                   </button>
@@ -8123,7 +8123,7 @@ export const App: React.FC = () => {
               {(isDesktopHost || serverIntegrationEnabled) && (
                 <div className="shrink-0">{renderBackendSourceToggle('engine')}</div>
               )}
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              <span className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
                 {isDesktopCudaActive
                   ? isServerConnected
                     ? `PC GPU 사용 중 · ${serverStatus?.gpu?.deviceName || 'NVIDIA GPU'}`
@@ -8180,7 +8180,7 @@ export const App: React.FC = () => {
                       }`}
                     >
                       <div className="text-xs font-bold">{displayName}</div>
-                      <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                      <div className="text-[12px] text-slate-500 dark:text-slate-400">
                         {displayDesc}
                       </div>
                     </button>
@@ -8195,7 +8195,7 @@ export const App: React.FC = () => {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold">샘플러</span>
-                  <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                  <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400">
                     {isServerMode
                       ? `PC 서버 · ${samplerOptions.length}개`
                       : effectiveImageBackend === 'sd'
@@ -8215,7 +8215,7 @@ export const App: React.FC = () => {
                           setSampler(sp.value);
                           void commitParamPatch({ sampler: sp.value });
                         }}
-                        className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                        className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           active
                             ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
                             : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
@@ -8231,7 +8231,7 @@ export const App: React.FC = () => {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold">스케줄러</span>
-                  <span className="text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                  <span className="text-[12px] font-mono text-slate-500 dark:text-slate-400">
                     {isServerMode
                       ? `PC 서버 · ${schedulerOptions.length}개`
                       : effectiveImageBackend === 'sd'
@@ -8251,7 +8251,7 @@ export const App: React.FC = () => {
                           setScheduler(sc.value);
                           void commitParamPatch({ scheduler: sc.value });
                         }}
-                        className={`h-8 w-full px-1.5 rounded-xl text-[11px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
+                        className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           active
                             ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
                             : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
@@ -8369,7 +8369,7 @@ export const App: React.FC = () => {
                   <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-white/10 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold">Hexagon NPU 장치</span>
-                      <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                      <span className="text-[12px] text-slate-500 dark:text-slate-400">
                         {studio?.detectedHtpDevices?.length
                           ? `감지됨: ${studio.detectedHtpDevices.join(', ')}`
                           : '기본: HTP0'}
@@ -8384,7 +8384,7 @@ export const App: React.FC = () => {
                             type="button"
                             aria-pressed={isSel}
                             onClick={() => toggleHtp(dev)}
-                            className={`px-3 py-1.5 rounded-xl text-[11px] font-semibold border transition-colors ${
+                            className={`px-3 py-1.5 rounded-xl text-[12px] font-semibold border transition-colors ${
                               isSel
                                 ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
                                 : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
@@ -8395,7 +8395,7 @@ export const App: React.FC = () => {
                         );
                       })}
                     </div>
-                    <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[12px] text-slate-500 dark:text-slate-400">
                       단일 CDSP 모바일 기기에서는 HTP0 단일 세션이 자동 적용되며, 멀티 CDSP/초기화 실패 시 HTP0 → Adreno OpenCL로 자동 폴백됩니다.
                     </p>
                   </div>
@@ -8407,7 +8407,7 @@ export const App: React.FC = () => {
                 <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-200/60 dark:border-white/5">
                   <div className="space-y-0.5">
                     <span className="text-xs font-medium block">TAE 디코딩 방식</span>
-                    <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block">
+                    <span className="text-[12px] text-slate-500 dark:text-slate-400 block">
                       고속 디코딩은 전체 VAE 대신 경량 TAE로 결과 이미지를 빠르게 복원합니다.
                     </span>
                   </div>
@@ -8425,7 +8425,7 @@ export const App: React.FC = () => {
                           setStudio((prev) => (prev ? { ...prev, taeDecodeMode: opt.id } : prev));
                           void commitParamPatch({ taeDecodeMode: opt.id });
                         }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                        className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
                           localTaeState.mode === opt.id
                             ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
                             : 'text-slate-600 dark:text-slate-300'
@@ -8459,7 +8459,7 @@ export const App: React.FC = () => {
                           key={t.id}
                           type="button"
                           onClick={() => void commitParamPatch({ [item.key]: t.id })}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors ${
+                          className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
                             curVal === t.id
                               ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
                               : 'text-slate-600 dark:text-slate-300'
@@ -8501,7 +8501,7 @@ export const App: React.FC = () => {
                   Auto Upscale에 사용할 ESRGAN 모델, 기본 배율 및 타일 크기를 설정합니다.
                 </p>
               </div>
-              <span className="px-2 py-0.5 rounded-lg text-[10.5px] font-mono font-semibold shrink-0 whitespace-nowrap bg-[#29B6F6]/12 text-[#0284C7] dark:bg-[#F472B6]/15 dark:text-[#F472B6]">
+              <span className="px-2 py-0.5 rounded-lg text-[12px] font-mono font-semibold shrink-0 whitespace-nowrap bg-[#29B6F6]/12 text-[#0284C7] dark:bg-[#F472B6]/15 dark:text-[#F472B6]">
                 {isServerMode
                   ? !isServerConnected
                     ? '연결 안 됨'
@@ -8594,7 +8594,7 @@ export const App: React.FC = () => {
                           setAutoUpscaleScale(sc);
                           void commitParamPatch({ autoUpscaleScale: sc });
                         }}
-                        className={`px-3 py-1 rounded-lg text-[11px] font-bold transition-colors whitespace-nowrap ${
+                        className={`px-3 py-1 rounded-lg text-[12px] font-bold transition-colors whitespace-nowrap ${
                           active
                             ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
                             : 'text-slate-600 dark:text-slate-300'
@@ -8610,7 +8610,7 @@ export const App: React.FC = () => {
               <div className="flex items-center justify-between gap-2 py-1.5">
                 <div className="min-w-0">
                   <span className="text-xs font-medium block">업스케일 타일 크기</span>
-                  <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                  <span className="text-[12px] text-slate-500 dark:text-slate-400">
                     메모리가 부족하면 128 권장
                   </span>
                 </div>
@@ -8630,7 +8630,7 @@ export const App: React.FC = () => {
                           setHiresTileSize(tile);
                           void commitParamPatch({ hiresTileSize: tile });
                         }}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold transition-colors whitespace-nowrap ${
+                        className={`px-2.5 py-1 rounded-lg text-[12px] font-mono font-semibold transition-colors whitespace-nowrap ${
                           active
                             ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
                             : 'text-slate-600 dark:text-slate-300'
@@ -8646,7 +8646,7 @@ export const App: React.FC = () => {
 
             {!isServerMode && localUpscalers.length === 0 && (
               <div className="rounded-xl border border-dashed border-slate-300/80 dark:border-white/15 bg-[#FFFFFF]/70 dark:bg-[#0F1117]/70 p-3 space-y-2.5 min-w-0">
-                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                <p className="text-[12px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
                   등록된 ESRGAN 모델이 없어 현재는 기본 리샘플링 업스케일이 적용됩니다. 추천 모델을 설치하면 초해상도 업스케일이 활성화됩니다.
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -8662,14 +8662,14 @@ export const App: React.FC = () => {
                         className="rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#141821] hover:border-[#29B6F6] dark:hover:border-[#F472B6] px-3 py-2 text-left transition-colors disabled:opacity-60 min-w-0"
                       >
                         <div className="flex items-center justify-between gap-1.5 min-w-0">
-                          <span className="text-[11.5px] font-bold truncate">{rec.name}</span>
+                          <span className="text-[12px] font-bold truncate">{rec.name}</span>
                           {busy ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
                           ) : (
                             <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
                           )}
                         </div>
-                        <span className="text-[10.5px] text-slate-500 dark:text-slate-400 block truncate mt-0.5">
+                        <span className="text-[12px] text-slate-500 dark:text-slate-400 block truncate mt-0.5">
                           {rec.meta}
                         </span>
                       </button>
@@ -8684,7 +8684,7 @@ export const App: React.FC = () => {
                 type="button"
                 data-testid="engine-upscaler-hub-btn"
                 onClick={handleOpenUpscalerHub}
-                className="h-9 px-2 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[10.5px] sm:text-[11px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors"
+                className="h-9 px-2 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[12px] sm:text-[12px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors"
               >
                 <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
                 <span className="truncate">모델 허브에서 Upscaler 받기</span>
@@ -8694,7 +8694,7 @@ export const App: React.FC = () => {
                 disabled={Boolean(upscalerActionBusy)}
                 data-testid="engine-upscaler-pick-btn"
                 onClick={() => void handlePickLocalUpscaler()}
-                className="h-9 px-2 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[10.5px] sm:text-[11px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors disabled:opacity-60"
+                className="h-9 px-2 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[12px] sm:text-[12px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors disabled:opacity-60"
               >
                 <Plus className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
                 <span className="truncate">로컬 파일 등록</span>
@@ -8754,15 +8754,15 @@ export const App: React.FC = () => {
                       <p className="text-xs font-bold truncate">{m.name}</p>
                       {m.originalFileName &&
                         normalizeModelMatchKey(m.originalFileName) !== normalizeModelMatchKey(m.name) && (
-                          <p className="text-[9.5px] font-mono text-slate-400 truncate">{m.originalFileName}</p>
+                          <p className="text-[12px] font-mono text-slate-400 truncate">{m.originalFileName}</p>
                         )}
                       <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                        <span className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
                           {m.kind.toUpperCase()} {m.weightType ? `· ${m.weightType}` : ''}
                         </span>
                         {mVariant && (
                           <span
-                            className={`px-1.5 py-0.2 rounded text-[9.5px] font-mono font-bold uppercase ${
+                            className={`px-1.5 py-0.2 rounded text-[12px] font-mono font-bold uppercase ${
                               mVariant === 'sft'
                                 ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
                                 : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
@@ -8844,7 +8844,7 @@ export const App: React.FC = () => {
                   readOnly
                   value={newModelPath}
                   placeholder="메인 모델 파일 · safetensors / gguf"
-                  className={`flex-1 min-w-0 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
+                  className={`flex-1 min-w-0 h-9 px-3 font-mono text-[12px] ${inputSurfaceCls}`}
                 />
                 <button
                   type="button"
@@ -8866,7 +8866,7 @@ export const App: React.FC = () => {
                   readOnly
                   value={newVaePath}
                   placeholder="선택: 외부 VAE 파일"
-                  className={`flex-1 min-w-0 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
+                  className={`flex-1 min-w-0 h-9 px-3 font-mono text-[12px] ${inputSurfaceCls}`}
                 />
                 <button
                   type="button"
@@ -8885,7 +8885,7 @@ export const App: React.FC = () => {
                       readOnly
                       value={newT5Path}
                       placeholder="선택: T5XXL / LLM 인코더"
-                      className={`flex-1 min-w-0 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
+                      className={`flex-1 min-w-0 h-9 px-3 font-mono text-[12px] ${inputSurfaceCls}`}
                     />
                     <button
                       type="button"
@@ -8903,7 +8903,7 @@ export const App: React.FC = () => {
                       readOnly
                       value={newClipLPath}
                       placeholder="선택: CLIP-L 인코더"
-                      className={`flex-1 min-w-0 h-9 px-3 font-mono text-[11px] ${inputSurfaceCls}`}
+                      className={`flex-1 min-w-0 h-9 px-3 font-mono text-[12px] ${inputSurfaceCls}`}
                     />
                     <button
                       type="button"
@@ -9018,7 +9018,7 @@ export const App: React.FC = () => {
                         className="w-full h-full object-cover"
                       />
                       {typeof hit.score === 'number' && hit.score > 0 && (
-                        <span className="absolute right-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-black/70 text-[10px] font-semibold text-white tabular-nums">
+                        <span className="absolute right-1.5 bottom-1.5 px-1.5 py-0.5 rounded-md bg-black/70 text-[12px] font-semibold text-white tabular-nums">
                           {Math.round(hit.score * 100)}%
                         </span>
                       )}

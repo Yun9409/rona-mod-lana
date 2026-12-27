@@ -81,16 +81,16 @@ const LanaPromptPresetsCard: React.FC<LanaPromptPresetsCardProps> = React.memo(
 
         {(activePrefixText.trim() || activeSuffixText.trim()) && (
           <div className="rounded-xl border border-[#29B6F6]/35 dark:border-[#F472B6]/35 bg-[#29B6F6]/[0.06] dark:bg-[#F472B6]/[0.08] px-3 py-2 space-y-1">
-            <span className="block text-[11px] font-bold text-[#0284C7] dark:text-[#F472B6]">
+            <span className="block text-[12px] font-bold text-[#0284C7] dark:text-[#F472B6]">
               현재 활성 프리픽스 프리셋 적용 중
             </span>
             {activePrefixText.trim() && (
-              <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 line-clamp-2">
+              <p className="text-[12px] font-mono text-slate-600 dark:text-slate-300 line-clamp-2">
                 접두: {activePrefixText}
               </p>
             )}
             {activeSuffixText.trim() && (
-              <p className="text-[11px] font-mono text-slate-600 dark:text-slate-300 line-clamp-1">
+              <p className="text-[12px] font-mono text-slate-600 dark:text-slate-300 line-clamp-1">
                 접미: {activeSuffixText}
               </p>
             )}
@@ -118,7 +118,7 @@ const LanaPromptPresetsCard: React.FC<LanaPromptPresetsCardProps> = React.memo(
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="text-xs font-bold truncate">{p.name}</span>
                     {isActive && (
-                      <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-[#29B6F6]/18 text-[#0284C7] dark:bg-[#F472B6]/20 dark:text-[#F472B6] shrink-0">
+                      <span className="px-1.5 py-0.5 rounded-md text-[12px] font-semibold bg-[#29B6F6]/18 text-[#0284C7] dark:bg-[#F472B6]/20 dark:text-[#F472B6] shrink-0">
                         적용 중
                       </span>
                     )}
@@ -128,7 +128,7 @@ const LanaPromptPresetsCard: React.FC<LanaPromptPresetsCardProps> = React.memo(
                       type="button"
                       data-testid={`lana-preset-apply-${p.id}`}
                       onClick={() => onApplyPreset(p)}
-                      className={`min-h-[34px] px-3 rounded-lg text-[11px] font-semibold inline-flex items-center gap-1 transition-colors ${
+                      className={`min-h-[34px] px-3 rounded-lg text-[12px] font-semibold inline-flex items-center gap-1 transition-colors ${
                         isActive
                           ? 'bg-emerald-500 text-white hover:bg-emerald-600'
                           : 'bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714]'
@@ -149,17 +149,17 @@ const LanaPromptPresetsCard: React.FC<LanaPromptPresetsCardProps> = React.memo(
                   </div>
                 </div>
                 {p.prefix && (
-                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 line-clamp-2">
+                  <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 line-clamp-2">
                     접두: {p.prefix}
                   </p>
                 )}
                 {p.suffix && (
-                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 line-clamp-1">
+                  <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 line-clamp-1">
                     접미: {p.suffix}
                   </p>
                 )}
                 {p.negative && (
-                  <p className="text-[10.5px] font-mono text-slate-400 dark:text-slate-500 line-clamp-1">
+                  <p className="text-[12px] font-mono text-slate-400 dark:text-slate-500 line-clamp-1">
                     네거티브: {p.negative}
                   </p>
                 )}
