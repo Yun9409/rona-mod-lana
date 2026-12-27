@@ -812,6 +812,29 @@ export const App: React.FC = () => {
   const [ontologyAdviceEnabled, setOntologyAdviceEnabled] = useState(true);
   const [ontologyAdviceSaving, setOntologyAdviceSaving] = useState(false);
 
+  // PC Server Checkpoint GGUF Quantization & INT8 Dequantization State
+  const [pcConvertPanelOpen, setPcConvertPanelOpen] = useState(false);
+  const [pcConvertGrade, setPcConvertGrade] = useState<'q8_0' | 'q6_K' | 'q4_K_M' | 'q4_0'>('q8_0');
+  const [pcConvertDeleteSource, setPcConvertDeleteSource] = useState(false);
+  const [pcConvertStarting, setPcConvertStarting] = useState(false);
+  const [pcConvertJob, setPcConvertJob] = useState<{
+    id: string;
+    status: string;
+    stage: string;
+    stageLabel: string;
+    percent: number;
+    message: string;
+    weightType: string;
+    sourceDisplayName: string;
+    sourceFileName: string;
+    usedInt8Preprocess: boolean;
+    outputModelId: string;
+    outputFileName: string;
+    sourceDeleted: boolean;
+    error: string | null;
+  } | null>(null);
+  const handledPcConvertDoneRef = useRef<string>('');
+
   // Unified Video Mode State (local / server / external_api, T2V & I2V)
   const [videoExecMode, setVideoExecMode] = useState<RonaVideoExecutionMode>('local');
   const [videoInputMode, setVideoInputMode] = useState<RonaVideoInputMode>('t2v');
@@ -3532,6 +3555,132 @@ export const App: React.FC = () => {
     () => serverMainModels.find((m) => m.id === studio?.serverSelectedModelId),
     [serverMainModels, studio?.serverSelectedModelId]
   );
+  const serverSelectedMainConvertible = useMemo(() => {
+    const fn = (serverSelectedMain?.filename || '').trim().toLowerCase();
+    return Boolean(fn && !fn.endsWith('.gguf') && /\.(safetensors|sft|ckpt|pt|pth|bin)$/i.test(fn));
+  }, [serverSelectedMain?.filename]);
+
+  // Poll PC server GGUF quantization conversion status while running
+  useEffect(() => {
+    if (!pcConvertJob || (pcConvertJob.status !== 'queued' && pcConvertJob.status !== 'running')) {
+      return;
+    }
+    let cancelled = false;
+    const poll = async () => {
+      if (cancelled || !window.rona?.models?.getSdConvertStatus) return;
+      try {
+        const res = await window.rona.models.getSdConvertStatus({ jobId: pcConvertJob.id });
+        if (cancelled || !res?.ok) return;
+        const raw = (res.job || res.active || res.latest) as Record<string, unknown> | null;
+        if (!raw) return;
+        const nextJob = {
+          id: String(raw.id || pcConvertJob.id),
+          status: String(raw.status || ''),
+          stage: String(raw.stage || ''),
+          stageLabel: String(raw.stageLabel || ''),
+          percent: typeof raw.percent === 'number' ? raw.percent : 0,
+          message: String(raw.message || ''),
+          weightType: String(raw.weightType || pcConvertJob.weightType),
+          sourceDisplayName: String(raw.sourceDisplayName || pcConvertJob.sourceDisplayName),
+          sourceFileName: String(raw.sourceFileName || pcConvertJob.sourceFileName),
+          usedInt8Preprocess: Boolean(raw.usedInt8Preprocess),
+          outputModelId: String(raw.outputModelId || ''),
+          outputFileName: String(raw.outputFileName || ''),
+          sourceDeleted: Boolean(raw.sourceDeleted),
+          error: typeof raw.error === 'string' && raw.error ? raw.error : null,
+        };
+        setPcConvertJob(nextJob);
+        if (
+          nextJob.status !== 'queued' &&
+          nextJob.status !== 'running' &&
+          handledPcConvertDoneRef.current !== nextJob.id
+        ) {
+          handledPcConvertDoneRef.current = nextJob.id;
+          if (nextJob.status === 'done') {
+            await refreshServerCatalog(false);
+            if (nextJob.outputModelId) {
+              await handleSelectServerSdModel(nextJob.outputModelId);
+            }
+            const okMsg = `GGUF(${nextJob.weightType}) 변환 완료: ${nextJob.outputFileName}${
+              nextJob.sourceDeleted ? ' (원본 정리됨)' : ''
+            }`;
+            setNotice({ kind: 'info', text: okMsg });
+            void window.rona?.ui?.toast?.(okMsg, { tone: 'success' }).catch(() => undefined);
+          } else if (nextJob.status === 'cancelled') {
+            const cMsg = 'GGUF 양자화 변환을 취소했습니다.';
+            setNotice({ kind: 'info', text: cMsg });
+            void window.rona?.ui?.toast?.(cMsg, { tone: 'info' }).catch(() => undefined);
+          } else if (nextJob.status === 'error') {
+            const eMsg = nextJob.error || 'GGUF 양자화 변환 중 오류가 발생했습니다.';
+            setNotice({ kind: 'error', text: eMsg });
+            void window.rona?.ui?.toast?.(eMsg, { tone: 'error' }).catch(() => undefined);
+          }
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 550);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [handleSelectServerSdModel, pcConvertJob, refreshServerCatalog]);
+
+  const handleStartPcServerModelConvert = useCallback(async () => {
+    if (!window.rona?.models?.convertSdModel || !serverSelectedMain) return;
+    setPcConvertStarting(true);
+    try {
+      const res = await window.rona.models.convertSdModel({
+        modelId: serverSelectedMain.id,
+        weightType: pcConvertGrade,
+        deleteSource: pcConvertDeleteSource,
+        async: true,
+        target: 'server',
+      });
+      if (!res?.ok || !res.job) {
+        throw new Error('GGUF 양자화 변환을 시작하지 못했습니다.');
+      }
+      const raw = res.job;
+      setPcConvertJob({
+        id: String(raw.id || res.jobId || ''),
+        status: String(raw.status || 'running'),
+        stage: String(raw.stage || 'queued'),
+        stageLabel: String(raw.stageLabel || '변환 준비 중'),
+        percent: typeof raw.percent === 'number' ? raw.percent : 0,
+        message: String(raw.message || ''),
+        weightType: String(raw.weightType || pcConvertGrade),
+        sourceDisplayName: String(raw.sourceDisplayName || serverSelectedMain.displayName),
+        sourceFileName: String(raw.sourceFileName || serverSelectedMain.filename),
+        usedInt8Preprocess: Boolean(raw.usedInt8Preprocess),
+        outputModelId: String(raw.outputModelId || ''),
+        outputFileName: String(raw.outputFileName || ''),
+        sourceDeleted: Boolean(raw.sourceDeleted),
+        error: typeof raw.error === 'string' && raw.error ? raw.error : null,
+      });
+      setPcConvertPanelOpen(false);
+      void window.rona?.ui
+        ?.toast?.(`${serverSelectedMain.displayName} ${pcConvertGrade} GGUF 변환을 시작했습니다.`, {
+          tone: 'info',
+        })
+        .catch(() => undefined);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'GGUF 양자화 변환 시작에 실패했습니다.';
+      setNotice({ kind: 'error', text: msg });
+      void window.rona?.ui?.toast?.(msg, { tone: 'error' }).catch(() => undefined);
+    } finally {
+      setPcConvertStarting(false);
+    }
+  }, [pcConvertDeleteSource, pcConvertGrade, serverSelectedMain]);
+
+  const handleCancelPcServerModelConvert = useCallback(async () => {
+    if (!window.rona?.models?.cancelSdConvert) return;
+    await window.rona.models
+      .cancelSdConvert({ jobId: pcConvertJob?.id })
+      .catch(() => undefined);
+  }, [pcConvertJob?.id]);
   const serverSelectedVae = useMemo(
     () => serverVaeModels.find((m) => m.id === studio?.serverSelectedVaeId),
     [serverVaeModels, studio?.serverSelectedVaeId]
@@ -4658,6 +4807,161 @@ export const App: React.FC = () => {
             ))}
           </select>
         </label>
+
+        {serverSelectedMainConvertible && !isDesktopMobileActive && (
+          <div
+            data-testid="server-gguf-convert-box"
+            className="rounded-xl border border-violet-500/30 bg-violet-500/[0.06] p-2.5 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-violet-700 dark:text-violet-300 truncate">
+                  GGUF 양자화 변환 (VRAM 절감 · INT8 자동 역양자화)
+                </p>
+                <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                  선택한 .safetensors 모델을 원하는 등급의 GGUF로 변환해 즉시 실행합니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(
+                  pcConvertJob && (pcConvertJob.status === 'queued' || pcConvertJob.status === 'running')
+                )}
+                onClick={() => setPcConvertPanelOpen((v) => !v)}
+                className="min-h-[34px] px-2.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-violet-700 dark:text-violet-200 text-[11px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>{pcConvertPanelOpen ? '접기' : 'GGUF 변환'}</span>
+              </button>
+            </div>
+
+            {pcConvertPanelOpen && (
+              <div className="space-y-2 pt-1.5 border-t border-violet-500/20">
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: 'q8_0', label: 'Q8_0', desc: '고화질 권장 · 약 5~6GB' },
+                      { id: 'q6_K', label: 'Q6_K', desc: '화질·용량 균형 · 약 4.5GB' },
+                      { id: 'q4_K_M', label: 'Q4_K_M', desc: '저VRAM · 약 3~3.5GB' },
+                      { id: 'q4_0', label: 'Q4_0', desc: '모바일 공용 · 약 3~3.5GB' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setPcConvertGrade(opt.id)}
+                      className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
+                        pcConvertGrade === opt.id
+                          ? 'bg-violet-500/20 border-violet-500 text-violet-800 dark:text-violet-200'
+                          : 'border-slate-200/80 dark:border-white/10 bg-white/60 dark:bg-white/[0.04] text-slate-700 dark:text-slate-200'
+                      }`}
+                    >
+                      <p className="text-[11px] font-mono font-bold">{opt.label}</p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                        {opt.desc}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={pcConvertDeleteSource}
+                    onChange={(e) => setPcConvertDeleteSource(e.target.checked)}
+                    className="rounded border-slate-300 dark:border-slate-600 accent-violet-500"
+                  />
+                  <span>변환 완료 후 원본 파일 삭제 (해제 시 원본 보관)</span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={pcConvertStarting}
+                  onClick={() => void handleStartPcServerModelConvert()}
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                  {pcConvertStarting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="w-3.5 h-3.5" />
+                  )}
+                  <span>{pcConvertGrade} GGUF 변환 시작</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {pcConvertJob && (pcConvertJob.status === 'queued' || pcConvertJob.status === 'running') && (
+          <div
+            data-testid="server-gguf-convert-progress"
+            className="rounded-xl border border-violet-500/40 bg-violet-500/10 p-3 space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold truncate flex items-center gap-1.5">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500 shrink-0" />
+                  <span className="truncate">
+                    {pcConvertJob.weightType} GGUF 변환 중 · {pcConvertJob.sourceDisplayName}
+                  </span>
+                </p>
+                <div className="flex flex-wrap items-center gap-1 mt-1 text-[10px]">
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-semibold ${
+                      pcConvertJob.stage === 'dequantizing'
+                        ? 'bg-violet-500 text-white'
+                        : pcConvertJob.usedInt8Preprocess
+                          ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    역양자화 전처리 중
+                  </span>
+                  <span className="text-slate-400">→</span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-semibold ${
+                      pcConvertJob.stage === 'quantizing' ||
+                      pcConvertJob.stage === 'verifying' ||
+                      pcConvertJob.stage === 'rescanning'
+                        ? 'bg-violet-500 text-white'
+                        : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    GGUF 양자화 변환 중
+                  </span>
+                  <span className="text-slate-400">→</span>
+                  <span className="px-1.5 py-0.5 rounded font-semibold bg-slate-500/15 text-slate-500 dark:text-slate-400">
+                    완료
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <span className="text-[11px] font-mono font-semibold tabular-nums text-violet-700 dark:text-violet-200">
+                  {pcConvertJob.percent}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCancelPcServerModelConvert()}
+                  className="min-h-[30px] px-2.5 rounded-lg bg-rose-500 text-white text-[11px] font-semibold inline-flex items-center gap-1"
+                >
+                  <Square className="w-3 h-3" />
+                  <span>취소</span>
+                </button>
+              </div>
+            </div>
+            <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
+              <div
+                className="h-full bg-violet-500 transition-[width] duration-200"
+                style={{ width: `${Math.max(4, pcConvertJob.percent)}%` }}
+              />
+            </div>
+            {pcConvertJob.message && (
+              <p className="text-[10.5px] font-mono text-slate-600 dark:text-slate-300 break-words">
+                {pcConvertJob.message}
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="space-y-1">
           <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">LoRA 추가</span>

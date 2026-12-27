@@ -1240,9 +1240,36 @@ export interface RonaSdk {
       meta: RonaLoraMetadataEntry
     ) => Promise<void>;
     convertSdModel: (opts: {
-      modelPath: string;
+      modelPath?: string;
+      modelId?: string;
       weightType?: string;
-    }) => Promise<{ ok: boolean; outputPath: string; weightType: string }>;
+      deleteSource?: boolean;
+      overwrite?: boolean;
+      async?: boolean;
+      target?: 'local' | 'server';
+    }) => Promise<{
+      ok: boolean;
+      outputPath?: string;
+      outputModelId?: string;
+      outputDisplayName?: string;
+      outputFileName?: string;
+      weightType: string;
+      jobId?: string;
+      job?: Record<string, unknown>;
+    }>;
+    getSdConvertStatus?: (opts?: { jobId?: string }) => Promise<{
+      ok: boolean;
+      sdCliReady: boolean;
+      busy: boolean;
+      active: Record<string, unknown> | null;
+      latest: Record<string, unknown> | null;
+      job: Record<string, unknown> | null;
+    }>;
+    cancelSdConvert?: (opts?: { jobId?: string }) => Promise<{
+      ok: boolean;
+      cancelled: boolean;
+      job: Record<string, unknown> | null;
+    }>;
     stopSdEngine: () => Promise<void>;
     getSdLogs?: (opts?: { includeLogs?: boolean; maxLogLines?: number }) => Promise<RonaSdLogsSnapshot>;
     readLastSdLog?: () => Promise<RonaSdLastRunLog>;
