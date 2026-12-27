@@ -116,6 +116,21 @@ select {
   font-family: inherit;
 }
 
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]),
+select {
+  min-height: 44px;
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+  line-height: 1.4;
+}
+
+textarea {
+  min-height: 44px;
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+  line-height: 1.5;
+}
+
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }

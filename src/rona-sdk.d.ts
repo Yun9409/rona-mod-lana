@@ -234,6 +234,7 @@ export interface RonaImageGenerateRequest {
   vaeTileSize?: number;
   promptPrefixId?: string;
   promptPrefixText?: string;
+  promptSuffixText?: string;
   loras?: RonaLoraInput[];
   initImageDataUrl?: string;
   denoisingStrength?: number;
@@ -558,6 +559,7 @@ export interface RonaSdStudioSnapshot {
   prompt?: string;
   promptPrefixId?: string;
   promptPrefixText?: string;
+  promptSuffixText?: string;
   promptPrefixPresets?: Array<{ id: string; label: string; prefix: string }>;
   width: number;
   height: number;

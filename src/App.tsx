@@ -191,6 +191,7 @@ interface PromptPreset {
   id: string;
   name: string;
   prefix: string;
+  suffix?: string;
   negative: string;
   builtin?: boolean;
 }
@@ -878,6 +879,9 @@ export const App: React.FC = () => {
   );
   const [promptPrefixId, setPromptPrefixId] = useState<string>('');
   const [promptPrefixText, setPromptPrefixText] = useState<string>('');
+  const [promptSuffixText, setPromptSuffixText] = useState<string>('');
+  const promptSuffixRef = useRef<string>('');
+  promptSuffixRef.current = promptSuffixText;
   const [promptSyncVersion, setPromptSyncVersion] = useState(0);
   const [prefixPresets, setPrefixPresets] = useState<LanaPrefixPreset[]>(() => {
     const local = loadLocalPrefixPresets();
@@ -1262,6 +1266,7 @@ export const App: React.FC = () => {
       typeof snap.prompt === 'string' ? snap.prompt : latestPromptValuesRef.current.prompt;
     const nextPrefixId = typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '';
     const nextPrefixText = typeof snap.promptPrefixText === 'string' ? snap.promptPrefixText : '';
+    const nextSuffixText = typeof snap.promptSuffixText === 'string' ? snap.promptSuffixText : '';
     const nextNeg =
       typeof snap.negativePrompt === 'string'
         ? snap.negativePrompt
@@ -1275,6 +1280,8 @@ export const App: React.FC = () => {
     setPrompt(nextPrompt);
     setPromptPrefixId(nextPrefixId);
     setPromptPrefixText(nextPrefixText);
+    promptSuffixRef.current = nextSuffixText;
+    setPromptSuffixText(nextSuffixText);
     setNegativePrompt(nextNeg);
     setPromptSyncVersion((v) => v + 1);
     if (typeof snap.denoisingStrength === 'number' && Number.isFinite(snap.denoisingStrength)) {
@@ -2176,12 +2183,15 @@ export const App: React.FC = () => {
     setInitImage('');
   }, []);
 
-  const handleSavePromptPreset = useCallback((name: string) => {
+  const handleSavePromptPreset = useCallback((name: string, suffixInput = '') => {
     const live = latestPromptValuesRef.current;
+    const savedPrefix = live.promptPrefixText.trim() || live.prompt.trim();
+    const savedSuffix = suffixInput.trim() || promptSuffixRef.current.trim();
     const created: PromptPreset = {
       id: `preset-${Date.now()}`,
       name,
-      prefix: live.prompt,
+      prefix: savedPrefix,
+      ...(savedSuffix ? { suffix: savedSuffix } : {}),
       negative: live.negativePrompt,
     };
     setPresets((prev) => {
@@ -2194,7 +2204,36 @@ export const App: React.FC = () => {
   const handleApplyPromptPreset = useCallback(
     (p: PromptPreset) => {
       const live = latestPromptValuesRef.current;
+      const isCurrentlyActive =
+        (Boolean(live.promptPrefixId) && live.promptPrefixId === p.id) ||
+        (Boolean(p.prefix.trim()) &&
+          live.promptPrefixText.trim() === p.prefix.trim() &&
+          (promptSuffixRef.current.trim() || '') === (p.suffix?.trim() || ''));
+
+      if (isCurrentlyActive) {
+        const clearedDraft: LanaPromptDraftValues = {
+          prompt: live.prompt,
+          negativePrompt: live.negativePrompt,
+          promptPrefixId: 'none',
+          promptPrefixText: '',
+        };
+        latestPromptValuesRef.current = clearedDraft;
+        setPromptPrefixId('none');
+        setPromptPrefixText('');
+        promptSuffixRef.current = '';
+        setPromptSuffixText('');
+        setPromptSyncVersion((v) => v + 1);
+        persistCurrentModelPromptState(clearedDraft);
+        void commitParamPatch({
+          promptPrefixId: 'none',
+          promptPrefixText: '',
+          promptSuffixText: '',
+        });
+        return;
+      }
+
       const nextNeg = p.negative || live.negativePrompt;
+      const nextSuffix = (p.suffix || '').trim();
       const nextDraft: LanaPromptDraftValues = {
         prompt: live.prompt,
         negativePrompt: nextNeg,
@@ -2204,12 +2243,15 @@ export const App: React.FC = () => {
       latestPromptValuesRef.current = nextDraft;
       setPromptPrefixId(p.id);
       setPromptPrefixText(p.prefix);
+      promptSuffixRef.current = nextSuffix;
+      setPromptSuffixText(nextSuffix);
       if (p.negative) setNegativePrompt(p.negative);
       setPromptSyncVersion((v) => v + 1);
       persistCurrentModelPromptState(nextDraft);
       void commitParamPatch({
         promptPrefixId: p.id,
         promptPrefixText: p.prefix,
+        promptSuffixText: nextSuffix,
         negativePrompt: nextNeg,
       });
       setTab('generate');
@@ -2886,7 +2928,7 @@ export const App: React.FC = () => {
     if (remoteUpscalers.length > 0) {
       return `자동 · ${stripExt(remoteUpscalers[0])}`;
     }
-    return '기본 내장 · 설정에서 ESRGAN 추가 가능';
+    return '기본 제공 · 설정에서 ESRGAN 추가 가능';
   }, [hiresUpscalerModel, localUpscalers, remoteUpscalers, effectiveImageBackend]);
 
   const hiresUpscaleMethodSummary = useMemo(() => {
@@ -3044,6 +3086,7 @@ export const App: React.FC = () => {
         negativePrompt: workState.negativePrompt,
         promptPrefixId: workState.promptPrefixId,
         promptPrefixText: workState.promptPrefixText,
+        promptSuffixText: promptSuffixRef.current,
         backend: reqBackend,
         modelId: selectedModel?.id,
         ...(reqBackend === 'server'
@@ -4365,7 +4408,7 @@ export const App: React.FC = () => {
 
   const serverSubtitle = serverStatus?.reachable
     ? isDesktopCudaActive
-      ? `내장 GPU · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
+      ? `PC GPU · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
       : isDesktopMobileActive
         ? `모바일 기기 · ${serverStatus.gpu?.deviceName || '모바일 노드'} · ${serverStatus.stateLabel || '대기 중'}`
         : `PC 서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${serverStatus.stateLabel || '대기 중'}`
@@ -4405,7 +4448,7 @@ export const App: React.FC = () => {
             }`}
           >
             <Server className="w-3.5 h-3.5 shrink-0" />
-            <span>내장 GPU</span>
+            <span>PC GPU</span>
           </button>
           <button
             type="button"
@@ -4503,16 +4546,16 @@ export const App: React.FC = () => {
   );
 
   const renderServerModelsSection = () => {
-    const selectCls = `w-full min-w-0 h-10 px-2.5 text-xs truncate ${inputSurfaceCls}`;
+    const selectCls = `w-full min-w-0 min-h-[44px] px-3.5 py-2.5 text-xs truncate ${inputSurfaceCls}`;
     const btnCls =
-      'h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 transition-colors disabled:opacity-60 whitespace-nowrap';
+      'min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 transition-colors disabled:opacity-60 whitespace-nowrap';
     const gpu = serverStatus?.gpu;
     const vramText =
       gpu && gpu.vramTotalMb > 0
         ? `VRAM ${(gpu.vramFreeMb / 1024).toFixed(1)} / ${(gpu.vramTotalMb / 1024).toFixed(1)}GB`
         : '';
     const sectionTitle = isDesktopCudaActive
-      ? '내장 GPU 모델'
+      ? 'PC GPU 모델'
       : isDesktopMobileActive
         ? '모바일 기기 모델'
         : 'PC 서버 모델';
@@ -4660,7 +4703,7 @@ export const App: React.FC = () => {
               onChange={(e) => void commitParamPatch({ serverSelectedVaeId: e.target.value })}
               className={selectCls}
             >
-              <option value="">자동 / 내장</option>
+              <option value="">자동 / 기본</option>
               {serverVaeModels.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.displayName}
@@ -6842,6 +6885,9 @@ export const App: React.FC = () => {
             <Suspense fallback={<section className={`${cardSurfaceCls} p-4 h-40 shadow-sm`} />}>
               <LazyLanaPromptPresetsCard
                 presets={presets}
+                activePresetId={promptPrefixId}
+                activePrefixText={promptPrefixText}
+                activeSuffixText={promptSuffixText}
                 cardSurfaceCls={cardSurfaceCls}
                 inputSurfaceCls={inputSurfaceCls}
                 onSavePreset={handleSavePromptPreset}
@@ -7672,8 +7718,8 @@ export const App: React.FC = () => {
               <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                 {isDesktopCudaActive
                   ? isServerConnected
-                    ? `내장 GPU 사용 중 · ${serverStatus?.gpu?.deviceName || 'NVIDIA GPU'}`
-                    : '내장 GPU 서버 연결 대기 중'
+                    ? `PC GPU 사용 중 · ${serverStatus?.gpu?.deviceName || 'NVIDIA GPU'}`
+                    : 'PC GPU 서버 연결 대기 중'
                   : isDesktopMobileActive
                     ? isServerConnected
                       ? `모바일 노드 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
@@ -7697,7 +7743,7 @@ export const App: React.FC = () => {
                   const displayName =
                     b.id === 'server'
                       ? isDesktopCudaActive
-                        ? '내장 GPU'
+                        ? 'PC GPU'
                         : isDesktopMobileActive
                           ? '모바일 기기'
                           : 'PC 서버'
