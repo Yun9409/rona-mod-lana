@@ -48,6 +48,7 @@ export interface LanaSamplingCardProps {
   sageAttentionBusy?: boolean;
   sageAttentionDisabled?: boolean;
   onChangeSageAttention?: (next: boolean) => void;
+  onChangeSageAttentionMode?: (mode: 'sage' | 'sage2' | 'sage2++' | 'int8' | 'off') => void;
   initImage: string;
   denoise: number;
   widthCommitRef: React.MutableRefObject<(() => number) | null>;
@@ -122,6 +123,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
     sageAttentionBusy = false,
     sageAttentionDisabled = false,
     onChangeSageAttention,
+    onChangeSageAttentionMode,
     initImage,
     denoise,
     widthCommitRef,
@@ -542,51 +544,101 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
           Hires.fix와 Auto Upscale은 중복 확대를 막기 위해 하나만 켜집니다.
         </p>
 
-        {showSageAttention && onChangeSageAttention && (
-          <div
-            data-testid="generate-sage-attention-box"
-            className="rounded-xl border border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] px-3 py-2.5 space-y-1 min-w-0"
-          >
-            <div className="flex items-center justify-between gap-2 min-w-0">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <Zap className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-                <span className="text-xs font-bold truncate">SageAttention 가속</span>
-                <span
-                  className={`px-1.5 py-0.5 rounded-md text-xs font-semibold shrink-0 whitespace-nowrap ${
-                    sageAttentionEnabled
-                      ? 'bg-[#29B6F6]/15 text-[#0369A1] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
-                      : 'bg-slate-200/70 text-slate-600 dark:bg-white/10 dark:text-slate-300'
-                  }`}
+        {showSageAttention && (onChangeSageAttentionMode || onChangeSageAttention) && (() => {
+          const ATTN_OPTIONS: ReadonlyArray<{
+            value: 'sage' | 'sage2' | 'sage2++' | 'int8' | 'off';
+            label: string;
+            shortLabel: string;
+          }> = [
+            { value: 'sage', label: 'SageAttention · sage', shortLabel: 'sage' },
+            { value: 'sage2', label: 'SageAttention 2 · sage2', shortLabel: 'sage2' },
+            { value: 'sage2++', label: 'SageAttention 2++ · sage2++', shortLabel: 'sage2++' },
+            { value: 'int8', label: 'INT8 Attention · int8', shortLabel: 'int8' },
+            { value: 'off', label: '사용 안 함 · off', shortLabel: 'off' },
+          ];
+          const rawMode = (sageAttentionMode || '').trim().toLowerCase();
+          const currentMode: 'sage' | 'sage2' | 'sage2++' | 'int8' | 'off' =
+            rawMode === 'sage' ||
+            rawMode === 'sage2' ||
+            rawMode === 'sage2++' ||
+            rawMode === 'int8' ||
+            rawMode === 'off'
+              ? rawMode
+              : sageAttentionEnabled
+                ? 'sage'
+                : 'off';
+          const selectMode = (nextMode: 'sage' | 'sage2' | 'sage2++' | 'int8' | 'off') => {
+            if (onChangeSageAttentionMode) {
+              onChangeSageAttentionMode(nextMode);
+            } else if (onChangeSageAttention) {
+              onChangeSageAttention(nextMode !== 'off');
+            }
+          };
+          return (
+            <div
+              data-testid="generate-sage-attention-box"
+              className="rounded-xl border border-[var(--kora-border)] bg-[var(--kora-surface)] px-3 py-2.5 space-y-2 min-w-0"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Zap className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
+                  <span className="text-xs font-bold text-[var(--kora-text)] truncate">어텐션 가속</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-xs font-semibold shrink-0 whitespace-nowrap ${
+                      currentMode !== 'off'
+                        ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
+                        : 'bg-black/[0.06] dark:bg-white/10 text-[var(--kora-text-muted)]'
+                    }`}
+                  >
+                    {currentMode !== 'off' ? `ON · ${currentMode}` : 'OFF'}
+                  </span>
+                </div>
+                <select
+                  aria-label="어텐션 가속"
+                  data-testid="generate-sage-attention-select"
+                  value={currentMode}
+                  disabled={sageAttentionBusy || sageAttentionDisabled}
+                  onChange={(e) => {
+                    const v = e.target.value as 'sage' | 'sage2' | 'sage2++' | 'int8' | 'off';
+                    selectMode(v);
+                  }}
+                  className="kora-input min-h-[44px] px-3 py-2 rounded-xl text-xs font-semibold text-[var(--kora-text)] w-full sm:w-52 disabled:opacity-50"
                 >
-                  {sageAttentionEnabled ? `ON · ${sageAttentionMode || 'sage'}` : 'OFF'}
-                </span>
+                  {ATTN_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
               </div>
-              <button
-                type="button"
-                role="switch"
-                data-testid="generate-sage-attention-toggle"
-                aria-checked={sageAttentionEnabled}
-                aria-label="SageAttention 가속"
-                disabled={sageAttentionBusy || sageAttentionDisabled}
-                onClick={() => onChangeSageAttention(!sageAttentionEnabled)}
-                className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 disabled:opacity-50 ${
-                  sageAttentionEnabled
-                    ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
-                    : 'bg-slate-300 dark:bg-white/20'
-                }`}
-              >
-                <div
-                  className={`w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${
-                    sageAttentionEnabled ? 'translate-x-5' : 'translate-x-0'
-                  }`}
-                />
-              </button>
+              <div className="grid grid-cols-5 gap-1.5">
+                {ATTN_OPTIONS.map((opt) => {
+                  const selected = currentMode === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      data-testid={`generate-sage-attention-opt-${opt.value}`}
+                      aria-pressed={selected}
+                      disabled={sageAttentionBusy || sageAttentionDisabled}
+                      onClick={() => selectMode(opt.value)}
+                      className={`min-h-[42px] px-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-50 ${
+                        selected
+                          ? 'kora-btn-primary'
+                          : 'kora-btn-glass text-[var(--kora-text-secondary)]'
+                      }`}
+                    >
+                      {opt.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-xs text-[var(--kora-text-muted)]">
+                PC GPU 어텐션 가속 설정과 양방향으로 연동됩니다.
+              </p>
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              PC GPU 어텐션 가속 설정과 양방향으로 연동됩니다.
-            </p>
-          </div>
-        )}
+          );
+        })()}
 
         {/* img2img Reference Image Picker */}
         <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-xs">

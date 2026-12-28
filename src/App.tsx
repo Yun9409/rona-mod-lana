@@ -2292,14 +2292,20 @@ export const App: React.FC = () => {
     }
   }, [restartingLocalEngine, refreshServerCatalog]);
 
-  const handleToggleSageAttention = useCallback(
-    async (next: boolean) => {
+  const handleSelectSageAttentionMode = useCallback(
+    async (nextMode: 'sage' | 'sage2' | 'sage2++' | 'int8' | 'off') => {
       if (!window.rona || sageAttentionBusy) return;
       setSageAttentionBusy(true);
-      const prev = sageAttentionEnabled;
-      setSageAttentionEnabled(next);
+      const prevEnabled = sageAttentionEnabled;
+      const prevMode = sageAttentionMode;
+      const nextEnabled = nextMode !== 'off';
+      setSageAttentionEnabled(nextEnabled);
+      setSageAttentionMode(nextMode);
       try {
-        const updated = await window.rona.images.updateStudioState({ sageAttentionEnabled: next });
+        const updated = await window.rona.images.updateStudioState({
+          sageAttentionMode: nextMode,
+          sageAttentionEnabled: nextEnabled,
+        });
         if (updated) {
           setStudio(updated);
           if (typeof updated.sageAttentionEnabled === 'boolean') {
@@ -2310,19 +2316,24 @@ export const App: React.FC = () => {
           }
         }
         void window.rona.ui
-          .toast(next ? 'SageAttention 가속을 켰습니다.' : 'SageAttention 가속을 껐습니다.')
+          .toast(
+            nextMode === 'off'
+              ? '어텐션 가속을 껐습니다.'
+              : `어텐션 가속을 ${nextMode}로 설정했습니다.`
+          )
           .catch(() => undefined);
       } catch (err) {
-        setSageAttentionEnabled(prev);
+        setSageAttentionEnabled(prevEnabled);
+        setSageAttentionMode(prevMode);
         setNotice({
           kind: 'error',
-          text: err instanceof Error ? err.message : 'SageAttention 설정을 변경하지 못했습니다.',
+          text: err instanceof Error ? err.message : '어텐션 가속 설정을 변경하지 못했습니다.',
         });
       } finally {
         setSageAttentionBusy(false);
       }
     },
-    [sageAttentionBusy, sageAttentionEnabled]
+    [sageAttentionBusy, sageAttentionEnabled, sageAttentionMode]
   );
 
   const handleSwitchDesktopTarget = useCallback(
@@ -7625,7 +7636,7 @@ export const App: React.FC = () => {
                     sageAttentionMode={sageAttentionMode}
                     sageAttentionBusy={sageAttentionBusy}
                     sageAttentionDisabled={!isServerConnected || loadingServerModels}
-                    onChangeSageAttention={(next) => void handleToggleSageAttention(next)}
+                    onChangeSageAttentionMode={(nextMode) => void handleSelectSageAttentionMode(nextMode)}
                     initImage={initImage}
                     denoise={denoise}
                     widthCommitRef={widthCommitRef}
