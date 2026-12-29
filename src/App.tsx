@@ -9067,10 +9067,10 @@ export const App: React.FC = () => {
                   void commitParamPatch({ hexagonDevices: joined });
                 };
                 return (
-                  <div className="space-y-1.5 pt-2 border-t border-slate-200 dark:border-white/10 text-xs">
+                  <div className="space-y-1.5 pt-2 border-t border-[var(--kora-border)] text-xs">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold">Hexagon NPU 장치</span>
-                      <span className="text-[12px] text-slate-500 dark:text-slate-400">
+                      <span className="font-semibold text-[var(--kora-text)]">Hexagon NPU 장치</span>
+                      <span className="text-[12px] text-[var(--kora-text-muted)]">
                         {studio?.detectedHtpDevices?.length
                           ? `감지됨: ${studio.detectedHtpDevices.join(', ')}`
                           : '기본: HTP0'}
@@ -9085,10 +9085,10 @@ export const App: React.FC = () => {
                             type="button"
                             aria-pressed={isSel}
                             onClick={() => toggleHtp(dev)}
-                            className={`px-3 py-1.5 rounded-xl text-[12px] font-semibold border transition-colors ${
+                            className={`min-h-[42px] px-3 py-1.5 rounded-xl text-[12px] font-semibold whitespace-nowrap transition-colors ${
                               isSel
-                                ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
-                                : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
+                                ? 'kora-btn-primary border border-[var(--kora-accent)]'
+                                : 'kora-btn-glass text-[var(--kora-text-secondary)]'
                             }`}
                           >
                             {dev}
@@ -9096,7 +9096,7 @@ export const App: React.FC = () => {
                         );
                       })}
                     </div>
-                    <p className="text-[12px] text-slate-500 dark:text-slate-400">
+                    <p className="text-[12px] text-[var(--kora-text-muted)]">
                       단일 CDSP 모바일 기기에서는 HTP0 단일 세션이 자동 적용되며, 멀티 CDSP/초기화 실패 시 HTP0 → Adreno OpenCL로 자동 폴백됩니다.
                     </p>
                   </div>
@@ -9105,14 +9105,14 @@ export const App: React.FC = () => {
 
             <div className="space-y-2 pt-1">
               {localTaeState.available && (
-                <div className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-200/60 dark:border-white/5">
+                <div className="flex items-center justify-between gap-2 py-1.5 border-b border-[var(--kora-border)]">
                   <div className="space-y-0.5">
-                    <span className="text-xs font-medium block">TAE 디코딩 방식</span>
-                    <span className="text-[12px] text-slate-500 dark:text-slate-400 block">
+                    <span className="text-xs font-medium text-[var(--kora-text)] block">TAE 디코딩 방식</span>
+                    <span className="text-[12px] text-[var(--kora-text-muted)] block">
                       고속 디코딩은 전체 VAE 대신 경량 TAE로 결과 이미지를 빠르게 복원합니다.
                     </span>
                   </div>
-                  <div className="inline-flex shrink-0 rounded-xl p-0.5 bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10">
+                  <div className="inline-flex shrink-0 rounded-xl p-0.5 kora-segmented-track">
                     {(
                       [
                         { id: 'preview_only', label: '미리보기 전용' },
@@ -9126,10 +9126,10 @@ export const App: React.FC = () => {
                           setStudio((prev) => (prev ? { ...prev, taeDecodeMode: opt.id } : prev));
                           void commitParamPatch({ taeDecodeMode: opt.id });
                         }}
-                        className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
+                        className={`min-h-[42px] px-3 py-1 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors ${
                           localTaeState.mode === opt.id
-                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
-                            : 'text-slate-600 dark:text-slate-300'
+                            ? 'kora-btn-primary'
+                            : 'text-[var(--kora-text-secondary)] hover:bg-[var(--kora-surface-3)]'
                         }`}
                       >
                         {opt.label}
@@ -9151,19 +9151,19 @@ export const App: React.FC = () => {
                 return (
                   <div
                     key={item.key}
-                    className="flex items-center justify-between gap-2 py-1.5 border-b border-slate-200/60 dark:border-white/5 last:border-0"
+                    className="flex items-center justify-between gap-2 py-1.5 border-b border-[var(--kora-border)] last:border-0"
                   >
-                    <span className="text-xs font-medium">{item.label}</span>
-                    <div className="inline-flex rounded-xl p-0.5 bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/80 dark:border-white/10">
+                    <span className="text-xs font-medium text-[var(--kora-text)]">{item.label}</span>
+                    <div className="inline-flex rounded-xl p-0.5 kora-segmented-track">
                       {TRI_STATES.map((t) => (
                         <button
                           key={t.id}
                           type="button"
                           onClick={() => void commitParamPatch({ [item.key]: t.id })}
-                          className={`px-2.5 py-1 rounded-lg text-[12px] font-semibold transition-colors ${
+                          className={`min-h-[42px] px-3 py-1 rounded-lg text-[12px] font-semibold whitespace-nowrap transition-colors ${
                             curVal === t.id
-                              ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
-                              : 'text-slate-600 dark:text-slate-300'
+                              ? 'kora-btn-primary'
+                              : 'text-[var(--kora-text-secondary)] hover:bg-[var(--kora-surface-3)]'
                           }`}
                         >
                           {t.label}

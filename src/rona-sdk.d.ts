@@ -1571,6 +1571,8 @@ export type RonaVoiceSttProvider =
 
 export type RonaVoiceTtsProvider =
   | 'auto_korean_best'
+  | 'pc_qwen3_tts_clone'
+  | 'ondevice_qwen3_tts_clone'
   | 'pc_zonos3_clone'
   | 'ondevice_zonos3_clone'
   | 'pc_supertonic3_ko'
@@ -1594,13 +1596,26 @@ export type RonaSpeechQuoteFilterChoice = 'none' | 'double' | 'single' | 'both';
 
 export type RonaExternalCloneApiFormat = 'openai_speech' | 'gpt_sovits_v2' | 'cosyvoice';
 
+export type RonaQwen3CustomVoiceSpeaker =
+  | 'Sohee'
+  | 'Serena'
+  | 'Vivian'
+  | 'Ryan'
+  | 'Aiden'
+  | 'Ono_Anna'
+  | 'Dylan'
+  | 'Eric'
+  | 'Uncle_Fu';
+
 export interface RonaCharacterVoiceProfile {
-  mode: 'inherit' | 'cloned_voice' | 'preset_voice' | 'elevenlabs_direct';
+  mode: 'inherit' | 'cloned_voice' | 'preset_voice' | 'custom_voice' | 'elevenlabs_direct';
   voiceBankId?: string;
   localVoiceBlobId?: string;
   sampleLabel?: string;
   promptText?: string;
   supertonicSpeakerId?: number;
+  customVoiceSpeaker?: RonaQwen3CustomVoiceSpeaker | string;
+  customVoiceInstruction?: string;
   elevenLabsVoiceId?: string;
   elevenLabsModelId?: RonaElevenLabsModelChoice;
   speed?: number;
@@ -1662,6 +1677,8 @@ export interface RonaVoiceModelArtifact {
   id: string;
   name: string;
   kind?: string;
+  hiddenInUi?: boolean;
+  uiScope?: 'main' | 'voice_create' | 'runtime';
   description?: string;
   sizeHint?: string;
   sizeBytes?: number;
@@ -1682,6 +1699,30 @@ export interface RonaVoiceInstallStatus {
   completedIds?: string[];
   cancelled?: boolean;
   finishedAt?: number | null;
+}
+
+export interface RonaAndroidQwen3TtsDownloadState {
+  active: boolean;
+  modelId?: string;
+  percent: number;
+  phase: string;
+  downloadedMB?: number;
+  totalMB?: number;
+}
+
+export interface RonaAndroidQwen3TtsStatus {
+  available: boolean;
+  binaryReady: boolean;
+  modelsDir?: string;
+  baseInstalled: boolean;
+  base06bInstalled?: boolean;
+  base17bInstalled?: boolean;
+  voiceDesignInstalled: boolean;
+  customVoiceInstalled: boolean;
+  ready: boolean;
+  activeModelId?: string | null;
+  models?: RonaVoiceModelArtifact[];
+  activeDownload?: RonaAndroidQwen3TtsDownloadState;
 }
 
 export interface RonaVoiceStatusSnapshot {
@@ -1730,6 +1771,7 @@ export interface RonaVoiceStatusSnapshot {
     percent: number;
     phase: string;
   };
+  androidQwen3Tts?: RonaAndroidQwen3TtsStatus | null;
   sherpaStatus?: {
     available: boolean;
     ready?: boolean;
@@ -1751,6 +1793,7 @@ export interface RonaVoiceCatalogSnapshot {
   pcInstallStatus?: RonaVoiceInstallStatus | null;
   androidAllowed: boolean;
   androidModels: RonaVoiceModelArtifact[];
+  androidQwen3Tts?: RonaAndroidQwen3TtsStatus | null;
 }
 
 export interface RonaVoiceBankEntry {
@@ -2762,6 +2805,52 @@ export interface RonaSdk {
     openVoicesFolder: () => Promise<{ ok: boolean; folderPath?: string; error?: string }>;
     getRouting: () => Promise<RonaVoiceRoutingConfig>;
     updateRouting: (patch: Partial<RonaVoiceRoutingConfig>) => Promise<RonaVoiceRoutingConfig>;
+    getAndroidQwen3Status?: () => Promise<RonaAndroidQwen3TtsStatus | null>;
+    downloadAndroidQwen3Model?: (payload: {
+      modelId: string;
+    }) => Promise<{
+      ok: boolean;
+      status?: RonaAndroidQwen3TtsStatus | null;
+      error?: string;
+    }>;
+    deleteAndroidQwen3Model?: (payload: {
+      modelId: string;
+    }) => Promise<{
+      ok: boolean;
+      id?: string;
+      deleted?: boolean;
+      freedBytes?: number;
+      status?: RonaAndroidQwen3TtsStatus | null;
+      error?: string;
+    }>;
+    designVoice?: (payload: {
+      description: string;
+      text: string;
+      speed?: number;
+      language?: string;
+    }) => Promise<{
+      ok: boolean;
+      audioBase64?: string;
+      mimeType?: string;
+      durationSec?: number;
+      sampleRate?: number;
+      error?: string;
+    }>;
+    synthesizeCustomVoice?: (payload: {
+      speaker: string;
+      instruction?: string;
+      text: string;
+      speed?: number;
+      language?: string;
+    }) => Promise<{
+      ok: boolean;
+      speaker?: string;
+      audioBase64?: string;
+      mimeType?: string;
+      durationSec?: number;
+      sampleRate?: number;
+      error?: string;
+    }>;
     previewSpeak: (payload: {
       text?: string;
       characterId?: string;
