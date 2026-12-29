@@ -10,6 +10,7 @@ import {
   mergePerModelPromptMaps,
   mergePrefixPresets,
   resolveModelPromptKey,
+  resolveModelSwitchTargetState,
   resolveRestoredModelPromptState,
   saveLastPrefixState,
   saveLocalPerModelPrompts,
@@ -167,5 +168,85 @@ describe('Lana 프롬프트 접두사 프리셋 · 영구 저장 · 모델별 �
     assert.equal(restoredB.negativePrompt, 'cartoon, oversaturated');
     assert.equal(restoredB.promptPrefixId, 'photoreal');
     assert.equal(restoredB.promptPrefixText, 'photorealistic, raw photo, 8k uhd');
+  });
+
+  it('Batch 6: 모델 전환 시 본문 프롬프트는 공유·유지하고 신규 모델은 프리픽스 빈칸·네거티브 초기화로 격리한다', () => {
+    const modelAKey = resolveModelPromptKey({
+      imageBackend: 'server',
+      serverSelectedModelId: 'checkpoints:anime-xl.safetensors',
+    });
+    const newModelKey = resolveModelPromptKey({
+      imageBackend: 'server',
+      serverSelectedModelId: 'diffusion_models:brand-new-dit.gguf',
+    });
+
+    const perModelSettings = {
+      [modelAKey]: {
+        promptPrefixId: 'anime2d',
+        promptPrefixText: 'masterpiece, best quality, anime illustration',
+        negativePrompt: 'lowres, bad hands',
+        activeLoras: [{ id: 'lora-1', name: 'Detailer', weight: 0.8, enabled: true }],
+        width: 832,
+        height: 1216,
+        steps: 28,
+        cfgScale: 6.5,
+      },
+    };
+    const perModelPrompts = upsertModelPromptState(
+      {},
+      modelAKey,
+      {
+        prompt: 'old prompt A',
+        negativePrompt: 'lowres, bad hands',
+        promptPrefixId: 'anime2d',
+        promptPrefixText: 'masterpiece, best quality, anime illustration',
+      },
+      1000
+    );
+
+    // 1) 모델 A -> 저장 이력 없는 신규 모델 전환
+    const toNew = resolveModelSwitchTargetState({
+      targetKey: newModelKey,
+      currentPrompt: '1girl under starry sky, shared body prompt',
+      perModelSettings,
+      perModelPrompts,
+      defaultNegativePrompt: '',
+    });
+    assert.equal(toNew.hasSavedHistory, false);
+    assert.equal(toNew.prompt, '1girl under starry sky, shared body prompt');
+    assert.equal(toNew.promptPrefixId, '');
+    assert.equal(toNew.promptPrefixText, '');
+    assert.equal(toNew.negativePrompt, '');
+    assert.equal(toNew.savedSettingSet, undefined);
+
+    // 2) 신규 모델에서 본문 프롬프트 수정 후 모델 A 복귀 -> 수정된 본문 공유 + 모델 A 고정값 복원
+    const backToA = resolveModelSwitchTargetState({
+      targetKey: modelAKey,
+      currentPrompt: '1girl holding umbrella in neon rain, updated shared prompt',
+      perModelSettings,
+      perModelPrompts,
+    });
+    assert.equal(backToA.hasSavedHistory, true);
+    assert.equal(backToA.prompt, '1girl holding umbrella in neon rain, updated shared prompt');
+    assert.equal(backToA.promptPrefixId, 'anime2d');
+    assert.equal(backToA.promptPrefixText, 'masterpiece, best quality, anime illustration');
+    assert.equal(backToA.negativePrompt, 'lowres, bad hands');
+    assert.equal(backToA.savedSettingSet?.steps, 28);
+
+    // 3) 초기 복원 시 다른 모델의 lastPrefixFallback이 신규 모델로 누출되지 않아야 함
+    const restoredNew = resolveRestoredModelPromptState({
+      modelKey: newModelKey,
+      perModelMap: perModelPrompts,
+      snapshot: { prompt: 'shared', negativePrompt: '', promptPrefixId: '', promptPrefixText: '' },
+      lastPrefixFallback: {
+        modelKey: '',
+        promptPrefixId: 'anime2d',
+        promptPrefixText: 'masterpiece, anime',
+        updatedAt: 9999,
+      },
+    });
+    assert.equal(restoredNew.fromSavedModel, false);
+    assert.equal(restoredNew.promptPrefixId, '');
+    assert.equal(restoredNew.promptPrefixText, '');
   });
 });

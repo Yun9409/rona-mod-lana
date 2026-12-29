@@ -152,6 +152,7 @@ import {
   mergePerModelPromptMaps,
   mergePrefixPresets,
   resolveModelPromptKey,
+  resolveModelSwitchTargetState,
   resolveRestoredModelPromptState,
   saveLastPrefixState,
   saveLocalPerModelPrompts,
@@ -2273,26 +2274,59 @@ export const App: React.FC = () => {
           setServerStatus(null);
         }
         if ('imageBackend' in patch) {
-          // 모드 전환(로컬 <-> 서버) 직전 현재 모델의 프롬프트·접두사를 저장하고 대상 모델의 프롬프트·접두사를 복원합니다.
+          // 모드 전환(로컬 <-> 서버) 시 본문 프롬프트는 공유 유지하고 대상 모델의 프리픽스·네거티브·고정값만 격리 복원합니다.
+          const sharedPrompt =
+            typeof patch.prompt === 'string' ? patch.prompt : latestPromptValuesRef.current.prompt;
           const prevKey = resolveActiveModelSettingsKey(studioRef.current);
           if (prevKey) {
             persistCurrentModelPromptState(latestPromptValuesRef.current, prevKey);
           }
           const targetKey = resolveActiveModelSettingsKey(mergedNext);
-          const restoredTarget = resolveRestoredModelPromptState({
-            modelKey: targetKey,
-            perModelMap: perModelPromptsRef.current,
-            snapshot: mergedNext,
+          const legacyBareKey =
+            mergedNext.imageBackend !== 'server' ? (mergedNext.selectedModelId || '').trim() : '';
+          const resolvedTarget = resolveModelSwitchTargetState({
+            targetKey,
+            legacyBareKey,
+            currentPrompt: sharedPrompt,
+            perModelSettings: perModelSettingsRef.current,
+            perModelPrompts: perModelPromptsRef.current,
+            defaultNegativePrompt: '',
           });
+          const savedSet = resolvedTarget.savedSettingSet;
           const hydratedTarget: RonaSdStudioSnapshot = {
             ...mergedNext,
             ...(typeof patch.seed === 'number' && Number.isFinite(patch.seed)
               ? { seed: patch.seed }
               : {}),
-            prompt: restoredTarget.prompt,
-            negativePrompt: restoredTarget.negativePrompt,
-            promptPrefixId: restoredTarget.promptPrefixId,
-            promptPrefixText: restoredTarget.promptPrefixText,
+            ...(savedSet
+              ? {
+                  activeLoras: savedSet.activeLoras,
+                  width: savedSet.width,
+                  height: savedSet.height,
+                  steps: savedSet.steps,
+                  cfgScale: savedSet.cfgScale,
+                  sampler: savedSet.sampler,
+                  scheduler: savedSet.scheduler,
+                  ...(typeof savedSet.hiresFixEnabled === 'boolean'
+                    ? { hiresFixEnabled: savedSet.hiresFixEnabled }
+                    : {}),
+                  ...(savedSet.hiresFixScale !== undefined
+                    ? { hiresFixScale: savedSet.hiresFixScale }
+                    : {}),
+                  ...(typeof savedSet.hiresFixDenoise === 'number'
+                    ? { hiresFixDenoise: savedSet.hiresFixDenoise }
+                    : {}),
+                  ...(typeof savedSet.hiresFixSteps === 'number'
+                    ? { hiresFixSteps: savedSet.hiresFixSteps }
+                    : { hiresFixSteps: 0 }),
+                }
+              : resolvedTarget.hasSavedHistory
+                ? {}
+                : { activeLoras: [], hiresFixEnabled: false, hiresFixSteps: 0 }),
+            prompt: sharedPrompt,
+            negativePrompt: resolvedTarget.negativePrompt,
+            promptPrefixId: resolvedTarget.promptPrefixId,
+            promptPrefixText: resolvedTarget.promptPrefixText,
           };
           setStudio(hydratedTarget);
           setHiresUpscalerModel(
@@ -2302,24 +2336,24 @@ export const App: React.FC = () => {
           );
           hydrateStudioInputs(hydratedTarget);
           latestPromptValuesRef.current = {
-            prompt: restoredTarget.prompt,
-            negativePrompt: restoredTarget.negativePrompt,
-            promptPrefixId: restoredTarget.promptPrefixId,
-            promptPrefixText: restoredTarget.promptPrefixText,
+            prompt: sharedPrompt,
+            negativePrompt: resolvedTarget.negativePrompt,
+            promptPrefixId: resolvedTarget.promptPrefixId,
+            promptPrefixText: resolvedTarget.promptPrefixText,
           };
           if (
-            restoredTarget.fromSavedModel &&
-            (restoredTarget.prompt !== (mergedNext.prompt || '') ||
-              restoredTarget.negativePrompt !== (mergedNext.negativePrompt || '') ||
-              restoredTarget.promptPrefixId !== (mergedNext.promptPrefixId || '') ||
-              restoredTarget.promptPrefixText !== (mergedNext.promptPrefixText || ''))
+            sharedPrompt !== (mergedNext.prompt || '') ||
+            resolvedTarget.negativePrompt !== (mergedNext.negativePrompt || '') ||
+            resolvedTarget.promptPrefixId !== (mergedNext.promptPrefixId || '') ||
+            resolvedTarget.promptPrefixText !== (mergedNext.promptPrefixText || '')
           ) {
             void window.rona.images
               .updateStudioState({
-                prompt: restoredTarget.prompt,
-                negativePrompt: restoredTarget.negativePrompt,
-                promptPrefixId: restoredTarget.promptPrefixId,
-                promptPrefixText: restoredTarget.promptPrefixText,
+                prompt: sharedPrompt,
+                negativePrompt: resolvedTarget.negativePrompt,
+                promptPrefixId: resolvedTarget.promptPrefixId,
+                promptPrefixText: resolvedTarget.promptPrefixText,
+                ...(!resolvedTarget.hasSavedHistory ? { activeLoras: [] } : {}),
               })
               .catch(() => undefined);
           }
@@ -3008,13 +3042,105 @@ export const App: React.FC = () => {
       if (generating) return;
       if (!serverIntegrationEnabled && target === 'server') return;
       const workState = buildCurrentWorkState();
-      if (workState.seed !== seed) {
-        setSeed(workState.seed);
+      const sharedPrompt = workState.prompt;
+      const preservedSeed = workState.seed;
+      if (preservedSeed !== seed) {
+        setSeed(preservedSeed);
       }
+      const prevSnap = studioRef.current;
+      const prevKey = resolveActiveModelSettingsKey(prevSnap);
+      if (prevKey) {
+        persistCurrentModelPromptState(
+          {
+            prompt: sharedPrompt,
+            negativePrompt: workState.negativePrompt,
+            promptPrefixId: workState.promptPrefixId,
+            promptPrefixText: workState.promptPrefixText,
+          },
+          prevKey
+        );
+        savePerModelSettingSet(prevKey, {
+          prompt: sharedPrompt,
+          promptPrefixId: workState.promptPrefixId,
+          promptPrefixText: workState.promptPrefixText,
+          activeLoras: workState.activeLoras,
+          width: workState.width,
+          height: workState.height,
+          steps: workState.steps,
+          cfgScale: workState.cfgScale,
+          sampler: workState.sampler,
+          scheduler: workState.scheduler,
+          negativePrompt: workState.negativePrompt,
+          hiresFixEnabled: workState.hiresFixEnabled,
+          hiresFixScale: workState.hiresFixScale,
+          hiresFixDenoise: workState.hiresFixDenoise,
+          hiresFixSteps: workState.hiresFixSteps,
+          hiresUpscaleMode: workState.hiresUpscaleMode,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      const targetKey = resolveModelPromptKey({
+        imageBackend: target,
+        selectedModelId: prevSnap?.selectedModelId,
+        serverSelectedModelId: prevSnap?.serverSelectedModelId,
+        sdModelName: prevSnap?.sdModelName,
+      });
+      const legacyBareKey = target === 'sd' ? (prevSnap?.selectedModelId || '').trim() : '';
+      const resolvedTarget = resolveModelSwitchTargetState({
+        targetKey,
+        legacyBareKey,
+        currentPrompt: sharedPrompt,
+        perModelSettings: perModelSettingsRef.current,
+        perModelPrompts: perModelPromptsRef.current,
+        defaultNegativePrompt: '',
+      });
+      const savedTarget = resolvedTarget.savedSettingSet;
+      setLoraWeightDrafts({});
       setStudio((prev) =>
-        prev ? { ...prev, imageBackend: target, seed: workState.seed } : prev
+        prev ? { ...prev, imageBackend: target, seed: preservedSeed } : prev
       );
-      await commitParamPatch({ imageBackend: target, seed: workState.seed });
+      const modePatch: Record<string, unknown> = {
+        imageBackend: target,
+        seed: preservedSeed,
+        prompt: sharedPrompt,
+        promptPrefixId: resolvedTarget.promptPrefixId,
+        promptPrefixText: resolvedTarget.promptPrefixText,
+        negativePrompt: resolvedTarget.negativePrompt,
+        ...(savedTarget
+          ? {
+              activeLoras: savedTarget.activeLoras,
+              width: savedTarget.width,
+              height: savedTarget.height,
+              steps: savedTarget.steps,
+              cfgScale: savedTarget.cfgScale,
+              sampler: savedTarget.sampler,
+              scheduler: savedTarget.scheduler,
+              ...(typeof savedTarget.hiresFixEnabled === 'boolean'
+                ? { hiresFixEnabled: savedTarget.hiresFixEnabled }
+                : {}),
+              ...(savedTarget.hiresFixScale !== undefined
+                ? { hiresFixScale: savedTarget.hiresFixScale }
+                : {}),
+              ...(typeof savedTarget.hiresFixDenoise === 'number'
+                ? { hiresFixDenoise: savedTarget.hiresFixDenoise }
+                : {}),
+              ...(typeof savedTarget.hiresFixSteps === 'number'
+                ? { hiresFixSteps: savedTarget.hiresFixSteps }
+                : { hiresFixSteps: 0 }),
+              ...(savedTarget.hiresUpscaleMode
+                ? {
+                    hiresUpscaleMode: savedTarget.hiresUpscaleMode,
+                    hiresFixUpscaler: toHiresFixUpscalerValue(savedTarget.hiresUpscaleMode),
+                  }
+                : {}),
+            }
+          : {
+              activeLoras: [],
+              hiresFixEnabled: false,
+              hiresFixSteps: 0,
+            }),
+      };
+      await commitParamPatch(modePatch);
       if (target === 'server' && serverIntegrationEnabled) {
         void refreshServerCatalog(false);
       }
@@ -3023,7 +3149,9 @@ export const App: React.FC = () => {
       buildCurrentWorkState,
       commitParamPatch,
       generating,
+      persistCurrentModelPromptState,
       refreshServerCatalog,
+      savePerModelSettingSet,
       seed,
       serverIntegrationEnabled,
     ]
@@ -3034,6 +3162,7 @@ export const App: React.FC = () => {
       if (!window.rona) return;
       try {
         const workState = buildCurrentWorkState();
+        const sharedPrompt = workState.prompt;
         const preservedSeed = workState.seed;
         if (preservedSeed !== seed) {
           setSeed(preservedSeed);
@@ -3042,7 +3171,7 @@ export const App: React.FC = () => {
         if (prevKey) {
           persistCurrentModelPromptState(
             {
-              prompt: workState.prompt,
+              prompt: sharedPrompt,
               negativePrompt: workState.negativePrompt,
               promptPrefixId: workState.promptPrefixId,
               promptPrefixText: workState.promptPrefixText,
@@ -3050,7 +3179,7 @@ export const App: React.FC = () => {
             prevKey
           );
           savePerModelSettingSet(prevKey, {
-            prompt: workState.prompt,
+            prompt: sharedPrompt,
             promptPrefixId: workState.promptPrefixId,
             promptPrefixText: workState.promptPrefixText,
             activeLoras: workState.activeLoras,
@@ -3072,24 +3201,21 @@ export const App: React.FC = () => {
         setLoraWeightDrafts({});
         const snap = await window.rona.models.selectSdModel(modelId, workState);
         const targetKey = `local:${modelId}`;
-        const savedTarget = perModelSettingsRef.current[targetKey];
-        const savedTargetPrompt = perModelPromptsRef.current[targetKey];
-        if (savedTarget || savedTargetPrompt) {
-          const nextPromptVal = savedTargetPrompt?.prompt ?? savedTarget?.prompt ?? snap.prompt ?? '';
-          const nextNegVal =
-            savedTargetPrompt?.negativePrompt ?? savedTarget?.negativePrompt ?? snap.negativePrompt ?? '';
-          const nextPrefixIdVal =
-            savedTargetPrompt?.promptPrefixId ?? savedTarget?.promptPrefixId ?? snap.promptPrefixId ?? '';
-          const nextPrefixTextVal =
-            savedTargetPrompt?.promptPrefixText ??
-            savedTarget?.promptPrefixText ??
-            snap.promptPrefixText ??
-            '';
+        const resolvedTarget = resolveModelSwitchTargetState({
+          targetKey,
+          legacyBareKey: modelId,
+          currentPrompt: sharedPrompt,
+          perModelSettings: perModelSettingsRef.current,
+          perModelPrompts: perModelPromptsRef.current,
+          defaultNegativePrompt: typeof snap.negativePrompt === 'string' ? snap.negativePrompt : '',
+        });
+        const savedTarget = resolvedTarget.savedSettingSet;
+        if (resolvedTarget.hasSavedHistory) {
           const syncPayload: Record<string, unknown> = {
-            prompt: nextPromptVal,
-            negativePrompt: nextNegVal,
-            promptPrefixId: nextPrefixIdVal,
-            promptPrefixText: nextPrefixTextVal,
+            prompt: sharedPrompt,
+            negativePrompt: resolvedTarget.negativePrompt,
+            promptPrefixId: resolvedTarget.promptPrefixId,
+            promptPrefixText: resolvedTarget.promptPrefixText,
             seed: preservedSeed,
             ...(savedTarget
               ? {
@@ -3149,26 +3275,62 @@ export const App: React.FC = () => {
                   }
                 : { hiresFixSteps: 0 }),
               seed: preservedSeed,
-              prompt: nextPromptVal,
-              negativePrompt: nextNegVal,
-              promptPrefixId: nextPrefixIdVal,
-              promptPrefixText: nextPrefixTextVal,
+              prompt: sharedPrompt,
+              negativePrompt: resolvedTarget.negativePrompt,
+              promptPrefixId: resolvedTarget.promptPrefixId,
+              promptPrefixText: resolvedTarget.promptPrefixText,
             }));
           const preservedSnap: RonaSdStudioSnapshot = {
             ...syncedSnap,
+            prompt: sharedPrompt,
             seed: preservedSeed,
           };
           setStudio(preservedSnap);
           hydrateStudioInputs(preservedSnap);
         } else {
-          const syncedBaseSnap =
-            snap && snap.seed !== preservedSeed
-              ? await window.rona.images
-                  .updateStudioState({ seed: preservedSeed })
-                  .catch(() => ({ ...snap, seed: preservedSeed }))
-              : snap;
+          // Brand-new local model with no saved history: share current main prompt,
+          // initialize prefix to blank (''), activeLoras to [], and clean negative prompt.
+          const cleanNewNeg = resolvedTarget.negativePrompt;
+          const needsCleanSync =
+            snap.prompt !== sharedPrompt ||
+            snap.seed !== preservedSeed ||
+            Boolean(snap.promptPrefixId) ||
+            Boolean(snap.promptPrefixText) ||
+            (Array.isArray(snap.activeLoras) && snap.activeLoras.length > 0);
+          const cleanPatch: Record<string, unknown> = {
+            prompt: sharedPrompt,
+            promptPrefixId: '',
+            promptPrefixText: '',
+            negativePrompt: cleanNewNeg,
+            activeLoras: [],
+            hiresFixEnabled: false,
+            hiresFixSteps: 0,
+            seed: preservedSeed,
+          };
+          const syncedBaseSnap = needsCleanSync
+            ? await window.rona.images
+                .updateStudioState(cleanPatch)
+                .catch(() => ({
+                  ...snap,
+                  prompt: sharedPrompt,
+                  promptPrefixId: '',
+                  promptPrefixText: '',
+                  negativePrompt: cleanNewNeg,
+                  activeLoras: [],
+                  hiresFixEnabled: false,
+                  hiresFixSteps: 0,
+                  seed: preservedSeed,
+                }))
+            : snap;
           const preservedSnap: RonaSdStudioSnapshot = {
             ...syncedBaseSnap,
+            prompt: sharedPrompt,
+            promptPrefixId: '',
+            promptPrefixText: '',
+            negativePrompt: cleanNewNeg,
+            activeLoras: [],
+            hiresFixEnabled: false,
+            hiresFixSteps: 0,
             seed: preservedSeed,
           };
           setStudio(preservedSnap);
@@ -3214,6 +3376,7 @@ export const App: React.FC = () => {
       const cleanNext = (nextServerModelId || '').trim();
       const prevServerId = (studioRef.current?.serverSelectedModelId || '').trim();
       const workState = buildCurrentWorkState();
+      const sharedPrompt = workState.prompt;
       const preservedSeed = workState.seed;
       if (preservedSeed !== seed) {
         setSeed(preservedSeed);
@@ -3222,7 +3385,7 @@ export const App: React.FC = () => {
         const prevKey = `server:${prevServerId}`;
         persistCurrentModelPromptState(
           {
-            prompt: workState.prompt,
+            prompt: sharedPrompt,
             negativePrompt: workState.negativePrompt,
             promptPrefixId: workState.promptPrefixId,
             promptPrefixText: workState.promptPrefixText,
@@ -3230,7 +3393,7 @@ export const App: React.FC = () => {
           prevKey
         );
         savePerModelSettingSet(prevKey, {
-          prompt: workState.prompt,
+          prompt: sharedPrompt,
           promptPrefixId: workState.promptPrefixId,
           promptPrefixText: workState.promptPrefixText,
           activeLoras: workState.activeLoras,
@@ -3251,12 +3414,22 @@ export const App: React.FC = () => {
       }
       setLoraWeightDrafts({});
       const targetKey = cleanNext ? `server:${cleanNext}` : '';
-      const savedTarget = targetKey ? perModelSettingsRef.current[targetKey] : undefined;
-      const savedTargetPrompt = targetKey ? perModelPromptsRef.current[targetKey] : undefined;
+      const resolvedTarget = resolveModelSwitchTargetState({
+        targetKey,
+        currentPrompt: sharedPrompt,
+        perModelSettings: perModelSettingsRef.current,
+        perModelPrompts: perModelPromptsRef.current,
+        defaultNegativePrompt: '',
+      });
+      const savedTarget = resolvedTarget.savedSettingSet;
       try {
         const patch: Record<string, unknown> = {
           serverSelectedModelId: cleanNext,
           seed: preservedSeed,
+          prompt: sharedPrompt,
+          promptPrefixId: resolvedTarget.promptPrefixId,
+          promptPrefixText: resolvedTarget.promptPrefixText,
+          negativePrompt: resolvedTarget.negativePrompt,
           ...(savedTarget
             ? {
                 activeLoras: savedTarget.activeLoras,
@@ -3285,25 +3458,28 @@ export const App: React.FC = () => {
                     }
                   : {}),
               }
-            : { hiresFixSteps: 0 }),
-          ...(savedTargetPrompt || savedTarget
-            ? {
-                prompt: savedTargetPrompt?.prompt ?? savedTarget?.prompt ?? '',
-                negativePrompt: savedTargetPrompt?.negativePrompt ?? savedTarget?.negativePrompt ?? '',
-                promptPrefixId: savedTargetPrompt?.promptPrefixId ?? savedTarget?.promptPrefixId ?? '',
-                promptPrefixText: savedTargetPrompt?.promptPrefixText ?? savedTarget?.promptPrefixText ?? '',
-              }
-            : {}),
+            : {
+                activeLoras: [],
+                hiresFixEnabled: false,
+                hiresFixSteps: 0,
+              }),
         };
         const nextSnap = await window.rona.images.updateStudioState(patch);
         const preservedSnap: RonaSdStudioSnapshot = {
           ...nextSnap,
+          prompt: sharedPrompt,
+          promptPrefixId: resolvedTarget.promptPrefixId,
+          promptPrefixText: resolvedTarget.promptPrefixText,
+          negativePrompt: resolvedTarget.negativePrompt,
+          ...(resolvedTarget.hasSavedHistory
+            ? {}
+            : { activeLoras: [], hiresFixEnabled: false, hiresFixSteps: 0 }),
           seed: preservedSeed,
         };
         setStudio(preservedSnap);
         saveStudioPersistMirror(preservedSnap);
         hydrateStudioInputs(preservedSnap);
-        if (targetKey && !savedTarget && !savedTargetPrompt) {
+        if (targetKey && !resolvedTarget.hasSavedHistory) {
           savePerModelSettingSet(targetKey, buildPerModelSettingSetFromSnap(preservedSnap));
         }
       } catch (err) {

@@ -350,9 +350,10 @@ export function resolveRestoredModelPromptState(opts: {
   const snapPrefixId = typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '';
   const canUseLastPrefix =
     !snapPrefixText &&
+    Boolean(cleanKey) &&
     opts.lastPrefixFallback &&
     opts.lastPrefixFallback.promptPrefixText &&
-    (!opts.lastPrefixFallback.modelKey || opts.lastPrefixFallback.modelKey === cleanKey);
+    opts.lastPrefixFallback.modelKey === cleanKey;
 
   return {
     prompt:
@@ -374,5 +375,81 @@ export function resolveRestoredModelPromptState(opts: {
       ? opts.lastPrefixFallback!.promptPrefixText
       : snapPrefixText,
     fromSavedModel: false,
+  };
+}
+
+export interface LanaModelSwitchTargetResolution<TSettingSet = Record<string, unknown>> {
+  hasSavedHistory: boolean;
+  prompt: string;
+  promptPrefixId: string;
+  promptPrefixText: string;
+  negativePrompt: string;
+  savedSettingSet?: TSettingSet;
+}
+
+/**
+ * Resolves model-switch state with strict per-model isolation:
+ * 1) Keeps the user's current main prompt shared across all models (never overwrites).
+ * 2) Restores saved per-model prefix/negative/fixed params when history exists for targetKey.
+ * 3) Initializes brand-new models cleanly with empty prefix (''), empty/arch-default negative, and no inherited LoRAs.
+ */
+export function resolveModelSwitchTargetState<
+  TSettingSet extends {
+    promptPrefixId?: string;
+    promptPrefixText?: string;
+    negativePrompt?: string;
+  }
+>(opts: {
+  targetKey: string;
+  legacyBareKey?: string;
+  currentPrompt: string;
+  perModelSettings: Record<string, TSettingSet>;
+  perModelPrompts: Record<string, LanaPerModelPromptState>;
+  defaultNegativePrompt?: string;
+}): LanaModelSwitchTargetResolution<TSettingSet> {
+  const cleanTarget = (opts.targetKey || '').trim();
+  const bareKey = (opts.legacyBareKey || '').trim();
+  const savedSet =
+    (cleanTarget ? opts.perModelSettings[cleanTarget] : undefined) ??
+    (bareKey ? opts.perModelSettings[bareKey] : undefined);
+  const savedPrompt =
+    (cleanTarget ? opts.perModelPrompts[cleanTarget] : undefined) ??
+    (bareKey ? opts.perModelPrompts[bareKey] : undefined);
+
+  if (savedSet || savedPrompt) {
+    const promptPrefixId =
+      typeof savedSet?.promptPrefixId === 'string'
+        ? savedSet.promptPrefixId
+        : typeof savedPrompt?.promptPrefixId === 'string'
+          ? savedPrompt.promptPrefixId
+          : '';
+    const promptPrefixText =
+      typeof savedSet?.promptPrefixText === 'string'
+        ? savedSet.promptPrefixText
+        : typeof savedPrompt?.promptPrefixText === 'string'
+          ? savedPrompt.promptPrefixText
+          : '';
+    const negativePrompt =
+      typeof savedSet?.negativePrompt === 'string'
+        ? savedSet.negativePrompt
+        : typeof savedPrompt?.negativePrompt === 'string'
+          ? savedPrompt.negativePrompt
+          : '';
+    return {
+      hasSavedHistory: true,
+      prompt: opts.currentPrompt,
+      promptPrefixId,
+      promptPrefixText,
+      negativePrompt,
+      savedSettingSet: savedSet,
+    };
+  }
+
+  return {
+    hasSavedHistory: false,
+    prompt: opts.currentPrompt,
+    promptPrefixId: '',
+    promptPrefixText: '',
+    negativePrompt: typeof opts.defaultNegativePrompt === 'string' ? opts.defaultNegativePrompt : '',
   };
 }
