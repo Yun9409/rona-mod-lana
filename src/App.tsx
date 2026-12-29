@@ -56,15 +56,17 @@ import {
   resolveLocalTaeDecodeState,
   resolveResultSeedBarState,
 } from './utils/seedControl';
-import {
-  DEFAULT_VIDEO_FRAMING,
-  VideoFramingControl,
-  VideoFramingLivePreview,
-  computeMatchedVideoDimensions,
-  renderFramedInitImage,
-  type VideoFramingState,
-} from './components/VideoFramingControl';
-import { VideoModelRecommendations } from './components/VideoModelRecommendations';
+import type { VideoFramingState } from './components/VideoFramingControl';
+
+const INITIAL_VIDEO_FRAMING: VideoFramingState = {
+  fitMode: 'contain_pad',
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  padColor: '#000000',
+  sourceWidth: 0,
+  sourceHeight: 0,
+};
 import {
   DEFAULT_RECOMMENDED_VIDEO_MODELS,
   VIDEO_MODEL_CATALOG,
@@ -179,6 +181,28 @@ type StudioMode = 'image' | 'video';
 
 // 영상 모드 잠정 중단·아카이브 플래그 (향후 재활성화 시 true로 전환)
 export const VIDEO_MODE_ENABLED = false;
+
+const LazyVideoFramingControl = VIDEO_MODE_ENABLED
+  ? React.lazy(() =>
+      import('./components/VideoFramingControl').then((m) => ({
+        default: m.VideoFramingControl,
+      }))
+    )
+  : null;
+const LazyVideoFramingLivePreview = VIDEO_MODE_ENABLED
+  ? React.lazy(() =>
+      import('./components/VideoFramingControl').then((m) => ({
+        default: m.VideoFramingLivePreview,
+      }))
+    )
+  : null;
+const LazyVideoModelRecommendations = VIDEO_MODE_ENABLED
+  ? React.lazy(() =>
+      import('./components/VideoModelRecommendations').then((m) => ({
+        default: m.VideoModelRecommendations,
+      }))
+    )
+  : null;
 
 const ONTOLOGY_ADVICE_STORAGE_KEY = 'lana_ontology_advice_enabled_v1';
 
@@ -696,13 +720,33 @@ const LanaSdLogViewer: React.FC<{
         document.removeEventListener('visibilitychange', onVisibility);
         stop();
       };
-    }, [open, mode, generating, runStatus]);
+    }, [open, mode, generating, runStatus, runId]);
 
     useEffect(() => {
       if (!open) {
         setLastRun(null);
       }
     }, [open]);
+
+    useEffect(() => {
+      if (!open || mode !== 'last' || lastRun !== null) return;
+      const reader = window.rona?.models.readLastSdLog;
+      if (!reader) {
+        setLastRun({ ok: false, exists: false, path: '', content: '' });
+        return;
+      }
+      let cancelled = false;
+      reader()
+        .then((r) => {
+          if (!cancelled) setLastRun(r);
+        })
+        .catch(() => {
+          if (!cancelled) setLastRun({ ok: false, exists: false, path: '', content: '' });
+        });
+      return () => {
+        cancelled = true;
+      };
+    }, [open, mode, lastRun]);
 
     const openLast = useCallback(() => {
       setMode('last');
@@ -732,11 +776,15 @@ const LanaSdLogViewer: React.FC<{
           `VAE=${sVae}ms`,
           ...(sUpscale > 0 ? [`Upscale=${sUpscale}ms`] : []),
         ].join(' ');
+        const pollInfo =
+          s.lastPollHttpStatus !== undefined || s.lastPollError
+            ? `poll=HTTP ${s.lastPollHttpStatus} ${s.lastPollError || ''}`.trim()
+            : 'poll=-';
         out.push(
           `backend=${s.backendKind} ${s.backend}`.trim(),
           `cli=${s.cliArgsSummary}`,
           `alive=${s.alive} exit=${s.exitCode} stage=${s.stage} stageElapsedMs=${s.stageElapsedMs}`,
-          `lastLogAgeMs=${s.lastLogAgeMs} poll=HTTP ${s.lastPollHttpStatus} ${s.lastPollError}`.trim(),
+          `lastLogAgeMs=${s.lastLogAgeMs} ${pollInfo}`.trim(),
           `timing ${timingFields}`
         );
         if (s.fallbackReason) out.push(`fallback=${s.fallbackReason}`);
@@ -973,7 +1021,7 @@ export const App: React.FC = () => {
   const [installingVideoBundleKey, setInstallingVideoBundleKey] = useState<string | null>(null);
   const prevVideoInstalledSetRef = useRef<Set<string>>(new Set());
   const [videoInitImage, setVideoInitImage] = useState('');
-  const [videoFraming, setVideoFraming] = useState<VideoFramingState>(DEFAULT_VIDEO_FRAMING);
+  const [videoFraming, setVideoFraming] = useState<VideoFramingState>(INITIAL_VIDEO_FRAMING);
   const [videoExternalUrl, setVideoExternalUrl] = useState('');
   const [videoExternalModel, setVideoExternalModel] = useState('');
   const [videoCapabilities, setVideoCapabilities] = useState<RonaVideoBackendCapability[]>([]);
@@ -1101,6 +1149,10 @@ export const App: React.FC = () => {
   const activeRunHiresFixRef = useRef<boolean>(false);
   const activeGenStartTsRef = useRef<number>(0);
   const detachedPollTimerRef = useRef<number | null>(null);
+  const detachedPollSeqRef = useRef<number>(0);
+  const isMountedRef = useRef<boolean>(true);
+  const loadStudioSeqRef = useRef<number>(0);
+  const consumedLaunchPayloadRef = useRef<boolean>(false);
   const localGeneratingRef = useRef<boolean>(false);
   const legacyPerModelMigratedRef = useRef<boolean>(false);
   const [batchCount, setBatchCount] = useState<number>(1);
@@ -1606,6 +1658,7 @@ export const App: React.FC = () => {
   );
 
   const stopDetachedGenPoll = useCallback(() => {
+    detachedPollSeqRef.current += 1;
     if (detachedPollTimerRef.current !== null) {
       window.clearInterval(detachedPollTimerRef.current);
       detachedPollTimerRef.current = null;
@@ -1658,16 +1711,19 @@ export const App: React.FC = () => {
       if (candidate.active) {
         applyDetachedProgress(candidate);
         if (detachedPollTimerRef.current !== null) return;
+        const pollSeq = ++detachedPollSeqRef.current;
+        let pollInFlight = false;
         detachedPollTimerRef.current = window.setInterval(() => {
-          if (localGeneratingRef.current) {
+          if (!isMountedRef.current || localGeneratingRef.current || pollSeq !== detachedPollSeqRef.current) {
             stopDetachedGenPoll();
             return;
           }
+          if (pollInFlight) return;
+          pollInFlight = true;
           void window.rona?.images
             .getGenerationState?.()
             .then((latest) => {
-              if (localGeneratingRef.current) {
-                stopDetachedGenPoll();
+              if (!isMountedRef.current || localGeneratingRef.current || pollSeq !== detachedPollSeqRef.current) {
                 return;
               }
               if (!latest || !latest.active) {
@@ -1694,7 +1750,10 @@ export const App: React.FC = () => {
               }
               applyDetachedProgress(latest);
             })
-            .catch(() => undefined);
+            .catch(() => undefined)
+            .finally(() => {
+              pollInFlight = false;
+            });
         }, 500);
         return;
       }
@@ -1722,6 +1781,7 @@ export const App: React.FC = () => {
       ) {
         return;
       }
+      const loadSeq = ++loadStudioSeqRef.current;
       const pickSettled = <T,>(res: PromiseSettledResult<T>, fallback: T): T =>
         res.status === 'fulfilled' ? res.value : fallback;
       try {
@@ -1731,12 +1791,16 @@ export const App: React.FC = () => {
           window.rona.images.getGenerationState?.() ?? Promise.resolve(null),
           window.rona.images.getStudioState(),
         ]);
+        if (!isMountedRef.current || loadSeq !== loadStudioSeqRef.current) return;
         const info = pickSettled(infoRes, null);
         const liveActiveGen = pickSettled(liveActiveGenRes, null);
         const rawSnap = pickSettled(rawSnapRes, null);
 
         if (info?.theme) {
           document.documentElement.classList.toggle('dark', info.theme === 'dark');
+        }
+        if (info?.palette === 'arona' || info?.palette === 'plana') {
+          document.documentElement.dataset.palette = info.palette;
         }
         const detectedDesktop = Boolean(
           info?.isDesktop || rawSnap?.isDesktop || (info?.platform && info.platform !== 'android')
@@ -2051,6 +2115,58 @@ export const App: React.FC = () => {
             savePerModelSettingSet(activeKey, buildPerModelSettingSetFromSnap(mergedSnap));
           }
         }
+        const rawLaunch = info?.launchPayload as
+          | {
+              action?: string;
+              prompt?: string;
+              negativePrompt?: string;
+              seed?: number;
+              initImageDataUrl?: string;
+            }
+          | undefined;
+        if (
+          rawLaunch &&
+          typeof rawLaunch === 'object' &&
+          !consumedLaunchPayloadRef.current &&
+          (rawLaunch.action === 'remix' ||
+            typeof rawLaunch.prompt === 'string' ||
+            typeof rawLaunch.initImageDataUrl === 'string')
+        ) {
+          consumedLaunchPayloadRef.current = true;
+          const nextPrompt =
+            typeof rawLaunch.prompt === 'string'
+              ? rawLaunch.prompt
+              : latestPromptValuesRef.current.prompt;
+          const nextNeg =
+            typeof rawLaunch.negativePrompt === 'string'
+              ? rawLaunch.negativePrompt
+              : latestPromptValuesRef.current.negativePrompt;
+          latestPromptValuesRef.current = {
+            ...latestPromptValuesRef.current,
+            prompt: nextPrompt,
+            negativePrompt: nextNeg,
+          };
+          setPrompt(nextPrompt);
+          setNegativePrompt(nextNeg);
+          setPromptSyncVersion((v) => v + 1);
+          if (typeof rawLaunch.seed === 'number' && Number.isFinite(rawLaunch.seed)) {
+            setSeed(Math.trunc(rawLaunch.seed));
+          }
+          if (typeof rawLaunch.initImageDataUrl === 'string' && rawLaunch.initImageDataUrl.trim()) {
+            setInitImage(rawLaunch.initImageDataUrl);
+          }
+          setTab('generate');
+          void window.rona.images
+            .updateStudioState({
+              prompt: nextPrompt,
+              negativePrompt: nextNeg,
+              ...(typeof rawLaunch.seed === 'number' && Number.isFinite(rawLaunch.seed)
+                ? { seed: Math.trunc(rawLaunch.seed) }
+                : {}),
+            })
+            .catch(() => undefined);
+          setNotice({ kind: 'info', text: '갤러리 이미지의 리믹스 설정을 불러왔습니다.' });
+        }
         const preferredActiveGen =
           liveActiveGen?.active
             ? liveActiveGen
@@ -2069,12 +2185,17 @@ export const App: React.FC = () => {
   );
 
   useEffect(() => {
+    isMountedRef.current = true;
     void loadStudioAll(true);
-    if (!window.rona) return;
-    const unsubTheme = window.rona.ui.onThemeChange((theme) => {
+    if (!window.rona) return () => { isMountedRef.current = false; };
+    const unsubTheme = window.rona.ui.onThemeChange((theme, palette) => {
       document.documentElement.classList.toggle('dark', theme === 'dark');
+      if (palette === 'arona' || palette === 'plana') {
+        document.documentElement.dataset.palette = palette;
+      }
     });
     return () => {
+      isMountedRef.current = false;
       stopDetachedGenPoll();
       unsubTheme?.();
     };
@@ -2270,13 +2391,20 @@ export const App: React.FC = () => {
 
   const handleRestartLocalEngine = useCallback(async () => {
     if (!window.rona || restartingLocalEngine) return;
+    if (typeof window.rona.models.restartLocalServer !== 'function') {
+      setNotice({
+        kind: 'error',
+        text: '호스트 앱에서 로컬 엔진 재시작 기능을 지원하지 않습니다. 앱을 최신 버전으로 업데이트해 주세요.',
+      });
+      return;
+    }
     setRestartingLocalEngine(true);
     try {
-      const res = await window.rona.models.restartLocalServer?.();
-      if (res && !res.ok) {
+      const res = await window.rona.models.restartLocalServer();
+      if (!res?.ok) {
         setNotice({
           kind: 'error',
-          text: res.error || '로컬 엔진을 다시 시작하지 못했습니다.',
+          text: res?.error || '로컬 엔진을 다시 시작하지 못했습니다.',
         });
       } else {
         void window.rona.ui.toast('로컬 엔진을 다시 시작했습니다.').catch(() => undefined);
@@ -3449,6 +3577,7 @@ export const App: React.FC = () => {
   ];
 
   const handleGenerate = async () => {
+    if (localGeneratingRef.current) return;
     if (!window.rona || !latestPromptValuesRef.current.prompt.trim()) return;
     const workState = buildCurrentWorkState();
     persistCurrentModelPromptState({
@@ -4360,14 +4489,17 @@ export const App: React.FC = () => {
         };
         const isFixedResolutionModel = videoModelPreset === 'neodragon';
         if (
+          VIDEO_MODE_ENABLED &&
           !isFixedResolutionModel &&
           next.fitMode === 'match_source' &&
           dims.width > 0 &&
           dims.height > 0
         ) {
-          const matched = computeMatchedVideoDimensions(dims.width, dims.height);
-          setVideoWidth(matched.width);
-          setVideoHeight(matched.height);
+          void import('./components/VideoFramingControl').then((m) => {
+            const matched = m.computeMatchedVideoDimensions(dims.width, dims.height);
+            setVideoWidth(matched.width);
+            setVideoHeight(matched.height);
+          });
         }
         return next;
       });
@@ -4451,7 +4583,7 @@ export const App: React.FC = () => {
         ready: false,
         status: reachable ? 'preparing' : 'not_connected',
         message: reachable
-          ? 'PC 서버는 연결되어 있으나 영상 생성 백엔드가 아직 준비 중입니다.'
+          ? 'PC 서버는 연결되어 있으나 영상 생성 엔진이 아직 준비 중입니다.'
           : 'PC 서버에 연결되어 있지 않습니다. 설정에서 PC 서버를 먼저 연결해 주세요.',
         detectedModels: [],
       };
@@ -4734,8 +4866,9 @@ export const App: React.FC = () => {
           effectiveInitImage = videoInitImage;
           effectiveWidth = 512;
           effectiveHeight = 320;
-        } else {
+        } else if (VIDEO_MODE_ENABLED) {
           setVideoProgress({ phase: '참조 이미지 프레이밍 적용 중…', percent: 4, elapsedMs: Date.now() - startedAt });
+          const { renderFramedInitImage } = await import('./components/VideoFramingControl');
           const framed = await renderFramedInitImage(
             videoInitImage,
             committedWidth,
@@ -5578,7 +5711,7 @@ export const App: React.FC = () => {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 min-w-0">
                   <h1 className="text-base sm:text-lg font-semibold tracking-tight truncate">
-                    Lana <span className="text-[var(--kora-accent)]">Studio</span>
+                    Lana <span className="text-[var(--kora-accent-text)]">Studio</span>
                   </h1>
                   <span className="px-2 py-0.5 rounded-lg text-[12px] font-mono font-medium tabular-nums bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] shrink-0">
                     v{moduleManifest.version}
@@ -6177,16 +6310,18 @@ export const App: React.FC = () => {
                                 videoFraming.sourceHeight
                               )
                             : { width: videoWidth, height: videoHeight };
-                        return (
-                          <VideoFramingLivePreview
-                            imageDataUrl={videoInitImage}
-                            outputWidth={previewDims.width}
-                            outputHeight={previewDims.height}
-                            framing={videoFraming}
-                            reverseCropAuto={isNeo}
-                            onChangeFraming={setVideoFraming}
-                          />
-                        );
+                        return LazyVideoFramingLivePreview ? (
+                          <React.Suspense fallback={null}>
+                            <LazyVideoFramingLivePreview
+                              imageDataUrl={videoInitImage}
+                              outputWidth={previewDims.width}
+                              outputHeight={previewDims.height}
+                              framing={videoFraming}
+                              reverseCropAuto={isNeo}
+                              onChangeFraming={setVideoFraming}
+                            />
+                          </React.Suspense>
+                        ) : null;
                       })()}
                       {videoSubmitting && (
                         <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
@@ -7164,28 +7299,30 @@ export const App: React.FC = () => {
                         </div>
                       )}
 
-                      {shouldShowVideoRecommendations && (
+                      {shouldShowVideoRecommendations && LazyVideoModelRecommendations && (
                         <div ref={videoDownloadListRef}>
-                          <VideoModelRecommendations
-                            models={
-                              inlineDownloadModelKey && inlineTargetDownloadModels.length > 0
-                                ? inlineTargetDownloadModels
-                                : videoRecommendedModels
-                            }
-                            headingOverride={
-                              inlineDownloadModelKey && selectedVideoModelOption
-                                ? `${selectedVideoModelOption.label} 다운로드`
-                                : undefined
-                            }
-                            execMode={videoExecMode}
-                            capability={activeVideoCapability}
-                            specWarningEnabled={videoSpecWarningEnabled}
-                            installingModelKey={installingVideoBundleKey}
-                            onFindInModelHub={handleFindVideoModelInHub}
-                            onInstallBundle={(item) =>
-                              void handleInstallVideoModelBundle(item.modelKey)
-                            }
-                          />
+                          <React.Suspense fallback={null}>
+                            <LazyVideoModelRecommendations
+                              models={
+                                inlineDownloadModelKey && inlineTargetDownloadModels.length > 0
+                                  ? inlineTargetDownloadModels
+                                  : videoRecommendedModels
+                              }
+                              headingOverride={
+                                inlineDownloadModelKey && selectedVideoModelOption
+                                  ? `${selectedVideoModelOption.label} 다운로드`
+                                  : undefined
+                              }
+                              execMode={videoExecMode}
+                              capability={activeVideoCapability}
+                              specWarningEnabled={videoSpecWarningEnabled}
+                              installingModelKey={installingVideoBundleKey}
+                              onFindInModelHub={handleFindVideoModelInHub}
+                              onInstallBundle={(item) =>
+                                void handleInstallVideoModelBundle(item.modelKey)
+                              }
+                            />
+                          </React.Suspense>
                         </div>
                       )}
 
@@ -7260,37 +7397,39 @@ export const App: React.FC = () => {
                                 videoFraming.sourceHeight
                               )
                             : { width: videoWidth, height: videoHeight };
-                        return (
-                          <VideoFramingControl
-                            imageDataUrl={videoInitImage}
-                            outputWidth={effectiveOutDims.width}
-                            outputHeight={effectiveOutDims.height}
-                            internalWidth={isNeo ? 512 : undefined}
-                            internalHeight={isNeo ? 320 : undefined}
-                            reverseCropAuto={reverseCropAuto}
-                            framing={videoFraming}
-                            onPickFromGallery={() => void handlePickVideoReferenceImage()}
-                            onSelectImageDataUrl={applyVideoReferenceImage}
-                            onClearImage={() => {
-                              setVideoInitImage('');
-                              setVideoResult(null);
-                              setVideoFraming(DEFAULT_VIDEO_FRAMING);
-                            }}
-                            onChangeFraming={setVideoFraming}
-                            onApplyMatchedDimensions={(dims) => {
-                              if (!selectedVideoVerifiedPreset.fixedResolution) {
-                                setVideoWidth(dims.width);
-                                setVideoHeight(dims.height);
+                        return LazyVideoFramingControl ? (
+                          <React.Suspense fallback={null}>
+                            <LazyVideoFramingControl
+                              imageDataUrl={videoInitImage}
+                              outputWidth={effectiveOutDims.width}
+                              outputHeight={effectiveOutDims.height}
+                              internalWidth={isNeo ? 512 : undefined}
+                              internalHeight={isNeo ? 320 : undefined}
+                              reverseCropAuto={reverseCropAuto}
+                              framing={videoFraming}
+                              onPickFromGallery={() => void handlePickVideoReferenceImage()}
+                              onSelectImageDataUrl={applyVideoReferenceImage}
+                              onClearImage={() => {
+                                setVideoInitImage('');
+                                setVideoResult(null);
+                                setVideoFraming(INITIAL_VIDEO_FRAMING);
+                              }}
+                              onChangeFraming={setVideoFraming}
+                              onApplyMatchedDimensions={(dims) => {
+                                if (!selectedVideoVerifiedPreset.fixedResolution) {
+                                  setVideoWidth(dims.width);
+                                  setVideoHeight(dims.height);
+                                }
+                              }}
+                              onError={(msg) =>
+                                setVideoStatusNotice({
+                                  tone: 'warning',
+                                  text: msg,
+                                })
                               }
-                            }}
-                            onError={(msg) =>
-                              setVideoStatusNotice({
-                                tone: 'warning',
-                                text: msg,
-                              })
-                            }
-                          />
-                        );
+                            />
+                          </React.Suspense>
+                        ) : null;
                       })()}
                     </div>
                   </section>
@@ -8460,7 +8599,7 @@ export const App: React.FC = () => {
           <section className={`${cardSurfaceCls} p-5 space-y-4 shadow-sm`}>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <div className="min-w-0">
-                <h2 className="text-sm font-bold">이미지 백엔드 · 가속 설정</h2>
+                <h2 className="text-sm font-bold">이미지 엔진 · 가속 설정</h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   {serverIntegrationEnabled
                     ? '기기 보관함과 PC 서버 모델을 관리하고 엔진 세부 설정을 조정합니다.'
@@ -8474,14 +8613,14 @@ export const App: React.FC = () => {
                     void window.rona?.images.testBackend().then((res) =>
                       setNotice({
                         kind: res.ok ? 'info' : 'error',
-                        text: res.message || (res.ok ? '백엔드 연결 정상' : '연결 실패'),
+                        text: res.message || (res.ok ? '엔진 연결 정상' : '연결 실패'),
                       })
                     )
                   }
                   className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
                 >
                   <RefreshCw className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
-                  <span>백엔드 점검</span>
+                  <span>엔진 점검</span>
                 </button>
                 <button
                   type="button"
@@ -8653,7 +8792,7 @@ export const App: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200 dark:border-white/10 text-xs">
               <div className="space-y-1">
-                <label className="font-semibold block">네이티브 가속 백엔드</label>
+                <label className="font-semibold block">네이티브 가속 엔진</label>
                 {showCudaBackendUi ? (
                   <select
                     value={

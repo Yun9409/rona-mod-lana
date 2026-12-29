@@ -168,7 +168,7 @@ export const VIDEO_MODEL_CATALOG: Record<RonaVideoExecutionMode, ReadonlyArray<V
       label: 'Wan 2.2 5B',
       shortSubLabel: 'TI2V · 로컬 권장',
       requirementGuide:
-        '모바일 로컬 권장 시작점입니다. 본체 GGUF, Wan 2.2 VAE, UMT5 인코더 3종이 함께 설치되면 기본값으로 바로 생성할 수 있습니다.',
+        '모바일 로컬 권장 시작점입니다. 기본 모델 GGUF, Wan 2.2 VAE, UMT5 인코더 3종이 함께 설치되면 기본값으로 바로 생성할 수 있습니다.',
       isHighSpecWarning: false,
       defaultHubQuery: 'Wan2.2-TI2V-5B-GGUF',
     },
@@ -297,11 +297,11 @@ export const DEFAULT_RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommende
     envBadge: '폰 로컬 1순위',
     envTier: 'mobile_local',
     isGguf: true,
-    approxSizeLabel: '약 8.0GB · 본체+VAE+UMT5',
+    approxSizeLabel: '약 8.0GB · 기본 모델+VAE+UMT5',
     summary:
       '텍스트와 이미지 기반 영상 생성을 모두 지원하는 5B GGUF 묶음으로 모바일 로컬 시작에 적합합니다.',
     specCaution:
-      '본체 GGUF, Wan 2.2 VAE, UMT5 인코더가 함께 설치되어야 정상 동작합니다.',
+      '기본 모델 GGUF, Wan 2.2 VAE, UMT5 인코더가 함께 설치되어야 정상 동작합니다.',
     directBundleDownloadable: true,
     defaultPreset: VIDEO_MODEL_VERIFIED_PRESETS.wan22_5b,
   },
@@ -333,7 +333,7 @@ export const DEFAULT_RECOMMENDED_VIDEO_MODELS: ReadonlyArray<RonaVideoRecommende
     envBadge: 'PC 서버·고사양',
     envTier: 'pc_high_spec',
     isGguf: true,
-    approxSizeLabel: '약 12.6GB+ · 본체+VAE+UMT5',
+    approxSizeLabel: '약 12.6GB+ · 기본 모델+VAE+UMT5',
     summary: '고화질 이미지 기반 영상 생성용 14B MoE 모델입니다.',
     specCaution:
       '대용량 고사양 모델로 폰 단독 실행 시 메모리 부족 위험이 커 PC 서버 사용을 권장합니다.',

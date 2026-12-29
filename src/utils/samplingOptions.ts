@@ -87,7 +87,7 @@ function appendPreservedOption(options: SamplingOption[], currentValue?: string)
     ...options,
     {
       value: clean,
-      label: `${clean} · 외부 백엔드 값`,
+      label: `${clean} · 외부 엔진 값`,
       shortLabel: clean,
       sdcppNative: false,
       remoteSupported: false,

@@ -317,7 +317,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
             <label className="text-[12px] font-semibold text-slate-600 dark:text-slate-300 block">
               프롬프트 접두사
             </label>
-            <span className="text-[12px] text-slate-400 dark:text-slate-500">
+            <span className="text-[12px] text-[var(--kora-text-muted)]">
               선택한 칩이 프롬프트 앞에 자동 결합됩니다
             </span>
           </div>
@@ -483,6 +483,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                 value={prefixPresetDraftLabel}
                 onChange={(e) => setPrefixPresetDraftLabel(e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                   if (e.key === 'Enter') {
                     e.preventDefault();
                     handleSavePrefixPreset();
@@ -494,7 +495,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
               <button
                 type="button"
                 onClick={handleSavePrefixPreset}
-                className="h-8 px-3 rounded-lg bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-semibold shrink-0"
+                className="h-8 px-3 rounded-lg bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-xs font-semibold shrink-0"
               >
                 저장
               </button>

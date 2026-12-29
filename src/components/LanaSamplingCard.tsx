@@ -611,7 +611,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                   ))}
                 </select>
               </div>
-              <div className="grid grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                 {ATTN_OPTIONS.map((opt) => {
                   const selected = currentMode === opt.value;
                   return (
@@ -652,7 +652,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
           </button>
           {initImage && (
             <div className="flex items-center gap-2">
-              <span className="text-[12px] text-slate-500 dark:text-slate-400">Denoise {denoise}</span>
+              <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">Denoise {Number(denoise).toFixed(2)}</span>
               <input
                 type="range"
                 min={0.1}

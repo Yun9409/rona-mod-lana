@@ -332,9 +332,13 @@ export const VideoFramingLivePreview: React.FC<VideoFramingPreviewProps> = ({
           onPointerCancel={handlePointerEnd}
           style={{
             aspectRatio: `${safeW} / ${safeH}`,
+            width: safeH > safeW ? 'auto' : '100%',
+            height: safeH > safeW ? '300px' : 'auto',
+            maxWidth: '100%',
+            maxHeight: '300px',
             backgroundColor: isPad ? framing.padColor : '#0F1117',
           }}
-          className={`relative w-full max-h-[300px] mx-auto rounded-lg overflow-hidden border border-[#29B6F6]/45 dark:border-[#F472B6]/45 select-none ${
+          className={`relative mx-auto rounded-lg overflow-hidden border border-[var(--kora-accent)]/45 select-none ${
             isCrop ? (dragging ? 'cursor-grabbing touch-none' : 'cursor-grab touch-none') : ''
           }`}
         >
@@ -655,6 +659,11 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                 step={0.05}
                 value={framing.zoom}
                 aria-label="확대 배율"
+                style={
+                  {
+                    '--lana-slider-progress': `${Math.round(((clamp(framing.zoom, 1, 3) - 1) / 2) * 100)}%`,
+                  } as React.CSSProperties
+                }
                 onChange={(e) =>
                   onChangeFraming({ ...framing, zoom: Number(e.target.value) })
                 }
@@ -673,6 +682,11 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                     step={0.02}
                     value={framing.panX}
                     aria-label="좌우 이동"
+                    style={
+                      {
+                        '--lana-slider-progress': `${Math.round(((clamp(framing.panX, -1, 1) + 1) / 2) * 100)}%`,
+                      } as React.CSSProperties
+                    }
                     onChange={(e) =>
                       onChangeFraming({ ...framing, panX: Number(e.target.value) })
                     }
@@ -691,6 +705,11 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                     step={0.02}
                     value={framing.panY}
                     aria-label="상하 이동"
+                    style={
+                      {
+                        '--lana-slider-progress': `${Math.round(((clamp(framing.panY, -1, 1) + 1) / 2) * 100)}%`,
+                      } as React.CSSProperties
+                    }
                     onChange={(e) =>
                       onChangeFraming({ ...framing, panY: Number(e.target.value) })
                     }
