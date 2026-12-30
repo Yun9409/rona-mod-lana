@@ -1150,6 +1150,7 @@ export const App: React.FC = () => {
   const activeRunHiresFixRef = useRef<boolean>(false);
   const activeGenStartTsRef = useRef<number>(0);
   const detachedPollTimerRef = useRef<number | null>(null);
+  const detachedPollCleanupRef = useRef<(() => void) | null>(null);
   const detachedPollSeqRef = useRef<number>(0);
   const isMountedRef = useRef<boolean>(true);
   const loadStudioSeqRef = useRef<number>(0);
@@ -1660,6 +1661,11 @@ export const App: React.FC = () => {
 
   const stopDetachedGenPoll = useCallback(() => {
     detachedPollSeqRef.current += 1;
+    if (detachedPollCleanupRef.current) {
+      const cleanup = detachedPollCleanupRef.current;
+      detachedPollCleanupRef.current = null;
+      cleanup();
+    }
     if (detachedPollTimerRef.current !== null) {
       window.clearInterval(detachedPollTimerRef.current);
       detachedPollTimerRef.current = null;
@@ -1711,14 +1717,15 @@ export const App: React.FC = () => {
       if (!candidate) return;
       if (candidate.active) {
         applyDetachedProgress(candidate);
-        if (detachedPollTimerRef.current !== null) return;
+        if (detachedPollTimerRef.current !== null || detachedPollCleanupRef.current !== null) return;
         const pollSeq = ++detachedPollSeqRef.current;
         let pollInFlight = false;
-        detachedPollTimerRef.current = window.setInterval(() => {
+        const poll = () => {
           if (!isMountedRef.current || localGeneratingRef.current || pollSeq !== detachedPollSeqRef.current) {
             stopDetachedGenPoll();
             return;
           }
+          if (document.visibilityState === 'hidden') return;
           if (pollInFlight) return;
           pollInFlight = true;
           void window.rona?.images
@@ -1755,7 +1762,34 @@ export const App: React.FC = () => {
             .finally(() => {
               pollInFlight = false;
             });
-        }, 500);
+        };
+        const stop = () => {
+          if (detachedPollTimerRef.current !== null) {
+            window.clearInterval(detachedPollTimerRef.current);
+            detachedPollTimerRef.current = null;
+          }
+        };
+        const start = (runImmediately = false) => {
+          if (!isMountedRef.current || localGeneratingRef.current || pollSeq !== detachedPollSeqRef.current) {
+            stopDetachedGenPoll();
+            return;
+          }
+          if (document.visibilityState === 'hidden') return;
+          if (runImmediately) poll();
+          if (detachedPollTimerRef.current === null && pollSeq === detachedPollSeqRef.current) {
+            detachedPollTimerRef.current = window.setInterval(poll, 1200);
+          }
+        };
+        const onVisibility = () => {
+          if (document.visibilityState === 'hidden') stop();
+          else start(true);
+        };
+        detachedPollCleanupRef.current = () => {
+          document.removeEventListener('visibilitychange', onVisibility);
+          stop();
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        start(false);
         return;
       }
       if (
@@ -4306,8 +4340,11 @@ export const App: React.FC = () => {
       return;
     }
     let cancelled = false;
+    let pollInFlight = false;
     const poll = async () => {
-      if (cancelled || !window.rona?.models?.getSdConvertStatus) return;
+      if (cancelled || pollInFlight || !window.rona?.models?.getSdConvertStatus) return;
+      if (document.visibilityState === 'hidden') return;
+      pollInFlight = true;
       try {
         const res = await window.rona.models.getSdConvertStatus({ jobId: pcConvertJob.id });
         if (cancelled || !res?.ok) return;
@@ -4358,14 +4395,36 @@ export const App: React.FC = () => {
         }
       } catch {
         // Ignore transient poll errors
+      } finally {
+        pollInFlight = false;
       }
     };
-    const timer = window.setInterval(() => {
-      void poll();
-    }, 550);
+    let timer: number | null = null;
+    const stop = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const start = (runImmediately = false) => {
+      if (cancelled || document.visibilityState === 'hidden') return;
+      if (runImmediately) void poll();
+      if (timer === null) {
+        timer = window.setInterval(() => {
+          void poll();
+        }, 1200);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else start(true);
+    };
+    start(false);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       cancelled = true;
-      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      stop();
     };
   }, [handleSelectServerSdModel, pcConvertJob, refreshServerCatalog]);
 
