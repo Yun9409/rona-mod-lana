@@ -322,6 +322,7 @@ export interface RonaImageGenerateRequest {
   vaeTileSize?: number;
   promptPrefixId?: string;
   promptPrefixText?: string;
+  promptNegativePrefixText?: string;
   promptSuffixText?: string;
   loras?: RonaLoraInput[];
   initImageDataUrl?: string;
@@ -660,8 +661,9 @@ export interface RonaSdStudioSnapshot {
   prompt?: string;
   promptPrefixId?: string;
   promptPrefixText?: string;
+  promptNegativePrefixText?: string;
   promptSuffixText?: string;
-  promptPrefixPresets?: Array<{ id: string; label: string; prefix: string }>;
+  promptPrefixPresets?: Array<{ id: string; label: string; prefix: string; negativePrefix?: string }>;
   width: number;
   height: number;
   steps: number;
@@ -1571,6 +1573,8 @@ export type RonaVoiceSttProvider =
 
 export type RonaVoiceTtsProvider =
   | 'auto_korean_best'
+  | 'pc_voxcpm2_tts'
+  | 'ondevice_voxcpm2_tts'
   | 'pc_qwen3_tts_clone'
   | 'ondevice_qwen3_tts_clone'
   | 'pc_zonos3_clone'
@@ -1714,6 +1718,7 @@ export interface RonaAndroidQwen3TtsStatus {
   available: boolean;
   binaryReady: boolean;
   modelsDir?: string;
+  voxcpm2Installed?: boolean;
   baseInstalled: boolean;
   base06bInstalled?: boolean;
   base17bInstalled?: boolean;
@@ -2827,7 +2832,11 @@ export interface RonaSdk {
       description: string;
       text: string;
       speed?: number;
+      pitch?: number;
       language?: string;
+      preferDevice?: boolean;
+      provider?: string;
+      modelId?: string;
     }) => Promise<{
       ok: boolean;
       audioBase64?: string;

@@ -63,10 +63,10 @@ describe('Batch 22: Lana Studio native-feel CSS polish & v1.1.51+ scroll safety'
     }
   });
 
-  it('3) Keeps package.json and manifest.json version synced (>= 1.1.51, current 1.1.54)', () => {
+  it('3) Keeps package.json and manifest.json version synced (>= 1.1.51, current 1.1.55)', () => {
     const pkg = JSON.parse(readNorm('package.json'));
     const manifest = JSON.parse(readNorm('manifest.json'));
-    assert.equal(pkg.version, '1.1.54');
-    assert.equal(manifest.version, '1.1.54');
+    assert.equal(pkg.version, '1.1.55');
+    assert.equal(manifest.version, '1.1.55');
   });
 });

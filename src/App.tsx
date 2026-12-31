@@ -1,4 +1,4 @@
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BellOff,
@@ -152,19 +152,22 @@ import {
   getSchedulerOptionsForBackend,
 } from './utils/samplingOptions';
 import {
-  DEFAULT_LANA_PREFIX_PRESETS,
   LANA_LAST_PREFIX_KEY,
+  LANA_LEGACY_PRESETS_MIGRATED_KEY,
   LANA_PER_MODEL_PROMPTS_KEY,
   LANA_PREFIX_PRESETS_KEY,
   loadLastPrefixState,
+  loadLegacyPresetsMigratedFlag,
   loadLocalPerModelPrompts,
   loadLocalPrefixPresets,
   mergePerModelPromptMaps,
   mergePrefixPresets,
+  migrateLegacyPresetsToPrefixPresets,
   resolveModelPromptKey,
   resolveModelSwitchTargetState,
   resolveRestoredModelPromptState,
   saveLastPrefixState,
+  saveLegacyPresetsMigratedFlag,
   saveLocalPerModelPrompts,
   saveLocalPrefixPresets,
   upsertModelPromptState,
@@ -182,10 +185,6 @@ import {
 import aronaRibbonIcon from './assets/lana-ribbon-arona.png';
 import planaRibbonIcon from './assets/lana-ribbon-plana.png';
 import moduleManifest from '../manifest.json';
-
-const LazyLanaPromptPresetsCard = React.lazy(
-  () => import('./components/LanaPromptPresetsCard')
-);
 
 type StudioTab = 'generate' | 'presets_lora' | 'engine';
 type StudioMode = 'image' | 'video';
@@ -224,39 +223,6 @@ const VIDEO_ASPECT_PRESETS = [
   { id: '4:3', label: '4:3', width: 768, height: 576 },
   { id: '3:4', label: '3:4', width: 576, height: 768 },
 ] as const;
-
-interface PromptPreset {
-  id: string;
-  name: string;
-  prefix: string;
-  suffix?: string;
-  negative: string;
-  builtin?: boolean;
-}
-
-const DEFAULT_PRESETS: PromptPreset[] = [
-  {
-    id: 'illustrious-hq',
-    name: '애니 고화질 · Illustrious',
-    prefix: 'masterpiece, best quality, newest, absurdres, highres, very aesthetic',
-    negative: 'lowres, bad anatomy, bad hands, text, error, worst quality, low quality, jpeg artifacts, blurry',
-    builtin: true,
-  },
-  {
-    id: 'cinematic-light',
-    name: '시네마틱 라이팅',
-    prefix: 'masterpiece, best quality, cinematic lighting, volumetric lighting, detailed background, depth of field',
-    negative: 'lowres, worst quality, low quality, flat lighting, watermark, signature',
-    builtin: true,
-  },
-  {
-    id: 'clean-portrait',
-    name: '선명한 캐릭터 포트레이트',
-    prefix: 'masterpiece, best quality, solo, upper body, expressive eyes, intricate details',
-    negative: 'lowres, bad hands, extra digits, deformed, blurry',
-    builtin: true,
-  },
-];
 
 const LANA_MIN_DIM = 64;
 const LANA_MAX_DIM = 4096;
@@ -305,6 +271,7 @@ interface LanaPerModelSettingSet {
   prompt?: string;
   promptPrefixId: string;
   promptPrefixText: string;
+  promptNegativePrefixText?: string;
   activeLoras: RonaLoraInput[];
   width: number;
   height: number;
@@ -395,6 +362,8 @@ function normalizeHostWorkStateToLanaSet(
     prompt: typeof raw.prompt === 'string' ? raw.prompt : fallbackSnap.prompt || '',
     promptPrefixId: typeof raw.promptPrefixId === 'string' ? raw.promptPrefixId : '',
     promptPrefixText: typeof raw.promptPrefixText === 'string' ? raw.promptPrefixText : '',
+    promptNegativePrefixText:
+      typeof raw.promptNegativePrefixText === 'string' ? raw.promptNegativePrefixText : '',
     activeLoras,
     width:
       typeof raw.width === 'number' && Number.isFinite(raw.width)
@@ -444,6 +413,8 @@ function buildPerModelSettingSetFromSnap(snap: RonaSdStudioSnapshot): LanaPerMod
     prompt: typeof snap.prompt === 'string' ? snap.prompt : '',
     promptPrefixId: typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '',
     promptPrefixText: typeof snap.promptPrefixText === 'string' ? snap.promptPrefixText : '',
+    promptNegativePrefixText:
+      typeof snap.promptNegativePrefixText === 'string' ? snap.promptNegativePrefixText : '',
     activeLoras: Array.isArray(snap.activeLoras)
       ? snap.activeLoras.map((l) => ({ ...l }))
       : [],
@@ -1091,14 +1062,11 @@ export const App: React.FC = () => {
   );
   const [promptPrefixId, setPromptPrefixId] = useState<string>('');
   const [promptPrefixText, setPromptPrefixText] = useState<string>('');
-  const [promptSuffixText, setPromptSuffixText] = useState<string>('');
-  const promptSuffixRef = useRef<string>('');
-  promptSuffixRef.current = promptSuffixText;
+  const [promptNegativePrefixText, setPromptNegativePrefixText] = useState<string>('');
   const [promptSyncVersion, setPromptSyncVersion] = useState(0);
-  const [prefixPresets, setPrefixPresets] = useState<LanaPrefixPreset[]>(() => {
-    const local = loadLocalPrefixPresets();
-    return local.length > 0 ? local : DEFAULT_LANA_PREFIX_PRESETS.map((p) => ({ ...p }));
-  });
+  const [prefixPresets, setPrefixPresets] = useState<LanaPrefixPreset[]>(() =>
+    loadLocalPrefixPresets()
+  );
   const [width, setWidth] = useState(832);
   const [height, setHeight] = useState(1216);
   const [aspectRatio, setAspectRatio] = useState<AspectRatioPresetId>(() =>
@@ -1130,8 +1098,7 @@ export const App: React.FC = () => {
   const [initImage, setInitImage] = useState<string>('');
   const [denoise, setDenoise] = useState(0.65);
 
-  // Presets & LoRA
-  const [presets, setPresets] = useState<PromptPreset[]>(DEFAULT_PRESETS);
+  // LoRA
   const [loraPickerOpen, setLoraPickerOpen] = useState(false);
   const [newLoraInput, setNewLoraInput] = useState('');
   const [newLoraWeightInput, setNewLoraWeightInput] = useState('1.0');
@@ -1232,6 +1199,7 @@ export const App: React.FC = () => {
     setNegativePrompt(live.negativePrompt);
     setPromptPrefixId(live.promptPrefixId);
     setPromptPrefixText(live.promptPrefixText);
+    setPromptNegativePrefixText(live.promptNegativePrefixText);
     setTab((prev) => {
       if (prev !== next) {
         const stack = lanaTabHistoryRef.current;
@@ -1319,6 +1287,7 @@ export const App: React.FC = () => {
     negativePrompt,
     promptPrefixId,
     promptPrefixText,
+    promptNegativePrefixText,
   });
 
   const persistCurrentModelPromptState = useCallback(
@@ -1328,6 +1297,7 @@ export const App: React.FC = () => {
         negativePrompt: string;
         promptPrefixId: string;
         promptPrefixText: string;
+        promptNegativePrefixText: string;
       }>,
       explicitModelKey?: string
     ) => {
@@ -1357,6 +1327,7 @@ export const App: React.FC = () => {
           negativePrompt: merged.negativePrompt,
           promptPrefixId: merged.promptPrefixId,
           promptPrefixText: merged.promptPrefixText,
+          promptNegativePrefixText: merged.promptNegativePrefixText,
           updatedAt: new Date(now).toISOString(),
         };
         perModelSettingsRef.current = {
@@ -1376,6 +1347,7 @@ export const App: React.FC = () => {
         modelKey,
         promptPrefixId: merged.promptPrefixId,
         promptPrefixText: merged.promptPrefixText,
+        promptNegativePrefixText: merged.promptNegativePrefixText,
         updatedAt: now,
       };
       saveLastPrefixState(lastPrefix);
@@ -1420,7 +1392,8 @@ export const App: React.FC = () => {
       if (
         typeof setVal.prompt === 'string' ||
         typeof setVal.negativePrompt === 'string' ||
-        typeof setVal.promptPrefixText === 'string'
+        typeof setVal.promptPrefixText === 'string' ||
+        typeof setVal.promptNegativePrefixText === 'string'
       ) {
         const nextPromptsMap = upsertModelPromptState(perModelPromptsRef.current, cleanKey, {
           prompt:
@@ -1430,6 +1403,7 @@ export const App: React.FC = () => {
           negativePrompt: setVal.negativePrompt ?? '',
           promptPrefixId: setVal.promptPrefixId ?? '',
           promptPrefixText: setVal.promptPrefixText ?? '',
+          promptNegativePrefixText: setVal.promptNegativePrefixText ?? '',
         });
         perModelPromptsRef.current = nextPromptsMap;
         saveLocalPerModelPrompts(nextPromptsMap);
@@ -1505,7 +1479,8 @@ export const App: React.FC = () => {
       typeof snap.prompt === 'string' ? snap.prompt : latestPromptValuesRef.current.prompt;
     const nextPrefixId = typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '';
     const nextPrefixText = typeof snap.promptPrefixText === 'string' ? snap.promptPrefixText : '';
-    const nextSuffixText = typeof snap.promptSuffixText === 'string' ? snap.promptSuffixText : '';
+    const nextNegPrefixText =
+      typeof snap.promptNegativePrefixText === 'string' ? snap.promptNegativePrefixText : '';
     const nextNeg =
       typeof snap.negativePrompt === 'string'
         ? snap.negativePrompt
@@ -1515,12 +1490,12 @@ export const App: React.FC = () => {
       negativePrompt: nextNeg,
       promptPrefixId: nextPrefixId,
       promptPrefixText: nextPrefixText,
+      promptNegativePrefixText: nextNegPrefixText,
     };
     setPrompt(nextPrompt);
     setPromptPrefixId(nextPrefixId);
     setPromptPrefixText(nextPrefixText);
-    promptSuffixRef.current = nextSuffixText;
-    setPromptSuffixText(nextSuffixText);
+    setPromptNegativePrefixText(nextNegPrefixText);
     setNegativePrompt(nextNeg);
     setPromptSyncVersion((v) => v + 1);
     if (typeof snap.denoisingStrength === 'number' && Number.isFinite(snap.denoisingStrength)) {
@@ -1550,20 +1525,24 @@ export const App: React.FC = () => {
     }, 250);
   }, []);
 
-  const schedulePrefixHostSave = useCallback((nextPrefixId: string, nextPrefixText: string) => {
-    if (prefixSaveTimerRef.current !== null) {
-      window.clearTimeout(prefixSaveTimerRef.current);
-    }
-    prefixSaveTimerRef.current = window.setTimeout(() => {
-      prefixSaveTimerRef.current = null;
-      void window.rona?.images
-        .updateStudioState({
-          promptPrefixId: nextPrefixId,
-          promptPrefixText: nextPrefixText,
-        })
-        .catch(() => undefined);
-    }, 250);
-  }, []);
+  const schedulePrefixHostSave = useCallback(
+    (nextPrefixId: string, nextPrefixText: string, nextNegativePrefixText: string) => {
+      if (prefixSaveTimerRef.current !== null) {
+        window.clearTimeout(prefixSaveTimerRef.current);
+      }
+      prefixSaveTimerRef.current = window.setTimeout(() => {
+        prefixSaveTimerRef.current = null;
+        void window.rona?.images
+          .updateStudioState({
+            promptPrefixId: nextPrefixId,
+            promptPrefixText: nextPrefixText,
+            promptNegativePrefixText: nextNegativePrefixText,
+          })
+          .catch(() => undefined);
+      }, 250);
+    },
+    []
+  );
 
   const schedulePersistModelPromptState = useCallback(() => {
     if (persistPromptTimerRef.current !== null) {
@@ -1885,6 +1864,7 @@ export const App: React.FC = () => {
           stRes,
           bksRes,
           savedPresetsRes,
+          savedLegacyMigratedRes,
           savedDraftRes,
           savedLoraExtRes,
           savedPerModelMapRes,
@@ -1898,7 +1878,8 @@ export const App: React.FC = () => {
         ] = await Promise.allSettled([
           window.rona.models.getStatus(),
           window.rona.images.listBackends(),
-          window.rona.storage.get<PromptPreset[]>('lana_presets_v1'),
+          window.rona.storage.get<Array<Record<string, unknown>>>('lana_presets_v1'),
+          window.rona.storage.get<boolean>(LANA_LEGACY_PRESETS_MIGRATED_KEY),
           window.rona.storage.get<{ prompt?: string; negativePrompt?: string }>('lana_draft_v1'),
           window.rona.storage.get<Record<string, RonaLoraMetadataEntry>>(LORA_EXT_META_STORAGE_KEY),
           window.rona.storage.get<Record<string, LanaPerModelSettingSet>>(PER_MODEL_SETTINGS_STORAGE_KEY),
@@ -1917,6 +1898,7 @@ export const App: React.FC = () => {
         const st = pickSettled(stRes, null);
         const bks = pickSettled(bksRes, null);
         const savedPresets = pickSettled(savedPresetsRes, null);
+        const savedLegacyMigrated = pickSettled(savedLegacyMigratedRes, null);
         const savedDraft = pickSettled(savedDraftRes, null);
         const savedLoraExt = pickSettled(savedLoraExtRes, null);
         const savedPerModelMap = pickSettled(savedPerModelMapRes, null);
@@ -2097,10 +2079,27 @@ export const App: React.FC = () => {
             .catch(() => undefined);
         }
         // 기존 호스트 설정(imgPromptPrefixPresets)과 Lana 저장소 프리픽스 프리셋을 손실 없이 병합 복원합니다.
-        const mergedPrefixPresets = mergePrefixPresets(
+        let mergedPrefixPresets = mergePrefixPresets(
           snap?.promptPrefixPresets,
           savedPrefixPresets || loadLocalPrefixPresets()
         );
+        // 기존 사용자가 lana_presets_v1에 저장해 둔 커스텀(builtin !== true) 프리셋 1회 무손실 마이그레이션
+        if (savedLegacyMigrated !== true && !loadLegacyPresetsMigratedFlag()) {
+          const migrated = migrateLegacyPresetsToPrefixPresets(savedPresets, mergedPrefixPresets);
+          if (migrated.migratedCount > 0) {
+            mergedPrefixPresets = migrated.nextPresets;
+            void window.rona.storage
+              .set(LANA_PREFIX_PRESETS_KEY, mergedPrefixPresets)
+              .catch(() => undefined);
+            void window.rona.images
+              .updateStudioState({ promptPrefixPresets: mergedPrefixPresets })
+              .catch(() => undefined);
+          }
+          saveLegacyPresetsMigratedFlag();
+          void window.rona.storage
+            .set(LANA_LEGACY_PRESETS_MIGRATED_KEY, true)
+            .catch(() => undefined);
+        }
         setPrefixPresets(mergedPrefixPresets);
         saveLocalPrefixPresets(mergedPrefixPresets);
 
@@ -2115,10 +2114,6 @@ export const App: React.FC = () => {
         perModelPromptsRef.current = mergedPromptsMap;
         saveLocalPerModelPrompts(mergedPromptsMap);
 
-        if (Array.isArray(savedPresets) && savedPresets.length > 0) {
-          const customOnly = savedPresets.filter((p) => !p.builtin);
-          setPresets([...DEFAULT_PRESETS, ...customOnly]);
-        }
         if (hydrateInputs && snap) {
           const activeKey = resolveActiveModelSettingsKey(snap);
           const storedForActive = activeKey ? perModelSettingsRef.current[activeKey] : undefined;
@@ -2146,6 +2141,7 @@ export const App: React.FC = () => {
             negativePrompt: restoredPrompts.negativePrompt,
             promptPrefixId: restoredPrompts.promptPrefixId,
             promptPrefixText: restoredPrompts.promptPrefixText,
+            promptNegativePrefixText: restoredPrompts.promptNegativePrefixText,
           };
           setStudio(mergedSnap);
           hydrateStudioInputs(mergedSnap);
@@ -2154,13 +2150,15 @@ export const App: React.FC = () => {
             negativePrompt: restoredPrompts.negativePrompt,
             promptPrefixId: restoredPrompts.promptPrefixId,
             promptPrefixText: restoredPrompts.promptPrefixText,
+            promptNegativePrefixText: restoredPrompts.promptNegativePrefixText,
           };
           // 복원된 프롬프트·접두사가 호스트 스냅샷과 다르면 호스트 설정에도 즉시 동기화해 재진입 시 초기화 방지
           if (
             restoredPrompts.prompt !== (snap.prompt || '') ||
             restoredPrompts.negativePrompt !== (snap.negativePrompt || '') ||
             restoredPrompts.promptPrefixId !== (snap.promptPrefixId || '') ||
-            restoredPrompts.promptPrefixText !== (snap.promptPrefixText || '')
+            restoredPrompts.promptPrefixText !== (snap.promptPrefixText || '') ||
+            restoredPrompts.promptNegativePrefixText !== (snap.promptNegativePrefixText || '')
           ) {
             void window.rona.images
               .updateStudioState({
@@ -2168,6 +2166,7 @@ export const App: React.FC = () => {
                 negativePrompt: restoredPrompts.negativePrompt,
                 promptPrefixId: restoredPrompts.promptPrefixId,
                 promptPrefixText: restoredPrompts.promptPrefixText,
+                promptNegativePrefixText: restoredPrompts.promptNegativePrefixText,
               })
               .catch(() => undefined);
           }
@@ -2279,6 +2278,7 @@ export const App: React.FC = () => {
           negativePrompt: cur.negativePrompt,
           promptPrefixId: cur.promptPrefixId,
           promptPrefixText: cur.promptPrefixText,
+          promptNegativePrefixText: cur.promptNegativePrefixText,
         })
         .catch(() => undefined);
     };
@@ -2386,6 +2386,7 @@ export const App: React.FC = () => {
             negativePrompt: resolvedTarget.negativePrompt,
             promptPrefixId: resolvedTarget.promptPrefixId,
             promptPrefixText: resolvedTarget.promptPrefixText,
+            promptNegativePrefixText: resolvedTarget.promptNegativePrefixText,
           };
           setStudio(hydratedTarget);
           setHiresUpscalerModel(
@@ -2399,12 +2400,14 @@ export const App: React.FC = () => {
             negativePrompt: resolvedTarget.negativePrompt,
             promptPrefixId: resolvedTarget.promptPrefixId,
             promptPrefixText: resolvedTarget.promptPrefixText,
+            promptNegativePrefixText: resolvedTarget.promptNegativePrefixText,
           };
           if (
             sharedPrompt !== (mergedNext.prompt || '') ||
             resolvedTarget.negativePrompt !== (mergedNext.negativePrompt || '') ||
             resolvedTarget.promptPrefixId !== (mergedNext.promptPrefixId || '') ||
-            resolvedTarget.promptPrefixText !== (mergedNext.promptPrefixText || '')
+            resolvedTarget.promptPrefixText !== (mergedNext.promptPrefixText || '') ||
+            resolvedTarget.promptNegativePrefixText !== (mergedNext.promptNegativePrefixText || '')
           ) {
             void window.rona.images
               .updateStudioState({
@@ -2412,6 +2415,7 @@ export const App: React.FC = () => {
                 negativePrompt: resolvedTarget.negativePrompt,
                 promptPrefixId: resolvedTarget.promptPrefixId,
                 promptPrefixText: resolvedTarget.promptPrefixText,
+                promptNegativePrefixText: resolvedTarget.promptNegativePrefixText,
                 ...(!resolvedTarget.hasSavedHistory ? { activeLoras: [] } : {}),
               })
               .catch(() => undefined);
@@ -2695,7 +2699,11 @@ export const App: React.FC = () => {
       } else if (changedField === 'negativePrompt') {
         scheduleNegativePromptSave(next.negativePrompt);
       } else {
-        schedulePrefixHostSave(next.promptPrefixId, next.promptPrefixText);
+        schedulePrefixHostSave(
+          next.promptPrefixId,
+          next.promptPrefixText,
+          next.promptNegativePrefixText
+        );
       }
     },
     [
@@ -2714,6 +2722,7 @@ export const App: React.FC = () => {
       setNegativePrompt(next.negativePrompt);
       setPromptPrefixId(next.promptPrefixId);
       setPromptPrefixText(next.promptPrefixText);
+      setPromptNegativePrefixText(next.promptNegativePrefixText);
       persistCurrentModelPromptState(next);
       void commitParamPatch(patch);
     },
@@ -2859,90 +2868,6 @@ export const App: React.FC = () => {
     setInitImage('');
   }, []);
 
-  const handleSavePromptPreset = useCallback((name: string, suffixInput = '') => {
-    const live = latestPromptValuesRef.current;
-    const savedPrefix = live.promptPrefixText.trim() || live.prompt.trim();
-    const savedSuffix = suffixInput.trim() || promptSuffixRef.current.trim();
-    const created: PromptPreset = {
-      id: `preset-${Date.now()}`,
-      name,
-      prefix: savedPrefix,
-      ...(savedSuffix ? { suffix: savedSuffix } : {}),
-      negative: live.negativePrompt,
-    };
-    setPresets((prev) => {
-      const next = [...prev, created];
-      void window.rona?.storage.set('lana_presets_v1', next);
-      return next;
-    });
-  }, []);
-
-  const handleApplyPromptPreset = useCallback(
-    (p: PromptPreset) => {
-      const live = latestPromptValuesRef.current;
-      const isCurrentlyActive =
-        (Boolean(live.promptPrefixId) && live.promptPrefixId === p.id) ||
-        (Boolean(p.prefix.trim()) &&
-          live.promptPrefixText.trim() === p.prefix.trim() &&
-          (promptSuffixRef.current.trim() || '') === (p.suffix?.trim() || ''));
-
-      if (isCurrentlyActive) {
-        const clearedDraft: LanaPromptDraftValues = {
-          prompt: live.prompt,
-          negativePrompt: live.negativePrompt,
-          promptPrefixId: 'none',
-          promptPrefixText: '',
-        };
-        latestPromptValuesRef.current = clearedDraft;
-        setPromptPrefixId('none');
-        setPromptPrefixText('');
-        promptSuffixRef.current = '';
-        setPromptSuffixText('');
-        setPromptSyncVersion((v) => v + 1);
-        persistCurrentModelPromptState(clearedDraft);
-        void commitParamPatch({
-          promptPrefixId: 'none',
-          promptPrefixText: '',
-          promptSuffixText: '',
-        });
-        return;
-      }
-
-      const nextNeg = p.negative || live.negativePrompt;
-      const nextSuffix = (p.suffix || '').trim();
-      const nextDraft: LanaPromptDraftValues = {
-        prompt: live.prompt,
-        negativePrompt: nextNeg,
-        promptPrefixId: p.id,
-        promptPrefixText: p.prefix,
-      };
-      latestPromptValuesRef.current = nextDraft;
-      setPromptPrefixId(p.id);
-      setPromptPrefixText(p.prefix);
-      promptSuffixRef.current = nextSuffix;
-      setPromptSuffixText(nextSuffix);
-      if (p.negative) setNegativePrompt(p.negative);
-      setPromptSyncVersion((v) => v + 1);
-      persistCurrentModelPromptState(nextDraft);
-      void commitParamPatch({
-        promptPrefixId: p.id,
-        promptPrefixText: p.prefix,
-        promptSuffixText: nextSuffix,
-        negativePrompt: nextNeg,
-      });
-      setTab('generate');
-    },
-    [commitParamPatch, persistCurrentModelPromptState]
-  );
-
-  const handleDeletePromptPreset = useCallback((id: string) => {
-    setPresets((prev) => {
-      const next = prev.filter((x) => x.id !== id);
-      void window.rona?.storage.set('lana_presets_v1', next);
-      return next;
-    });
-  }, []);
-
   const handleSelectAspectRatio = useCallback(
     (nextRatio: AspectRatioPresetId) => {
       setAspectRatio(nextRatio);
@@ -3049,6 +2974,7 @@ export const App: React.FC = () => {
       negativePrompt: livePrompts.negativePrompt,
       promptPrefixId: livePrompts.promptPrefixId,
       promptPrefixText: livePrompts.promptPrefixText,
+      promptNegativePrefixText: livePrompts.promptNegativePrefixText,
       width: committedWidth,
       height: committedHeight,
       steps: committedSteps,
@@ -3115,6 +3041,7 @@ export const App: React.FC = () => {
             negativePrompt: workState.negativePrompt,
             promptPrefixId: workState.promptPrefixId,
             promptPrefixText: workState.promptPrefixText,
+            promptNegativePrefixText: workState.promptNegativePrefixText,
           },
           prevKey
         );
@@ -3122,6 +3049,7 @@ export const App: React.FC = () => {
           prompt: sharedPrompt,
           promptPrefixId: workState.promptPrefixId,
           promptPrefixText: workState.promptPrefixText,
+          promptNegativePrefixText: workState.promptNegativePrefixText,
           activeLoras: workState.activeLoras,
           width: workState.width,
           height: workState.height,
@@ -3164,6 +3092,7 @@ export const App: React.FC = () => {
         prompt: sharedPrompt,
         promptPrefixId: resolvedTarget.promptPrefixId,
         promptPrefixText: resolvedTarget.promptPrefixText,
+        promptNegativePrefixText: resolvedTarget.promptNegativePrefixText,
         negativePrompt: resolvedTarget.negativePrompt,
         ...(savedTarget
           ? {
@@ -3234,6 +3163,7 @@ export const App: React.FC = () => {
               negativePrompt: workState.negativePrompt,
               promptPrefixId: workState.promptPrefixId,
               promptPrefixText: workState.promptPrefixText,
+              promptNegativePrefixText: workState.promptNegativePrefixText,
             },
             prevKey
           );
@@ -3241,6 +3171,7 @@ export const App: React.FC = () => {
             prompt: sharedPrompt,
             promptPrefixId: workState.promptPrefixId,
             promptPrefixText: workState.promptPrefixText,
+            promptNegativePrefixText: workState.promptNegativePrefixText,
             activeLoras: workState.activeLoras,
             width: workState.width,
             height: workState.height,
@@ -3275,6 +3206,7 @@ export const App: React.FC = () => {
             negativePrompt: resolvedTarget.negativePrompt,
             promptPrefixId: resolvedTarget.promptPrefixId,
             promptPrefixText: resolvedTarget.promptPrefixText,
+            promptNegativePrefixText: resolvedTarget.promptNegativePrefixText,
             seed: preservedSeed,
             ...(savedTarget
               ? {
@@ -3338,6 +3270,7 @@ export const App: React.FC = () => {
               negativePrompt: resolvedTarget.negativePrompt,
               promptPrefixId: resolvedTarget.promptPrefixId,
               promptPrefixText: resolvedTarget.promptPrefixText,
+              promptNegativePrefixText: resolvedTarget.promptNegativePrefixText,
             }));
           const preservedSnap: RonaSdStudioSnapshot = {
             ...syncedSnap,
@@ -3355,11 +3288,13 @@ export const App: React.FC = () => {
             snap.seed !== preservedSeed ||
             Boolean(snap.promptPrefixId) ||
             Boolean(snap.promptPrefixText) ||
+            Boolean(snap.promptNegativePrefixText) ||
             (Array.isArray(snap.activeLoras) && snap.activeLoras.length > 0);
           const cleanPatch: Record<string, unknown> = {
             prompt: sharedPrompt,
             promptPrefixId: '',
             promptPrefixText: '',
+            promptNegativePrefixText: '',
             negativePrompt: cleanNewNeg,
             activeLoras: [],
             hiresFixEnabled: false,
@@ -3374,6 +3309,7 @@ export const App: React.FC = () => {
                   prompt: sharedPrompt,
                   promptPrefixId: '',
                   promptPrefixText: '',
+                  promptNegativePrefixText: '',
                   negativePrompt: cleanNewNeg,
                   activeLoras: [],
                   hiresFixEnabled: false,
@@ -3386,6 +3322,7 @@ export const App: React.FC = () => {
             prompt: sharedPrompt,
             promptPrefixId: '',
             promptPrefixText: '',
+            promptNegativePrefixText: '',
             negativePrompt: cleanNewNeg,
             activeLoras: [],
             hiresFixEnabled: false,
@@ -3448,6 +3385,7 @@ export const App: React.FC = () => {
             negativePrompt: workState.negativePrompt,
             promptPrefixId: workState.promptPrefixId,
             promptPrefixText: workState.promptPrefixText,
+            promptNegativePrefixText: workState.promptNegativePrefixText,
           },
           prevKey
         );
@@ -3455,6 +3393,7 @@ export const App: React.FC = () => {
           prompt: sharedPrompt,
           promptPrefixId: workState.promptPrefixId,
           promptPrefixText: workState.promptPrefixText,
+          promptNegativePrefixText: workState.promptNegativePrefixText,
           activeLoras: workState.activeLoras,
           width: workState.width,
           height: workState.height,
@@ -3488,6 +3427,7 @@ export const App: React.FC = () => {
           prompt: sharedPrompt,
           promptPrefixId: resolvedTarget.promptPrefixId,
           promptPrefixText: resolvedTarget.promptPrefixText,
+          promptNegativePrefixText: resolvedTarget.promptNegativePrefixText,
           negativePrompt: resolvedTarget.negativePrompt,
           ...(savedTarget
             ? {
@@ -3529,6 +3469,7 @@ export const App: React.FC = () => {
           prompt: sharedPrompt,
           promptPrefixId: resolvedTarget.promptPrefixId,
           promptPrefixText: resolvedTarget.promptPrefixText,
+          promptNegativePrefixText: resolvedTarget.promptNegativePrefixText,
           negativePrompt: resolvedTarget.negativePrompt,
           ...(resolvedTarget.hasSavedHistory
             ? {}
@@ -3820,6 +3761,7 @@ export const App: React.FC = () => {
       negativePrompt: workState.negativePrompt,
       promptPrefixId: workState.promptPrefixId,
       promptPrefixText: workState.promptPrefixText,
+      promptNegativePrefixText: workState.promptNegativePrefixText,
     });
     const rawBatchCount = batchCountCommitRef.current ? batchCountCommitRef.current() : batchCount;
     const effectiveBatchCount = Math.max(1, Math.min(20, Math.round(Number(rawBatchCount) || 1)));
@@ -3907,7 +3849,7 @@ export const App: React.FC = () => {
         negativePrompt: workState.negativePrompt,
         promptPrefixId: workState.promptPrefixId,
         promptPrefixText: workState.promptPrefixText,
-        promptSuffixText: promptSuffixRef.current,
+        promptNegativePrefixText: workState.promptNegativePrefixText,
         backend: reqBackend,
         modelId: selectedModel?.id,
         ...(reqBackend === 'server'
@@ -6140,8 +6082,8 @@ export const App: React.FC = () => {
               value: 'presets_lora',
               label:
                 activeLoras.length > 0
-                  ? `프리셋·LoRA ${enabledLoraCount}/${activeLoras.length}`
-                  : '프리셋 · LoRA',
+                  ? `LoRA ${enabledLoraCount}/${activeLoras.length}`
+                  : 'LoRA',
               icon: <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
             },
             {
@@ -7969,6 +7911,7 @@ export const App: React.FC = () => {
                     externalNegativePrompt={negativePrompt}
                     externalPrefixId={promptPrefixId}
                     externalPrefixText={promptPrefixText}
+                    externalNegativePrefixText={promptNegativePrefixText}
                     cfgScale={cfgScale}
                     syncVersion={promptSyncVersion}
                     prefixPresets={prefixPresets}
@@ -8056,24 +7999,9 @@ export const App: React.FC = () => {
           </div>
         )}
 
-        {/* ==================== TAB 2: PRESETS & LORA ==================== */}
+        {/* ==================== TAB 2: LORA ==================== */}
         {tab === 'presets_lora' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* Quality / Style Prompt Presets (Lazy + React.memo) */}
-            <Suspense fallback={<section className={`${cardSurfaceCls} p-4 h-40 shadow-sm`} />}>
-              <LazyLanaPromptPresetsCard
-                presets={presets}
-                activePresetId={promptPrefixId}
-                activePrefixText={promptPrefixText}
-                activeSuffixText={promptSuffixText}
-                cardSurfaceCls={cardSurfaceCls}
-                inputSurfaceCls={inputSurfaceCls}
-                onSavePreset={handleSavePromptPreset}
-                onApplyPreset={handleApplyPromptPreset}
-                onDeletePreset={handleDeletePromptPreset}
-              />
-            </Suspense>
-
+          <div className="w-full space-y-4">
             {/* LoRA Stack Manager (Model Hub + Add Picker, Unlimited Weights, Long-Press Reorder) */}
             <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
               <div className="flex flex-wrap items-center justify-between gap-2">

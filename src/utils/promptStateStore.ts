@@ -2,6 +2,7 @@ export interface LanaPrefixPreset {
   id: string;
   label: string;
   prefix: string;
+  negativePrefix?: string;
 }
 
 export interface LanaPerModelPromptState {
@@ -9,6 +10,7 @@ export interface LanaPerModelPromptState {
   negativePrompt: string;
   promptPrefixId: string;
   promptPrefixText: string;
+  promptNegativePrefixText: string;
   updatedAt: number;
 }
 
@@ -16,31 +18,16 @@ export interface LanaLastPrefixState {
   modelKey: string;
   promptPrefixId: string;
   promptPrefixText: string;
+  promptNegativePrefixText: string;
   updatedAt: number;
 }
 
 export const LANA_PREFIX_PRESETS_KEY = 'lana_prefix_presets_v1';
+export const LANA_LEGACY_PRESETS_MIGRATED_KEY = 'lana_legacy_presets_migrated_v1';
 export const LANA_PER_MODEL_PROMPTS_KEY = 'lana_per_model_prompts_v1';
 export const LANA_LAST_PREFIX_KEY = 'lana_last_prefix_state_v1';
 
-export const DEFAULT_LANA_PREFIX_PRESETS: LanaPrefixPreset[] = [
-  { id: 'none', label: '사용 안 함', prefix: '' },
-  {
-    id: 'anime2d',
-    label: '2D 애니',
-    prefix: 'masterpiece, best quality, absurdres, anime illustration, clean lineart, vibrant lighting',
-  },
-  {
-    id: 'photoreal',
-    label: '실사',
-    prefix: 'photorealistic, ultra-detailed, raw photo, 8k uhd, natural lighting, cinematic depth of field',
-  },
-  {
-    id: 'semireal',
-    label: '반실사',
-    prefix: 'semi-realistic, digital painting, intricate details, cinematic lighting, high resolution',
-  },
-];
+export const DEFAULT_LANA_PREFIX_PRESETS: LanaPrefixPreset[] = [];
 
 export interface StorageLike {
   getItem(key: string): string | null;
@@ -87,10 +74,19 @@ export function normalizePrefixPresetList(raw: unknown): LanaPrefixPreset[] {
     const rec = item as Record<string, unknown>;
     const id = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : '';
     const label = typeof rec.label === 'string' ? rec.label.trim() : '';
-    const prefix = typeof rec.prefix === 'string' ? rec.prefix : '';
+    const prefix = typeof rec.prefix === 'string' ? rec.prefix.trim() : '';
+    const negativePrefix =
+      typeof rec.negativePrefix === 'string' ? rec.negativePrefix.trim() : '';
     if (!id || !label || seen.has(id)) continue;
+    // Skip legacy empty "none" sentinel chip now rendered as a fixed toggle chip in the UI
+    if (id === 'none' && !prefix && !negativePrefix) continue;
     seen.add(id);
-    out.push({ id, label, prefix });
+    out.push({
+      id,
+      label,
+      prefix,
+      ...(negativePrefix ? { negativePrefix } : {}),
+    });
   }
   return out;
 }
@@ -102,7 +98,7 @@ export function mergePrefixPresets(
   const normHost = normalizePrefixPresetList(hostPresets);
   const normStored = normalizePrefixPresetList(storedPresets);
   if (normHost.length === 0 && normStored.length === 0) {
-    return DEFAULT_LANA_PREFIX_PRESETS.map((p) => ({ ...p }));
+    return [];
   }
   // 호스트(기존 RONA-AI 설정)와 Lana 저장소 중 사용자 저장본이 존재하면 호스트 우선 + 누락 항목 보존
   const base = normHost.length > 0 ? normHost : normStored;
@@ -110,26 +106,105 @@ export function mergePrefixPresets(
   const byId = new Map<string, LanaPrefixPreset>();
   for (const p of base) byId.set(p.id, { ...p });
   for (const p of secondary) {
-    if (!byId.has(p.id)) {
+    const existing = byId.get(p.id);
+    if (!existing) {
       byId.set(p.id, { ...p });
+    } else if (!existing.negativePrefix && p.negativePrefix) {
+      byId.set(p.id, { ...existing, negativePrefix: p.negativePrefix });
     }
   }
   return Array.from(byId.values());
+}
+
+export function migrateLegacyPresetsToPrefixPresets(
+  legacyRaw: unknown,
+  existingPresets: LanaPrefixPreset[]
+): { nextPresets: LanaPrefixPreset[]; migratedCount: number } {
+  const base = normalizePrefixPresetList(existingPresets);
+  if (!Array.isArray(legacyRaw) || legacyRaw.length === 0) {
+    return { nextPresets: base, migratedCount: 0 };
+  }
+  const byId = new Map<string, LanaPrefixPreset>();
+  const signatures = new Set<string>();
+  for (const p of base) {
+    byId.set(p.id, { ...p });
+    signatures.add(`${p.label}\0${p.prefix}\0${p.negativePrefix || ''}`);
+  }
+  let migratedCount = 0;
+  for (let i = 0; i < legacyRaw.length; i++) {
+    const item = legacyRaw[i];
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (rec.builtin === true) continue;
+    const label =
+      typeof rec.name === 'string' && rec.name.trim()
+        ? rec.name.trim()
+        : typeof rec.label === 'string'
+          ? rec.label.trim()
+          : '';
+    if (!label) continue;
+    const prefix = typeof rec.prefix === 'string' ? rec.prefix.trim() : '';
+    const negativePrefix =
+      typeof rec.negativePrefix === 'string'
+        ? rec.negativePrefix.trim()
+        : typeof rec.negative === 'string'
+          ? rec.negative.trim()
+          : '';
+    const sig = `${label}\0${prefix}\0${negativePrefix}`;
+    const rawId = typeof rec.id === 'string' && rec.id.trim() ? rec.id.trim() : `migrated-${i}`;
+    if (byId.has(rawId) || signatures.has(sig)) continue;
+    const converted: LanaPrefixPreset = {
+      id: rawId,
+      label,
+      prefix,
+      ...(negativePrefix ? { negativePrefix } : {}),
+    };
+    byId.set(converted.id, converted);
+    signatures.add(sig);
+    migratedCount += 1;
+  }
+  return {
+    nextPresets: Array.from(byId.values()),
+    migratedCount,
+  };
+}
+
+export function loadLegacyPresetsMigratedFlag(storage?: StorageLike | null): boolean {
+  const ls = getSafeLocalStorage(storage);
+  if (!ls) return false;
+  try {
+    return ls.getItem(LANA_LEGACY_PRESETS_MIGRATED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveLegacyPresetsMigratedFlag(storage?: StorageLike | null): void {
+  const ls = getSafeLocalStorage(storage);
+  if (!ls) return;
+  try {
+    ls.setItem(LANA_LEGACY_PRESETS_MIGRATED_KEY, '1');
+  } catch {
+    // ignore
+  }
 }
 
 export function addPrefixPreset(
   presets: LanaPrefixPreset[],
   label: string,
   prefix: string,
+  negativePrefix = '',
   now = Date.now()
 ): { nextPresets: LanaPrefixPreset[]; created: LanaPrefixPreset } | null {
   const cleanLabel = label.trim();
   if (!cleanLabel) return null;
   const cleanPrefix = prefix.trim();
+  const cleanNeg = negativePrefix.trim();
   const created: LanaPrefixPreset = {
     id: `prefix-${now}-${Math.random().toString(36).slice(2, 6)}`,
     label: cleanLabel,
     prefix: cleanPrefix,
+    ...(cleanNeg ? { negativePrefix: cleanNeg } : {}),
   };
   return {
     nextPresets: [...presets, created],
@@ -137,13 +212,33 @@ export function addPrefixPreset(
   };
 }
 
+export function updatePrefixPreset(
+  presets: LanaPrefixPreset[],
+  id: string,
+  patch: { label: string; prefix: string; negativePrefix?: string }
+): { nextPresets: LanaPrefixPreset[]; updated: LanaPrefixPreset } | null {
+  const cleanId = id.trim();
+  const cleanLabel = patch.label.trim();
+  if (!cleanId || !cleanLabel) return null;
+  const idx = presets.findIndex((p) => p.id === cleanId);
+  if (idx < 0) return null;
+  const cleanPrefix = patch.prefix.trim();
+  const cleanNeg = typeof patch.negativePrefix === 'string' ? patch.negativePrefix.trim() : '';
+  const updated: LanaPrefixPreset = {
+    id: cleanId,
+    label: cleanLabel,
+    prefix: cleanPrefix,
+    ...(cleanNeg ? { negativePrefix: cleanNeg } : {}),
+  };
+  const nextPresets = presets.map((p, i) => (i === idx ? updated : p));
+  return { nextPresets, updated };
+}
+
 export function deletePrefixPreset(
   presets: LanaPrefixPreset[],
   id: string
 ): LanaPrefixPreset[] {
-  if (presets.length <= 1) return presets;
-  const filtered = presets.filter((p) => p.id !== id);
-  return filtered.length > 0 ? filtered : presets;
+  return presets.filter((p) => p.id !== id);
 }
 
 export function loadLocalPrefixPresets(storage?: StorageLike | null): LanaPrefixPreset[] {
@@ -187,6 +282,8 @@ function normalizePerModelPromptEntry(raw: unknown): LanaPerModelPromptState | n
     negativePrompt: typeof obj.negativePrompt === 'string' ? obj.negativePrompt : '',
     promptPrefixId: typeof obj.promptPrefixId === 'string' ? obj.promptPrefixId : '',
     promptPrefixText: typeof obj.promptPrefixText === 'string' ? obj.promptPrefixText : '',
+    promptNegativePrefixText:
+      typeof obj.promptNegativePrefixText === 'string' ? obj.promptNegativePrefixText : '',
     updatedAt,
   };
 }
@@ -237,6 +334,10 @@ export function loadLastPrefixState(storage?: StorageLike | null): LanaLastPrefi
       modelKey: typeof parsed.modelKey === 'string' ? parsed.modelKey : '',
       promptPrefixId: typeof parsed.promptPrefixId === 'string' ? parsed.promptPrefixId : '',
       promptPrefixText: typeof parsed.promptPrefixText === 'string' ? parsed.promptPrefixText : '',
+      promptNegativePrefixText:
+        typeof parsed.promptNegativePrefixText === 'string'
+          ? parsed.promptNegativePrefixText
+          : '',
       updatedAt:
         typeof parsed.updatedAt === 'number' && Number.isFinite(parsed.updatedAt)
           ? parsed.updatedAt
@@ -275,6 +376,7 @@ export function upsertModelPromptState(
       negativePrompt: state.negativePrompt,
       promptPrefixId: state.promptPrefixId,
       promptPrefixText: state.promptPrefixText,
+      promptNegativePrefixText: state.promptNegativePrefixText,
       updatedAt: now,
     },
   };
@@ -308,6 +410,7 @@ export function resolveRestoredModelPromptState(opts: {
     negativePrompt?: string;
     promptPrefixId?: string;
     promptPrefixText?: string;
+    promptNegativePrefixText?: string;
   } | null;
   lastPrefixFallback?: LanaLastPrefixState | null;
   legacyDraft?: { prompt?: string; negativePrompt?: string } | null;
@@ -316,6 +419,7 @@ export function resolveRestoredModelPromptState(opts: {
   negativePrompt: string;
   promptPrefixId: string;
   promptPrefixText: string;
+  promptNegativePrefixText: string;
   fromSavedModel: boolean;
 } {
   const cleanKey = (opts.modelKey || '').trim();
@@ -323,16 +427,21 @@ export function resolveRestoredModelPromptState(opts: {
   const snap = opts.snapshot || {};
 
   if (saved) {
-    // 저장된 모델별 상태가 있으면 그대로 복원하되, 기존 구버전 레코드에서 접두사가 비어 있고
-    // 호스트 스냅샷에만 저장된 접두사가 남아 있을 때는 유실하지 않고 보전합니다.
+    const hasSavedUpdate = saved.updatedAt > 0;
     const resolvedPrefixText =
-      saved.promptPrefixText !== '' || saved.updatedAt > 0
+      saved.promptPrefixText !== '' || hasSavedUpdate
         ? saved.promptPrefixText
         : typeof snap.promptPrefixText === 'string'
           ? snap.promptPrefixText
           : '';
+    const resolvedNegativePrefixText =
+      saved.promptNegativePrefixText !== '' || hasSavedUpdate
+        ? saved.promptNegativePrefixText
+        : typeof snap.promptNegativePrefixText === 'string'
+          ? snap.promptNegativePrefixText
+          : '';
     const resolvedPrefixId =
-      saved.promptPrefixText !== '' || saved.updatedAt > 0
+      saved.promptPrefixText !== '' || saved.promptNegativePrefixText !== '' || hasSavedUpdate
         ? saved.promptPrefixId
         : typeof snap.promptPrefixId === 'string'
           ? snap.promptPrefixId
@@ -342,18 +451,27 @@ export function resolveRestoredModelPromptState(opts: {
       negativePrompt: saved.negativePrompt,
       promptPrefixId: resolvedPrefixId,
       promptPrefixText: resolvedPrefixText,
+      promptNegativePrefixText: resolvedNegativePrefixText,
       fromSavedModel: true,
     };
   }
 
   const snapPrefixText = typeof snap.promptPrefixText === 'string' ? snap.promptPrefixText : '';
+  const snapNegPrefixText =
+    typeof snap.promptNegativePrefixText === 'string' ? snap.promptNegativePrefixText : '';
   const snapPrefixId = typeof snap.promptPrefixId === 'string' ? snap.promptPrefixId : '';
+  const fallbackMatchesModel =
+    Boolean(cleanKey) &&
+    Boolean(opts.lastPrefixFallback) &&
+    opts.lastPrefixFallback!.modelKey === cleanKey;
   const canUseLastPrefix =
     !snapPrefixText &&
-    Boolean(cleanKey) &&
-    opts.lastPrefixFallback &&
-    opts.lastPrefixFallback.promptPrefixText &&
-    opts.lastPrefixFallback.modelKey === cleanKey;
+    !snapNegPrefixText &&
+    fallbackMatchesModel &&
+    Boolean(
+      opts.lastPrefixFallback!.promptPrefixText ||
+        opts.lastPrefixFallback!.promptNegativePrefixText
+    );
 
   return {
     prompt:
@@ -374,6 +492,9 @@ export function resolveRestoredModelPromptState(opts: {
     promptPrefixText: canUseLastPrefix
       ? opts.lastPrefixFallback!.promptPrefixText
       : snapPrefixText,
+    promptNegativePrefixText: canUseLastPrefix
+      ? opts.lastPrefixFallback!.promptNegativePrefixText
+      : snapNegPrefixText,
     fromSavedModel: false,
   };
 }
@@ -383,6 +504,7 @@ export interface LanaModelSwitchTargetResolution<TSettingSet = Record<string, un
   prompt: string;
   promptPrefixId: string;
   promptPrefixText: string;
+  promptNegativePrefixText: string;
   negativePrompt: string;
   savedSettingSet?: TSettingSet;
 }
@@ -390,13 +512,14 @@ export interface LanaModelSwitchTargetResolution<TSettingSet = Record<string, un
 /**
  * Resolves model-switch state with strict per-model isolation:
  * 1) Keeps the user's current main prompt shared across all models (never overwrites).
- * 2) Restores saved per-model prefix/negative/fixed params when history exists for targetKey.
- * 3) Initializes brand-new models cleanly with empty prefix (''), empty/arch-default negative, and no inherited LoRAs.
+ * 2) Restores saved per-model positive/negative prefixes, negative body & fixed params when history exists.
+ * 3) Initializes brand-new models cleanly with empty prefixes (''), empty/arch-default negative, and no inherited LoRAs.
  */
 export function resolveModelSwitchTargetState<
   TSettingSet extends {
     promptPrefixId?: string;
     promptPrefixText?: string;
+    promptNegativePrefixText?: string;
     negativePrompt?: string;
   }
 >(opts: {
@@ -429,6 +552,12 @@ export function resolveModelSwitchTargetState<
         : typeof savedPrompt?.promptPrefixText === 'string'
           ? savedPrompt.promptPrefixText
           : '';
+    const promptNegativePrefixText =
+      typeof savedSet?.promptNegativePrefixText === 'string'
+        ? savedSet.promptNegativePrefixText
+        : typeof savedPrompt?.promptNegativePrefixText === 'string'
+          ? savedPrompt.promptNegativePrefixText
+          : '';
     const negativePrompt =
       typeof savedSet?.negativePrompt === 'string'
         ? savedSet.negativePrompt
@@ -440,6 +569,7 @@ export function resolveModelSwitchTargetState<
       prompt: opts.currentPrompt,
       promptPrefixId,
       promptPrefixText,
+      promptNegativePrefixText,
       negativePrompt,
       savedSettingSet: savedSet,
     };
@@ -450,6 +580,7 @@ export function resolveModelSwitchTargetState<
     prompt: opts.currentPrompt,
     promptPrefixId: '',
     promptPrefixText: '',
+    promptNegativePrefixText: '',
     negativePrompt: typeof opts.defaultNegativePrompt === 'string' ? opts.defaultNegativePrompt : '',
   };
 }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +11,7 @@ function readNorm(relPath) {
   return readFileSync(path.join(ROOT, relPath), 'utf8').replace(/\r\n/g, '\n');
 }
 
-describe('Batch 19: Lana Studio header card layout & accessibility labels', () => {
+describe('Lana Studio header layout, accessibility labels, LoRA-only tab & unified prefix preset composer', () => {
   it('removes duplicate gallery button and arranges 3 equal-width 44px buttons in the header card', () => {
     const appSrc = readNorm('src/App.tsx');
     const headerStart = appSrc.indexOf('<header');
@@ -55,15 +55,70 @@ describe('Batch 19: Lana Studio header card layout & accessibility labels', () =
     );
   });
 
-  it('provides explicit aria-label attributes for prompt textareas/inputs and sampler/scheduler/server selects', () => {
+  it('dedicates second tab exclusively to LoRA, removes LanaPromptPresetsCard and suffix prompt handling', () => {
+    assert.equal(
+      existsSync(path.join(ROOT, 'src/components/LanaPromptPresetsCard.tsx')),
+      false,
+      'Unused LanaPromptPresetsCard.tsx must be deleted'
+    );
+
+    const appSrc = readNorm('src/App.tsx');
+    assert.equal(appSrc.includes('LanaPromptPresetsCard'), false);
+    assert.equal(appSrc.includes('DEFAULT_PRESETS'), false);
+    assert.equal(appSrc.includes('promptSuffixText'), false);
+    assert.equal(appSrc.includes('promptSuffixRef'), false);
+
+    // LoRA-only tab label
+    assert.ok(appSrc.includes('`LoRA ${enabledLoraCount}/${activeLoras.length}`'));
+    assert.ok(appSrc.includes(": 'LoRA',"));
+    assert.equal(appSrc.includes('프리셋·LoRA'), false);
+    assert.equal(appSrc.includes('프리셋 · LoRA'), false);
+
+    // Full-width LoRA tab body (no 2-col presets+LoRA grid)
+    const tab2Start = appSrc.indexOf("{tab === 'presets_lora' && (");
+    assert.ok(tab2Start > 0);
+    const tab2Snippet = appSrc.slice(tab2Start, tab2Start + 260);
+    assert.equal(tab2Snippet.includes('lg:grid-cols-2'), false);
+    assert.ok(tab2Snippet.includes('w-full space-y-4'));
+
+    // images.generate sends promptPrefixText + promptNegativePrefixText and never promptSuffixText
+    const genStart = appSrc.indexOf('window.rona.images.generate({');
+    const genEnd = appSrc.indexOf('backend: reqBackend', genStart);
+    assert.ok(genStart > 0 && genEnd > genStart);
+    const genPayload = appSrc.slice(genStart, genEnd);
+    assert.ok(genPayload.includes('promptPrefixText: workState.promptPrefixText'));
+    assert.ok(genPayload.includes('promptNegativePrefixText: workState.promptNegativePrefixText'));
+    assert.equal(genPayload.includes('promptSuffixText'), false);
+  });
+
+  it('provides explicit aria-label attributes, separated positive/negative prefix inputs, edit/delete chips, and design guardrails', () => {
     const appSrc = readNorm('src/App.tsx');
     const composerSrc = readNorm('src/components/LanaPromptComposer.tsx');
     const samplingSrc = readNorm('src/components/LanaSamplingCard.tsx');
 
     assert.ok(composerSrc.includes('aria-label="긍정 프롬프트"'));
     assert.ok(composerSrc.includes('aria-label="부정 프롬프트"'));
-    assert.ok(composerSrc.includes('aria-label="프롬프트 접두사"'));
-    assert.ok(composerSrc.includes('aria-label="새 접두사 이름"'));
+    assert.ok(composerSrc.includes('aria-label="긍정 프롬프트 접두사"'));
+    assert.ok(composerSrc.includes('aria-label="부정 프롬프트 접두사"'));
+    assert.ok(composerSrc.includes('aria-label="프리셋 이름"'));
+    assert.ok(composerSrc.includes('aria-label="프리셋 긍정 접두사"'));
+    assert.ok(composerSrc.includes('aria-label="프리셋 부정 접두사"'));
+
+    // Fixed "사용 안 함" chip, edit/delete buttons, empty guidance, no suffix input
+    assert.ok(composerSrc.includes('data-testid="prefix-preset-none-chip"'));
+    assert.ok(composerSrc.includes('사용 안 함'));
+    assert.ok(composerSrc.includes('data-testid="prefix-preset-empty-hint"'));
+    assert.ok(composerSrc.includes('프리셋 수정'));
+    assert.ok(composerSrc.includes('프리셋 삭제'));
+    assert.ok(composerSrc.includes('수정 저장'));
+    assert.equal(composerSrc.includes('접미'), false);
+    assert.equal(composerSrc.includes('promptSuffix'), false);
+
+    // Input & design guardrails: .kora-input, min-h-[44px], px-3.5, rounded-xl, no standalone white/F8FAFC, no tiny fonts
+    assert.ok(composerSrc.includes('kora-input w-full min-h-[44px] px-3.5 rounded-xl'));
+    assert.equal(/#(?:F8FAFC|FFFFFF)\b/i.test(composerSrc), false);
+    assert.equal(/\btext-white\b/.test(composerSrc), false);
+    assert.equal(/\btext-\[(?:8|9|10|11)px\]/.test(composerSrc), false);
 
     assert.ok(samplingSrc.includes('aria-label="샘플러"'));
     assert.ok(samplingSrc.includes('aria-label="스케줄러"'));
@@ -74,10 +129,10 @@ describe('Batch 19: Lana Studio header card layout & accessibility labels', () =
     assert.ok(appSrc.includes('aria-label="네이티브 가속 엔진"'));
   });
 
-  it('bumps manifest.json and package.json to v1.1.54', () => {
+  it('bumps manifest.json and package.json to v1.1.55', () => {
     const manifest = JSON.parse(readNorm('manifest.json'));
     const pkg = JSON.parse(readNorm('package.json'));
-    assert.equal(manifest.version, '1.1.54');
-    assert.equal(pkg.version, '1.1.54');
+    assert.equal(manifest.version, '1.1.55');
+    assert.equal(pkg.version, '1.1.55');
   });
 });
