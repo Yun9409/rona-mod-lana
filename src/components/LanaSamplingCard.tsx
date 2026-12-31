@@ -164,7 +164,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
             type="button"
             data-testid="image-restore-defaults-btn"
             onClick={onRestoreDefaults}
-            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+            className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
           >
             <RotateCcw className="w-3 h-3 shrink-0" />
             <span>기본값 복원</span>
@@ -181,7 +181,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                 onClick={() => onSelectAspectRatio(r.id)}
                 className={`h-8 w-full rounded-xl text-[12px] font-semibold border flex items-center justify-center transition-colors ${
                   active
-                    ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                    ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                     : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
                 }`}
               >
@@ -302,10 +302,10 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
               <button
                 type="button"
                 onClick={() => onChangeSeed(-1)}
-                className="h-9 w-9 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center justify-center shrink-0 transition-colors"
+                className="h-9 w-9 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] flex items-center justify-center shrink-0 transition-colors"
                 title="랜덤 시드"
               >
-                <Dices className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6]" />
+                <Dices className="w-4 h-4 text-[var(--kora-accent)]" />
               </button>
             </div>
           </div>
@@ -318,7 +318,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
         >
           <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              <Layers className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+              <Layers className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
               <span className="text-xs font-bold truncate">Hires.fix 고해상도 보정</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -338,7 +338,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                         onClick={() => onChangeHiresFixScale(sc)}
                         className={`h-6 px-2.5 rounded-lg text-[12px] font-bold transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                             : 'text-slate-600 dark:text-slate-300'
                         }`}
                       >
@@ -357,7 +357,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                 onClick={() => onChangeHiresFixEnabled(!hiresFixEnabled)}
                 className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
                   hiresFixEnabled
-                    ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                    ? 'bg-[var(--kora-accent)]'
                     : 'bg-slate-300 dark:bg-white/20'
                 }`}
               >
@@ -397,7 +397,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                         onClick={() => onChangeHiresUpscaleMode(opt.id)}
                         className={`h-6 px-2.5 rounded-lg text-[12px] font-bold transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                             : 'text-slate-600 dark:text-slate-300'
                         }`}
                       >
@@ -478,7 +478,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
         >
           <div className="flex items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-1.5 min-w-0">
-              <Sparkles className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+              <Sparkles className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
               <span className="text-xs font-bold truncate">Auto Upscale</span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -498,7 +498,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                         onClick={() => onChangeAutoUpscaleScale(sc)}
                         className={`h-6 px-2.5 rounded-lg text-[12px] font-bold transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                             : 'text-slate-600 dark:text-slate-300'
                         }`}
                       >
@@ -517,7 +517,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                 onClick={() => onChangeAutoUpscale(!autoUpscale)}
                 className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
                   autoUpscale
-                    ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                    ? 'bg-[var(--kora-accent)]'
                     : 'bg-slate-300 dark:bg-white/20'
                 }`}
               >
@@ -647,9 +647,9 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
           <button
             type="button"
             onClick={onPickInitImage}
-            className="h-8 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center gap-1.5 font-semibold transition-colors"
+            className="h-8 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] flex items-center gap-1.5 font-semibold transition-colors"
           >
-            <ImageIcon className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+            <ImageIcon className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
             <span>{initImage ? 'img2img 이미지 변경' : 'img2img 참조 이미지 선택'}</span>
           </button>
           {initImage && (

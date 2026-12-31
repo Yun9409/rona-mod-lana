@@ -651,7 +651,7 @@ describe('Lana batch seed uniqueness, Hires.fix sizing, SD log diag guards & pre
       appSrc.includes('const serverIntegrationEnabled = isDesktopHost ? true : studio?.serverIntegrationEnabled !== false;')
     );
     assert.ok(appSrc.includes('if (!window.rona || !serverIntegrationEnabled) return;'));
-    assert.ok(appSrc.includes('if (!isDesktopHost && !serverIntegrationEnabled) return null;'));
+    assert.ok(appSrc.includes('if (isDesktopHost || !serverIntegrationEnabled) return null;'));
     assert.ok(appSrc.includes("!(!serverIntegrationEnabled && b.id === 'server')"));
   });
 

@@ -38,7 +38,7 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
       <div className="flex items-center justify-between gap-2 min-w-0">
         <div className="min-w-0 flex-1">
           <p className="text-xs font-bold flex items-center gap-1.5 min-w-0">
-            <Sparkles className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+            <Sparkles className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
             <span className="truncate">{headingOverride || '추천 영상 모델'}</span>
           </p>
           <p className="text-[12px] text-slate-500 dark:text-slate-400 break-words mt-0.5">
@@ -100,7 +100,7 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1 min-w-0">
-                  <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/14 text-[#0284C7] dark:bg-[#F472B6]/16 dark:text-[#F472B6] text-[12px] font-semibold whitespace-nowrap">
+                  <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] text-[12px] font-semibold whitespace-nowrap">
                     {item.taskBadge}
                   </span>
                   <span
@@ -156,7 +156,7 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
                     className={`h-9 w-full px-2.5 rounded-xl text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors disabled:opacity-65 ${
                       state === 'installed'
                         ? 'border border-emerald-500/45 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-[#29B6F6] hover:bg-[#0EA5E9] text-white dark:bg-[#F472B6] dark:hover:bg-[#EC4899] dark:text-[#1F0714]'
+                        : 'bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)]'
                     }`}
                   >
                     {state === 'installed' ? (
@@ -183,7 +183,7 @@ export const VideoModelRecommendations: React.FC<VideoModelRecommendationsProps>
                 <button
                   type="button"
                   onClick={() => onFindInModelHub(item)}
-                  className="h-9 w-full px-2.5 rounded-xl border border-[#29B6F6]/45 bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 text-[#0284C7] dark:border-[#F472B6]/45 dark:bg-[#F472B6]/14 dark:hover:bg-[#F472B6]/24 dark:text-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors"
+                  className="h-9 w-full px-2.5 rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] hover:brightness-105 text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors"
                 >
                   <Search className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">모델허브</span>

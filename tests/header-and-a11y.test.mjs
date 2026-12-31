@@ -149,10 +149,10 @@ describe('Lana Studio header layout, accessibility labels, LoRA-only tab & unifi
     assert.ok(appSrc.includes('aria-label="네이티브 가속 엔진"'));
   });
 
-  it('bumps manifest.json and package.json to v1.1.57', () => {
+  it('bumps manifest.json and package.json to v1.1.58', () => {
     const manifest = JSON.parse(readNorm('manifest.json'));
     const pkg = JSON.parse(readNorm('package.json'));
-    assert.equal(manifest.version, '1.1.57');
-    assert.equal(pkg.version, '1.1.57');
+    assert.equal(manifest.version, '1.1.58');
+    assert.equal(pkg.version, '1.1.58');
   });
 });

@@ -862,7 +862,7 @@ const LanaSdLogViewer: React.FC<{
     });
     const statusLine = diag.statusLine;
     const btnCls =
-      'h-8 w-full px-2 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors';
+      'h-8 w-full px-2 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-[12px] font-semibold flex items-center justify-center whitespace-nowrap min-w-0 transition-colors';
 
     return (
       <details
@@ -870,7 +870,7 @@ const LanaSdLogViewer: React.FC<{
         open={open}
         onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
       >
-        <summary className="cursor-pointer select-none font-semibold flex items-center justify-between gap-2 min-w-0 hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
+        <summary className="cursor-pointer select-none font-semibold flex items-center justify-between gap-2 min-w-0 hover:text-[var(--kora-accent-text)]">
           <span className="shrink-0">
             {title}
             {!hideCollapsedStatus && diag.isRunning ? ' · 생성 중' : ''}
@@ -902,7 +902,7 @@ const LanaSdLogViewer: React.FC<{
             <div className="space-y-1.5">
               {mode === 'live' && snap && (
                 <div className="space-y-0.5 break-words">
-                  <div className="font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                  <div className="font-semibold text-[var(--kora-accent-text)]">
                     {formatSdDiagBackendHeader(snap.backendKind, snap.backend)}
                   </div>
                   {snap.cliArgsSummary && <div>{snap.cliArgsSummary}</div>}
@@ -912,7 +912,7 @@ const LanaSdLogViewer: React.FC<{
                       className="flex flex-wrap items-center gap-1 pt-0.5"
                     >
                       {diag.isRunning && diag.stageLabel && (
-                        <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0284C7] dark:bg-[#F472B6]/18 dark:text-[#F472B6] font-semibold">
+                        <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold">
                           {diag.stageLabel} {(diag.stageMs / 1000).toFixed(1)}s
                         </span>
                       )}
@@ -1917,8 +1917,8 @@ export const App: React.FC = () => {
         const nextServerIntegrationEnabled = detectedDesktop
           ? true
           : snap?.serverIntegrationEnabled !== false;
-        // PC 데스크톱에서는 빈 안드로이드 로컬 보관함('sd') 대신 기본 PC(CUDA) 모드로 자동 전환합니다.
-        if (detectedDesktop && snap && snap.imageBackend === 'sd') {
+        // PC 데스크톱에서는 빈 안드로이드 로컬 보관함('sd') 또는 구형 mobile_node 설정을 기본 PC(CUDA) 모드로 자동 전환합니다.
+        if (detectedDesktop && snap && (snap.imageBackend === 'sd' || snap.desktopImageTarget === 'mobile_node')) {
           snap = await window.rona.images
             .updateStudioState({ imageBackend: 'server', desktopImageTarget: 'local_cuda' })
             .catch(() => ({ ...snap!, imageBackend: 'server', desktopImageTarget: 'local_cuda' as const }));
@@ -2559,20 +2559,6 @@ export const App: React.FC = () => {
       }
     },
     [sageAttentionBusy, sageAttentionEnabled, sageAttentionMode]
-  );
-
-  const handleSwitchDesktopTarget = useCallback(
-    async (target: 'local_cuda' | 'mobile_node') => {
-      if (generating) return;
-      setStudio((prev) =>
-        prev ? { ...prev, imageBackend: 'server', desktopImageTarget: target } : prev
-      );
-      await commitParamPatch({ imageBackend: 'server', desktopImageTarget: target });
-      const nextBackends = await window.rona?.images.listBackends().catch(() => null);
-      if (Array.isArray(nextBackends)) setBackends(nextBackends);
-      void refreshServerCatalog(false);
-    },
-    [commitParamPatch, generating, refreshServerCatalog]
   );
 
   useEffect(() => {
@@ -5318,66 +5304,27 @@ export const App: React.FC = () => {
   }, [serverOntologyGuidance.recommendedApply, commitParamPatch]);
 
   const isServerMode = serverBackendActive;
-  const desktopImageTarget: 'local_cuda' | 'mobile_node' =
-    studio?.desktopImageTarget === 'mobile_node' ? 'mobile_node' : 'local_cuda';
-  const isDesktopCudaActive = isDesktopHost && isServerMode && desktopImageTarget === 'local_cuda';
-  const isDesktopMobileActive = isDesktopHost && isServerMode && desktopImageTarget === 'mobile_node';
-  const showHexagonControls =
-    (isDesktopHost && isDesktopMobileActive) ||
-    (!isDesktopHost && !isServerMode && studio?.hasHexagon !== false);
+  const isDesktopCudaActive = isDesktopHost && isServerMode;
+  const showHexagonControls = !isDesktopHost && !isServerMode && studio?.hasHexagon !== false;
   const showCudaBackendUi = isDesktopCudaActive || (!isDesktopHost && isServerMode);
 
   const activeGeneratingPhaseLabel = progress?.phase?.trim() || '이미지 생성 준비 중';
   const serverSubtitle = serverStatus?.reachable
     ? isDesktopCudaActive
       ? `PC GPU · ${serverStatus.gpu?.deviceName || 'GPU'} · ${generating ? activeGeneratingPhaseLabel : serverStatus.stateLabel || '대기 중'}`
-      : isDesktopMobileActive
-        ? `모바일 기기 · ${serverStatus.gpu?.deviceName || '모바일 노드'} · ${generating ? activeGeneratingPhaseLabel : serverStatus.stateLabel || '대기 중'}`
-        : `PC 서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${generating ? activeGeneratingPhaseLabel : serverStatus.stateLabel || '대기 중'}`
+      : `PC 서버 · ${serverStatus.gpu?.deviceName || 'GPU'} · ${generating ? activeGeneratingPhaseLabel : serverStatus.stateLabel || '대기 중'}`
     : generating
       ? isDesktopCudaActive
         ? `PC GPU · ${activeGeneratingPhaseLabel}`
-        : isDesktopMobileActive
-          ? `모바일 기기 · ${activeGeneratingPhaseLabel}`
-          : `PC 서버 · ${activeGeneratingPhaseLabel}`
+        : `PC 서버 · ${activeGeneratingPhaseLabel}`
       : serverStatus
-        ? isDesktopMobileActive
-          ? '모바일 노드가 연결되지 않았습니다'
-          : 'PC 서버가 연결되지 않았습니다'
+        ? 'PC 서버가 연결되지 않았습니다'
         : isDesktopCudaActive
           ? 'PC GPU 엔진 준비 중'
           : '서버 연결 대기 중';
 
   const renderBackendSourceToggle = (testIdPrefix: string, compact = false) => {
-    if (!isDesktopHost && !serverIntegrationEnabled) return null;
-    if (isDesktopHost) {
-      return (
-        <SlidingSegmentedTrack<'local_cuda' | 'mobile_node'>
-          value={isDesktopMobileActive ? 'mobile_node' : 'local_cuda'}
-          onChange={(next) => void handleSwitchDesktopTarget(next)}
-          ariaLabel="실행 기기 전환"
-          testId={`${testIdPrefix}-backend-toggle`}
-          size={compact ? 'sm' : 'md'}
-          fullWidth={false}
-          options={[
-            {
-              value: 'local_cuda',
-              label: 'PC GPU',
-              icon: <Server className="w-3.5 h-3.5 shrink-0" />,
-              disabled: generating,
-              testId: `${testIdPrefix}-toggle-pc-cuda`,
-            },
-            {
-              value: 'mobile_node',
-              label: '모바일 기기',
-              icon: <Cpu className="w-3.5 h-3.5 shrink-0" />,
-              disabled: generating,
-              testId: `${testIdPrefix}-toggle-mobile-node`,
-            },
-          ]}
-        />
-      );
-    }
+    if (isDesktopHost || !serverIntegrationEnabled) return null;
     return (
       <SlidingSegmentedTrack<'sd' | 'server'>
         value={isServerMode ? 'server' : 'sd'}
@@ -5407,12 +5354,10 @@ export const App: React.FC = () => {
   };
 
   const renderServerDisconnectedBanner = (testId = 'server-disconnected-banner') => {
-    const isDesktopLocal = isDesktopHost && !isDesktopMobileActive;
+    const isDesktopLocal = isDesktopHost;
     const bannerTitle = isDesktopLocal
       ? '로컬 엔진 연결 확인 중입니다. 잠시 후 다시 시도하거나 로컬 엔진 재시작을 눌러 주세요.'
-      : isDesktopMobileActive
-        ? '모바일 노드가 연결되지 않았습니다 · 홈 > 로컬 엔진 · 기기 연동에서 모바일 기기를 연결하세요'
-        : 'PC 서버가 연결되지 않았습니다 · 홈 > 서버 · 기기 연동에서 연결하세요';
+      : 'PC 서버가 연결되지 않았습니다 · 홈 > 서버 · 기기 연동에서 연결하세요';
     const subError = resolveServerDisconnectedSubError(bannerTitle, serverStatus?.error);
     return (
       <div
@@ -5439,7 +5384,7 @@ export const App: React.FC = () => {
               disabled={restartingLocalEngine}
               data-testid="lana-restart-local-engine-btn"
               onClick={() => void handleRestartLocalEngine()}
-              className="min-h-[36px] px-3 rounded-lg bg-[#29B6F6] dark:bg-[#F472B6] text-[#090D16] dark:text-[#1A0914] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-opacity disabled:opacity-60"
+              className="min-h-[36px] px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-opacity disabled:opacity-60"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${restartingLocalEngine ? 'animate-spin' : ''}`} />
               <span>로컬 엔진 재시작</span>
@@ -5450,7 +5395,7 @@ export const App: React.FC = () => {
             disabled={loadingServerModels || restartingLocalEngine}
             data-testid={`${testId}-refresh`}
             onClick={() => void refreshServerCatalog(false)}
-            className="min-h-[36px] px-3 rounded-lg border border-amber-500/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+            className="min-h-[36px] px-3 rounded-lg border border-amber-500/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingServerModels ? 'animate-spin' : ''}`} />
             <span>새로고침</span>
@@ -5463,17 +5408,13 @@ export const App: React.FC = () => {
   const renderServerModelsSection = () => {
     const selectCls = `w-full min-w-0 min-h-[44px] px-3.5 py-2.5 text-xs truncate ${inputSurfaceCls}`;
     const btnCls =
-      'min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 transition-colors disabled:opacity-60 whitespace-nowrap';
+      'min-h-[44px] px-3.5 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-xs font-semibold flex items-center justify-center gap-1 transition-colors disabled:opacity-60 whitespace-nowrap';
     const gpu = serverStatus?.gpu;
     const vramText =
       gpu && gpu.vramTotalMb > 0
         ? `VRAM ${(gpu.vramFreeMb / 1024).toFixed(1)} / ${(gpu.vramTotalMb / 1024).toFixed(1)}GB`
         : '';
-    const sectionTitle = isDesktopCudaActive
-      ? 'PC GPU 모델'
-      : isDesktopMobileActive
-        ? '모바일 기기 모델'
-        : 'PC 서버 모델';
+    const sectionTitle = isDesktopCudaActive ? 'PC GPU 모델' : 'PC 서버 모델';
 
     if (!isServerConnected) {
       return (
@@ -5483,7 +5424,7 @@ export const App: React.FC = () => {
             <span
               className={`px-2 py-0.5 rounded-full text-[12px] font-semibold shrink-0 whitespace-nowrap ${
                 generating
-                  ? 'bg-[#29B6F6]/15 text-[#0284C7] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                  ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                   : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
               }`}
             >
@@ -5492,7 +5433,7 @@ export const App: React.FC = () => {
           </div>
           {generating ? (
             <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 py-2">
-              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#29B6F6] dark:text-[#F472B6]" />
+              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[var(--kora-accent)]" />
               <span className="truncate">{activeGeneratingPhaseLabel}</span>
             </div>
           ) : loadingServerModels ? (
@@ -5562,7 +5503,7 @@ export const App: React.FC = () => {
           <div className="flex items-center justify-between gap-2 min-w-0">
             <span className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">메인 모델</span>
             {serverOntologyGuidance.architectureLabel && (
-              <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-[#29B6F6]/15 text-[#0EA5E9] border border-[#29B6F6]/30 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:border-[#F472B6]/30 truncate max-w-[60%]">
+              <span className="px-2 py-0.5 rounded-full text-[12px] font-semibold bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)] truncate max-w-[60%]">
                 {serverOntologyGuidance.architectureLabel}
               </span>
             )}
@@ -5583,14 +5524,14 @@ export const App: React.FC = () => {
           </select>
         </label>
 
-        {serverSelectedMainConvertible && !isDesktopMobileActive && (
+        {serverSelectedMainConvertible && (
           <div
             data-testid="server-gguf-convert-box"
-            className="rounded-xl border border-violet-500/30 bg-violet-500/[0.06] p-2.5 space-y-2"
+            className="rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] p-2.5 space-y-2"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-[12px] font-semibold text-violet-700 dark:text-violet-300 truncate">
+                <p className="text-[12px] font-semibold text-[var(--kora-accent-text)] truncate">
                   GGUF 양자화 변환 (VRAM 절감 · INT8 자동 역양자화)
                 </p>
                 <p className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
@@ -5603,7 +5544,7 @@ export const App: React.FC = () => {
                   pcConvertJob && (pcConvertJob.status === 'queued' || pcConvertJob.status === 'running')
                 )}
                 onClick={() => setPcConvertPanelOpen((v) => !v)}
-                className="min-h-[34px] px-2.5 rounded-lg bg-violet-500/15 hover:bg-violet-500/25 text-violet-700 dark:text-violet-200 text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
+                className="min-h-[34px] px-2.5 rounded-lg bg-[var(--kora-accent-soft)] hover:brightness-105 text-[var(--kora-accent-text)] text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 disabled:opacity-50"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>{pcConvertPanelOpen ? '접기' : 'GGUF 변환'}</span>
@@ -5611,7 +5552,7 @@ export const App: React.FC = () => {
             </div>
 
             {pcConvertPanelOpen && (
-              <div className="space-y-2 pt-1.5 border-t border-violet-500/20">
+              <div className="space-y-2 pt-1.5 border-t border-[var(--kora-accent-border)]">
                 <div className="grid grid-cols-2 gap-1.5">
                   {(
                     [
@@ -5627,7 +5568,7 @@ export const App: React.FC = () => {
                       onClick={() => setPcConvertGrade(opt.id)}
                       className={`px-2.5 py-1.5 rounded-lg border text-left transition-colors ${
                         pcConvertGrade === opt.id
-                          ? 'bg-violet-500/20 border-violet-500 text-violet-800 dark:text-violet-200'
+                          ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent)] text-[var(--kora-accent-text)]'
                           : 'border-slate-200/80 dark:border-white/10 bg-white/60 dark:bg-white/[0.04] text-slate-700 dark:text-slate-200'
                       }`}
                     >
@@ -5644,7 +5585,7 @@ export const App: React.FC = () => {
                     type="checkbox"
                     checked={pcConvertDeleteSource}
                     onChange={(e) => setPcConvertDeleteSource(e.target.checked)}
-                    className="rounded border-slate-300 dark:border-slate-600 accent-violet-500"
+                    className="rounded border-slate-300 dark:border-slate-600 accent-[var(--kora-accent)]"
                   />
                   <span>변환 완료 후 원본 파일 삭제 (해제 시 원본 보관)</span>
                 </label>
@@ -5653,7 +5594,7 @@ export const App: React.FC = () => {
                   type="button"
                   disabled={pcConvertStarting}
                   onClick={() => void handleStartPcServerModelConvert()}
-                  className="w-full min-h-[38px] px-3 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="w-full min-h-[38px] px-3 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   {pcConvertStarting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -5670,12 +5611,12 @@ export const App: React.FC = () => {
         {pcConvertJob && (pcConvertJob.status === 'queued' || pcConvertJob.status === 'running') && (
           <div
             data-testid="server-gguf-convert-progress"
-            className="rounded-xl border border-violet-500/40 bg-violet-500/10 p-3 space-y-2"
+            className="rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] p-3 space-y-2"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">
                 <p className="text-xs font-bold truncate flex items-center gap-1.5">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-500 shrink-0" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--kora-accent)] shrink-0" />
                   <span className="truncate">
                     {pcConvertJob.weightType} GGUF 변환 중 · {pcConvertJob.sourceDisplayName}
                   </span>
@@ -5684,7 +5625,7 @@ export const App: React.FC = () => {
                   <span
                     className={`px-1.5 py-0.5 rounded font-semibold ${
                       pcConvertJob.stage === 'dequantizing'
-                        ? 'bg-violet-500 text-white'
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : pcConvertJob.usedInt8Preprocess
                           ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300'
                           : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
@@ -5698,7 +5639,7 @@ export const App: React.FC = () => {
                       pcConvertJob.stage === 'quantizing' ||
                       pcConvertJob.stage === 'verifying' ||
                       pcConvertJob.stage === 'rescanning'
-                        ? 'bg-violet-500 text-white'
+                        ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                         : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
                     }`}
                   >
@@ -5711,7 +5652,7 @@ export const App: React.FC = () => {
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
-                <span className="text-[12px] font-mono font-semibold tabular-nums text-violet-700 dark:text-violet-200">
+                <span className="text-[12px] font-mono font-semibold tabular-nums text-[var(--kora-accent-text)]">
                   <CountUpNumber value={pcConvertJob.percent} suffix="%" />
                 </span>
                 <button
@@ -5726,7 +5667,7 @@ export const App: React.FC = () => {
             </div>
             <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
               <div
-                className="rona-progress-shimmer h-full bg-violet-500 transition-[width] duration-500 ease-[var(--rona-ease-out)]"
+                className="rona-progress-shimmer h-full bg-[var(--kora-accent)] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                 style={{ width: `${Math.max(4, pcConvertJob.percent)}%` }}
               />
             </div>
@@ -5839,7 +5780,7 @@ export const App: React.FC = () => {
             onClick={() => void handleToggleOntologyAdvice(!ontologyAdviceEnabled)}
             className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 disabled:opacity-60 ${
               !ontologyAdviceEnabled
-                ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                ? 'bg-[var(--kora-accent)]'
                 : 'bg-slate-300 dark:bg-white/20'
             }`}
           >
@@ -5977,7 +5918,7 @@ export const App: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto min-w-0 shrink-0">
             {activeStudioMode === 'video' ? (
               <div className="relative flex items-center min-w-0 w-full sm:flex-1 md:flex-initial md:max-w-[210px]">
-                <Film className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0 pointer-events-none absolute left-2.5" />
+                <Film className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0 pointer-events-none absolute left-2.5" />
                 <select
                   aria-label="영상 모델 선택"
                   data-testid="header-video-model-select"
@@ -5997,7 +5938,7 @@ export const App: React.FC = () => {
                         : null
                     );
                   }}
-                  className="w-full min-h-[44px] pl-7 pr-7 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold text-slate-900 dark:text-slate-100 truncate appearance-none cursor-pointer disabled:opacity-80 transition-colors"
+                  className="w-full min-h-[44px] pl-7 pr-7 rounded-xl border border-[var(--kora-accent-border)] bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-xs font-semibold text-slate-900 dark:text-slate-100 truncate appearance-none cursor-pointer disabled:opacity-80 transition-colors"
                 >
                   {activeVideoModels.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -6022,11 +5963,11 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void handleOpenModelConfig()}
-                    className="min-h-[44px] px-2 sm:px-3 rounded-xl border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors"
+                    className="min-h-[44px] px-2 sm:px-3 rounded-xl border border-[var(--kora-accent-border)] bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors"
                     title="모델 설정"
                     aria-label="모델 설정"
                   >
-                    <Sliders className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                    <Sliders className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                     <span>모델 설정</span>
                   </button>
                 )}
@@ -6040,11 +5981,11 @@ export const App: React.FC = () => {
                         : { tab: 'huggingface', mode: 'image' }
                     )
                   }
-                  className="min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors"
+                  className="min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors"
                   title="모델 허브 열기"
                   aria-label="모델 허브"
                 >
-                  <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                  <Download className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                   <span>모델 허브</span>
                 </button>
 
@@ -6054,11 +5995,11 @@ export const App: React.FC = () => {
                     setImageSearchOpen(true);
                     setImageSearchHint('');
                   }}
-                  className="min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors"
+                  className="min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors"
                   title="이미지 검색"
                   aria-label="이미지 검색"
                 >
-                  <Search className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                  <Search className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                   <span>이미지 검색</span>
                 </button>
               </div>
@@ -6106,11 +6047,11 @@ export const App: React.FC = () => {
               onClick={() => {
                 if (!generating) setModelPickerOpen(true);
               }}
-              className={`min-h-[44px] px-3 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 min-w-0 w-full sm:w-auto sm:min-w-[220px] sm:max-w-md transition-colors ${
-                generating ? 'opacity-80 cursor-default' : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6]'
+              className={`min-h-[44px] px-3 rounded-xl border border-[var(--kora-accent-border)] bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 min-w-0 w-full sm:w-auto sm:min-w-[220px] sm:max-w-md transition-colors ${
+                generating ? 'opacity-80 cursor-default' : 'hover:border-[var(--kora-accent)]'
               }`}
             >
-              <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+              <Cpu className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
               <span className="min-w-0 flex-1 text-left">
                 <MarqueeText
                   text={
@@ -6137,7 +6078,7 @@ export const App: React.FC = () => {
                       className={`px-1 py-0.2 rounded text-[12px] font-mono font-bold uppercase shrink-0 ${
                         sv === 'sft'
                           ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                          : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                          : 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                       }`}
                     >
                       {sv}
@@ -6154,7 +6095,7 @@ export const App: React.FC = () => {
             className={`rounded-xl px-4 py-2.5 text-xs flex items-center justify-between gap-2 border ${
               notice.kind === 'error'
                 ? 'bg-[#FB7185]/14 border-[#FB7185]/35 text-[#E11D48] dark:text-[#FB7185]'
-                : 'bg-[#29B6F6]/12 border-[#29B6F6]/35 text-[#0EA5E9] dark:bg-[#F472B6]/14 dark:border-[#F472B6]/35 dark:text-[#F472B6]'
+                : 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]'
             }`}
           >
             <div className="min-w-0 flex-1 flex items-center gap-2">
@@ -6200,7 +6141,7 @@ export const App: React.FC = () => {
               className={`rounded-2xl px-3.5 py-3 border space-y-2 min-w-0 ${
                 serverOntologyGuidance.advisories.some((a) => a.severity === 'warn')
                   ? 'bg-amber-500/10 border-amber-500/35 text-amber-900 dark:text-amber-200'
-                  : 'bg-[#29B6F6]/10 border-[#29B6F6]/30 text-slate-800 dark:bg-[#F472B6]/10 dark:border-[#F472B6]/30 dark:text-slate-100'
+                  : 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] text-slate-800 dark:text-slate-100'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
@@ -6208,7 +6149,7 @@ export const App: React.FC = () => {
                   {serverOntologyGuidance.advisories.some((a) => a.severity === 'warn') ? (
                     <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   ) : (
-                    <Info className="w-4 h-4 text-[#0EA5E9] dark:text-[#F472B6] shrink-0" />
+                    <Info className="w-4 h-4 text-[var(--kora-accent-text)] shrink-0" />
                   )}
                   <span className="text-xs font-bold">권장 설정 안내</span>
                   {serverOntologyGuidance.architectureLabel && (
@@ -6228,7 +6169,7 @@ export const App: React.FC = () => {
                       type="button"
                       disabled={generating}
                       onClick={() => void handleApplyOntologyRecommendation()}
-                      className="h-9 px-3 rounded-xl bg-[#29B6F6] hover:bg-[#0EA5E9] text-white dark:bg-[#F472B6] dark:hover:bg-[#EC4899] dark:text-[#1F0714] text-xs font-bold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+                      className="h-9 px-3 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-xs font-bold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
                     >
                       권장값 적용
                     </button>
@@ -6281,7 +6222,7 @@ export const App: React.FC = () => {
                 className={`${cardSurfaceCls} p-3 space-y-2.5 shadow-sm`}
               >
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
-                  {(isDesktopHost || serverIntegrationEnabled) && (
+                  {!isDesktopHost && serverIntegrationEnabled && (
                     <div className="flex items-center justify-between gap-2 shrink-0 w-full sm:w-auto">
                       <div className="shrink-0">
                         {renderBackendSourceToggle('generate', true)}
@@ -6290,7 +6231,7 @@ export const App: React.FC = () => {
                         type="button"
                         disabled={generating}
                         onClick={() => setModelPickerOpen(true)}
-                        className="sm:hidden h-10 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
+                        className="sm:hidden h-10 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-xs font-semibold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60"
                       >
                         모델 목록
                       </button>
@@ -6348,7 +6289,7 @@ export const App: React.FC = () => {
                       onClick={() => setModelPickerOpen(true)}
                       className={`${
                         isDesktopHost || serverIntegrationEnabled ? 'hidden sm:inline-flex' : 'inline-flex'
-                      } items-center justify-center h-10 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60`}
+                      } items-center justify-center h-10 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-xs font-semibold shrink-0 whitespace-nowrap transition-colors disabled:opacity-60`}
                     >
                       모델 목록
                     </button>
@@ -6367,7 +6308,7 @@ export const App: React.FC = () => {
                         type="button"
                         disabled={loadingServerModels}
                         onClick={() => void refreshServerCatalog(false)}
-                        className="text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                        className="text-[12px] font-semibold text-[var(--kora-accent-text)] inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
                       >
                         <RefreshCw className={`w-3 h-3 ${loadingServerModels ? 'animate-spin' : ''}`} />
                         <span>새로고침</span>
@@ -6378,7 +6319,7 @@ export const App: React.FC = () => {
                       data-testid="generate-server-busy-status"
                       className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 py-1 min-w-0"
                     >
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--kora-accent)] shrink-0" />
                       <span className="truncate">{activeGeneratingPhaseLabel}</span>
                     </div>
                   ) : loadingServerModels ? (
@@ -6408,7 +6349,7 @@ export const App: React.FC = () => {
                             className={`px-1.5 py-0.5 rounded text-[12px] font-mono font-bold uppercase shrink-0 ${
                               sv === 'sft'
                                 ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                                : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                                : 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                             }`}
                           >
                             {sv}
@@ -6433,7 +6374,7 @@ export const App: React.FC = () => {
                             ? { aspectRatio: `${videoResult.width} / ${videoResult.height}` }
                             : undefined
                         }
-                        className="w-full max-h-[340px] mx-auto rounded-xl overflow-hidden border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-black flex items-center justify-center"
+                        className="w-full max-h-[340px] mx-auto rounded-xl overflow-hidden border border-[var(--kora-accent-border)] bg-black flex items-center justify-center"
                       >
                         <video
                           key={videoResult.videoUrl}
@@ -6456,7 +6397,7 @@ export const App: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setVideoResult(null)}
-                              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 text-[12px] font-semibold hover:border-[#29B6F6] dark:hover:border-[#F472B6]"
+                              className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 text-[12px] font-semibold hover:border-[var(--kora-accent)]"
                             >
                               구도 편집
                             </button>
@@ -6465,7 +6406,7 @@ export const App: React.FC = () => {
                             type="button"
                             disabled={videoSaving}
                             onClick={() => void handleSaveVideo()}
-                            className="h-8 px-3 rounded-lg bg-[#29B6F6] dark:bg-[#F472B6] text-white dark:text-[#1F0714] text-[12px] font-bold inline-flex items-center gap-1 disabled:opacity-60"
+                            className="h-8 px-3 rounded-lg bg-[var(--kora-accent)] text-[var(--kora-accent-ink)] text-[12px] font-bold inline-flex items-center gap-1 disabled:opacity-60"
                           >
                             <Download className="w-3.5 h-3.5 shrink-0" />
                             <span>{videoSaving ? '저장 중…' : '영상 저장'}</span>
@@ -6498,16 +6439,16 @@ export const App: React.FC = () => {
                         ) : null;
                       })()}
                       {videoSubmitting && (
-                        <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
+                        <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[var(--kora-accent-border)] p-3 space-y-1.5">
                           {typeof videoProgress?.totalChunks === 'number' &&
                             typeof videoProgress?.targetFrames === 'number' && (
                               <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums min-w-0">
-                                <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                                <span className="truncate font-semibold text-[var(--kora-accent-text)]">
                                   {`청크 ${videoProgress.chunkIndex ?? 0}/${videoProgress.totalChunks} · ${videoProgress.framesDone ?? 0}/${videoProgress.targetFrames}프레임`}
                                 </span>
                                 <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
                                   <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
-                                  <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-bold">
                                     경과{' '}
                                     <LiveElapsedText
                                       active={videoSubmitting}
@@ -6523,7 +6464,7 @@ export const App: React.FC = () => {
                               className={`truncate ${
                                 typeof videoProgress?.totalChunks === 'number'
                                   ? 'text-[12px] text-slate-500 dark:text-slate-400'
-                                  : 'font-semibold text-[#0EA5E9] dark:text-[#F472B6]'
+                                  : 'font-semibold text-[var(--kora-accent-text)]'
                               }`}
                             >
                               <MarqueeText>
@@ -6533,7 +6474,7 @@ export const App: React.FC = () => {
                             {typeof videoProgress?.totalChunks !== 'number' && (
                               <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
                                 <CountUpNumber value={Math.round(videoProgress?.percent ?? 5)} suffix="%" />
-                                <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-bold">
                                   <LiveElapsedText
                                     active={videoSubmitting}
                                     startedAt={videoGenStartedAt}
@@ -6545,7 +6486,7 @@ export const App: React.FC = () => {
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                             <div
-                              className="rona-progress-shimmer h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
+                              className="rona-progress-shimmer h-full bg-[var(--kora-accent)] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                               style={{ width: `${Math.min(99, Math.max(4, Math.round(videoProgress?.percent ?? 5)))}%` }}
                             />
                           </div>
@@ -6587,7 +6528,7 @@ export const App: React.FC = () => {
                           draggable={false}
                           className="hidden dark:block w-36 h-36 sm:w-40 sm:h-40 object-contain select-none"
                         />
-                        <span className="text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] flex items-center gap-1">
+                        <span className="text-[12px] font-semibold text-[var(--kora-accent-text)] flex items-center gap-1">
                           <Film className="w-3 h-3 shrink-0" />
                           <span>
                             {videoInputMode === 'i2v'
@@ -6606,16 +6547,16 @@ export const App: React.FC = () => {
                       </button>
 
                       {videoSubmitting && (
-                        <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
+                        <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[var(--kora-accent-border)] p-3 space-y-1.5">
                           {typeof videoProgress?.totalChunks === 'number' &&
                             typeof videoProgress?.targetFrames === 'number' && (
                               <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums min-w-0">
-                                <span className="truncate font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                                <span className="truncate font-semibold text-[var(--kora-accent-text)]">
                                   {`청크 ${videoProgress.chunkIndex ?? 0}/${videoProgress.totalChunks} · ${videoProgress.framesDone ?? 0}/${videoProgress.targetFrames}프레임`}
                                 </span>
                                 <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
                                   <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
-                                  <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                  <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-bold">
                                     경과{' '}
                                     <LiveElapsedText
                                       active={videoSubmitting}
@@ -6631,7 +6572,7 @@ export const App: React.FC = () => {
                               className={`truncate ${
                                 typeof videoProgress?.totalChunks === 'number'
                                   ? 'text-[12px] text-slate-500 dark:text-slate-400'
-                                  : 'font-semibold text-[#0EA5E9] dark:text-[#F472B6]'
+                                  : 'font-semibold text-[var(--kora-accent-text)]'
                               }`}
                             >
                               <MarqueeText>
@@ -6641,7 +6582,7 @@ export const App: React.FC = () => {
                             {typeof videoProgress?.totalChunks !== 'number' && (
                               <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
                                 <CountUpNumber value={Math.round(videoProgress?.percent ?? 5)} suffix="%" />
-                                <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                                <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-bold">
                                   <LiveElapsedText
                                     active={videoSubmitting}
                                     startedAt={videoGenStartedAt}
@@ -6653,7 +6594,7 @@ export const App: React.FC = () => {
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                             <div
-                              className="rona-progress-shimmer h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
+                              className="rona-progress-shimmer h-full bg-[var(--kora-accent)] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                               style={{ width: `${Math.min(99, Math.max(4, Math.round(videoProgress?.percent ?? 5)))}%` }}
                             />
                           </div>
@@ -6735,7 +6676,7 @@ export const App: React.FC = () => {
 
                     {!generating && latestResult?.dataUrl && (
                       <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full bg-black/75 border border-white/15 text-[12px] font-semibold text-white flex items-center gap-1 opacity-90 group-hover:opacity-100">
-                        <Images className="w-3 h-3 text-[#38BDF8] dark:text-[#F472B6]" />
+                        <Images className="w-3 h-3 text-[var(--kora-accent)]" />
                         갤러리 열기
                       </span>
                     )}
@@ -6750,7 +6691,7 @@ export const App: React.FC = () => {
                           <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums">
                             <span className="truncate flex items-center gap-1.5">
                               {batchProgress && batchProgress.total > 1 && (
-                                <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/25 text-[#38BDF8] dark:bg-[#F472B6]/25 dark:text-[#F472B6] font-bold shrink-0">
+                                <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-bold shrink-0">
                                   {batchProgress.current} / {batchProgress.total}장 생성 중
                                 </span>
                               )}
@@ -6762,7 +6703,7 @@ export const App: React.FC = () => {
                               <span>
                                 <CountUpNumber value={liveProg.percent} suffix="%" /> · {liveProg.stageBadge}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/20 text-[#38BDF8] dark:bg-[#F472B6]/20 dark:text-[#F472B6] font-bold">
+                              <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-bold">
                                 <LiveElapsedText
                                   active={generating}
                                   startedAt={genStartedAt}
@@ -6773,7 +6714,7 @@ export const App: React.FC = () => {
                           </div>
                           <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
                             <div
-                              className="rona-progress-shimmer h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
+                              className="rona-progress-shimmer h-full bg-[var(--kora-accent)] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                               style={{ width: `${Math.min(100, Math.max(0, liveProg.percent))}%` }}
                             />
                           </div>
@@ -6796,7 +6737,7 @@ export const App: React.FC = () => {
                       className={`aspect-square w-full max-w-[232px] sm:max-w-[256px] mx-auto rounded-[22px] bg-[var(--kora-bg)] border border-[var(--kora-border-strong)] p-4 flex flex-col items-center justify-center gap-2 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kora-accent)] ${
                         generating
                           ? 'cursor-default opacity-90'
-                          : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6] cursor-pointer'
+                          : 'hover:border-[var(--kora-accent)] cursor-pointer'
                       }`}
                     >
                       <img
@@ -6811,7 +6752,7 @@ export const App: React.FC = () => {
                         draggable={false}
                         className="hidden dark:block w-36 h-36 sm:w-40 sm:h-40 object-contain select-none"
                       />
-                      <span className="text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] flex items-center gap-1">
+                      <span className="text-[12px] font-semibold text-[var(--kora-accent-text)] flex items-center gap-1">
                         <Images className="w-3 h-3" />
                         탭하여 통합 갤러리 열기
                       </span>
@@ -6823,11 +6764,11 @@ export const App: React.FC = () => {
                         highWaterPercent: highWaterPercentRef.current,
                       });
                       return (
-                        <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/35 dark:border-[#F472B6]/35 p-3 space-y-1.5">
+                        <div className="w-full rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[var(--kora-accent-border)] p-3 space-y-1.5">
                           <div className="flex items-center justify-between gap-2 text-[12px] font-mono tabular-nums">
-                            <span className="truncate flex items-center gap-1.5 font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                            <span className="truncate flex items-center gap-1.5 font-semibold text-[var(--kora-accent-text)]">
                               {batchProgress && batchProgress.total > 1 && (
-                                <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 dark:bg-[#F472B6]/15 font-bold shrink-0">
+                                <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] font-bold shrink-0">
                                   {batchProgress.current} / {batchProgress.total}장 생성 중
                                 </span>
                               )}
@@ -6839,7 +6780,7 @@ export const App: React.FC = () => {
                               <span>
                                 <CountUpNumber value={liveProg.percent} suffix="%" /> · {liveProg.stageBadge}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
+                              <span className="px-1.5 py-0.5 rounded-md bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-bold">
                                 <LiveElapsedText
                                   active={generating}
                                   startedAt={genStartedAt}
@@ -6850,7 +6791,7 @@ export const App: React.FC = () => {
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                             <div
-                              className="rona-progress-shimmer h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
+                              className="rona-progress-shimmer h-full bg-[var(--kora-accent)] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                               style={{ width: `${Math.min(100, Math.max(0, liveProg.percent))}%` }}
                             />
                           </div>
@@ -6870,7 +6811,7 @@ export const App: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => void window.rona?.gallery.open()}
-                        className="font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
+                        className="font-semibold text-[var(--kora-accent-text)] hover:underline"
                       >
                         갤러리 전체 보기
                       </button>
@@ -6885,7 +6826,7 @@ export const App: React.FC = () => {
                             onClick={() => setLatestResult(item)}
                             className={`rona-spring-press relative w-14 h-16 rounded-lg overflow-hidden shrink-0 border transition-[border-color,opacity] bg-[var(--kora-bg)] ${
                               isSelected
-                                ? 'border-[#29B6F6] dark:border-[#F472B6] ring-2 ring-[#29B6F6]/30 dark:ring-[#F472B6]/30'
+                                ? 'border-[var(--kora-accent)] ring-2 ring-[var(--kora-accent-soft)]'
                                 : 'border-slate-200/80 dark:border-white/10 opacity-85 hover:opacity-100'
                             }`}
                             title={`시드 ${item.seed}`}
@@ -6939,7 +6880,7 @@ export const App: React.FC = () => {
                   return (
                     <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-slate-200/70 dark:border-white/10 px-3 py-2 text-[12px] space-y-1">
                       <div className="flex items-center justify-between gap-2 font-semibold flex-wrap">
-                        <span className="flex items-center gap-1.5 text-[#0EA5E9] dark:text-[#F472B6] tabular-nums">
+                        <span className="flex items-center gap-1.5 text-[var(--kora-accent-text)] tabular-nums">
                           <Clock className="w-3.5 h-3.5" />
                           완료 시간: {formatSeconds(latestResult.elapsedMs)}
                         </span>
@@ -6950,7 +6891,7 @@ export const App: React.FC = () => {
                               <span
                                 className={`px-1.5 py-0.5 rounded-md text-[12px] font-sans font-semibold ${
                                   seedBar.isPinned
-                                    ? 'bg-[#29B6F6]/15 text-[#0284C7] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
+                                    ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                                     : 'bg-slate-100 text-slate-500 dark:bg-white/10 dark:text-slate-300'
                                 }`}
                               >
@@ -6967,8 +6908,8 @@ export const App: React.FC = () => {
                             }}
                             className={`h-7 px-2.5 rounded-lg border text-[12px] font-semibold transition-colors ${
                               seedBar.isPinned
-                                ? 'border-[#29B6F6]/50 bg-[#29B6F6]/10 text-[#0284C7] hover:bg-[#29B6F6]/20 dark:border-[#F472B6]/50 dark:bg-[#F472B6]/15 dark:text-[#F472B6] dark:hover:bg-[#F472B6]/25'
-                                : 'border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
+                                ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] hover:brightness-105'
+                                : 'border-slate-200 dark:border-white/15 bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-200 hover:border-[var(--kora-accent)]'
                             }`}
                           >
                             {seedBar.buttonLabel}
@@ -6980,12 +6921,12 @@ export const App: React.FC = () => {
                         latestResult.accelerator ||
                         engineStatus?.sdActiveBackend) && (
                         <details className="pt-0.5 font-mono text-[12px] text-slate-500 dark:text-slate-400">
-                          <summary className="cursor-pointer select-none font-semibold hover:text-[#0EA5E9] dark:hover:text-[#F472B6]">
+                          <summary className="cursor-pointer select-none font-semibold hover:text-[var(--kora-accent-text)]">
                             상세 타이밍 · 엔진 정보
                           </summary>
                           <div className="mt-1 space-y-0.5 break-words">
                             {(latestResult.accelerator || engineStatus?.sdActiveBackend) && (
-                              <p className="font-semibold text-[#0EA5E9] dark:text-[#F472B6]">
+                              <p className="font-semibold text-[var(--kora-accent-text)]">
                                 {normalizeBackendDisplayLabel(
                                   latestResult.accelerator || engineStatus?.sdActiveBackend
                                 )}
@@ -7132,7 +7073,7 @@ export const App: React.FC = () => {
                       className={`rounded-2xl px-3.5 py-2.5 border text-xs flex items-start justify-between gap-2 min-w-0 ${
                         videoStatusNotice.tone === 'warning'
                           ? 'bg-amber-500/10 border-amber-500/35 text-amber-900 dark:text-amber-200'
-                          : 'bg-[#29B6F6]/10 border-[#29B6F6]/30 text-slate-800 dark:bg-[#F472B6]/10 dark:border-[#F472B6]/30 dark:text-slate-100'
+                          : 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] text-slate-800 dark:text-slate-100'
                       }`}
                     >
                       <div className="flex items-start gap-2 min-w-0 flex-1">
@@ -7234,7 +7175,7 @@ export const App: React.FC = () => {
                               onClick={() => handleSelectVideoExecMode(id)}
                               className={`h-9 px-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors ${
                                 active
-                                  ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                  ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                                   : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
                               }`}
                             >
@@ -7282,7 +7223,7 @@ export const App: React.FC = () => {
                               }}
                               className={`p-2.5 rounded-xl border text-left min-w-0 flex flex-col justify-between gap-1.5 transition-colors ${
                                 active
-                                  ? 'border-[#29B6F6] bg-[#29B6F6]/12 text-slate-900 dark:border-[#F472B6] dark:bg-[#F472B6]/14 dark:text-slate-100'
+                                  ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-slate-900 dark:text-slate-100'
                                   : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-700 dark:text-slate-200'
                               }`}
                             >
@@ -7371,7 +7312,7 @@ export const App: React.FC = () => {
                                 onClick={() =>
                                   void handleInstallVideoModelBundle(selectedVideoModelOption.id)
                                 }
-                                className="h-9 w-full px-3 rounded-xl bg-[#29B6F6] hover:bg-[#0EA5E9] text-white dark:bg-[#F472B6] dark:hover:bg-[#EC4899] dark:text-[#1F0714] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors disabled:opacity-65"
+                                className="h-9 w-full px-3 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors disabled:opacity-65"
                               >
                                 <Download className="w-3.5 h-3.5 shrink-0" />
                                 <span className="truncate">
@@ -7394,7 +7335,7 @@ export const App: React.FC = () => {
                                 onClick={() =>
                                   void handleInstallVideoModelBundle('neodragon', 't2v_first_frame')
                                 }
-                                className="h-9 w-full px-3 rounded-xl border border-[#29B6F6]/45 bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 text-[#0284C7] dark:border-[#F472B6]/45 dark:bg-[#F472B6]/14 dark:hover:bg-[#F472B6]/24 dark:text-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors disabled:opacity-65"
+                                className="h-9 w-full px-3 rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] hover:brightness-105 text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors disabled:opacity-65"
                               >
                                 <Download className="w-3.5 h-3.5 shrink-0" />
                                 <span className="truncate">
@@ -7426,7 +7367,7 @@ export const App: React.FC = () => {
                                           selectedVideoModelOption.id
                                         )
                                       }
-                                      className="h-9 w-full px-2.5 rounded-xl bg-[#29B6F6] hover:bg-[#0EA5E9] text-white dark:bg-[#F472B6] dark:hover:bg-[#EC4899] dark:text-[#1F0714] text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors disabled:opacity-65"
+                                      className="h-9 w-full px-2.5 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors disabled:opacity-65"
                                     >
                                       <Download className="w-3.5 h-3.5 shrink-0" />
                                       <span className="truncate">필수 묶음 받기</span>
@@ -7446,7 +7387,7 @@ export const App: React.FC = () => {
                                       ),
                                     })
                                   }
-                                  className="h-9 w-full px-2.5 rounded-xl border border-[#29B6F6]/45 bg-[#29B6F6]/12 hover:bg-[#29B6F6]/20 text-[#0284C7] dark:border-[#F472B6]/45 dark:bg-[#F472B6]/14 dark:hover:bg-[#F472B6]/24 dark:text-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors"
+                                  className="h-9 w-full px-2.5 rounded-xl border border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] hover:brightness-105 text-[var(--kora-accent-text)] text-xs font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors"
                                 >
                                   <Search className="w-3.5 h-3.5 shrink-0" />
                                   <span className="truncate">모델허브에서 찾기</span>
@@ -7564,7 +7505,7 @@ export const App: React.FC = () => {
                               }}
                               className={`h-9 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center transition-colors ${
                                 active
-                                  ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                  ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                                   : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
                               }`}
                             >
@@ -7627,7 +7568,7 @@ export const App: React.FC = () => {
                       <div className="min-w-0 flex-1">
                         <span
                           data-testid="video-preset-status-label"
-                          className="text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] block truncate"
+                          className="text-[12px] font-semibold text-[var(--kora-accent-text)] block truncate"
                         >
                           {hasVideoManualOverrides
                             ? '사용자 설정 적용 중'
@@ -7643,7 +7584,7 @@ export const App: React.FC = () => {
                         type="button"
                         data-testid="video-restore-defaults-btn"
                         onClick={handleRestoreVideoDefaults}
-                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+                        className="h-8 px-2.5 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-[12px] font-semibold inline-flex items-center gap-1 shrink-0 whitespace-nowrap transition-colors"
                       >
                         <RotateCcw className="w-3 h-3 shrink-0" />
                         <span>기본값 복원</span>
@@ -7669,7 +7610,7 @@ export const App: React.FC = () => {
                             }}
                             className={`h-8 w-full rounded-xl text-[12px] font-semibold border flex items-center justify-center transition-colors disabled:opacity-45 disabled:cursor-not-allowed ${
                               active
-                                ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                                 : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300'
                             }`}
                           >
@@ -7864,10 +7805,10 @@ export const App: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => setVideoSeed(-1)}
-                            className="h-9 w-9 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center justify-center shrink-0 transition-colors"
+                            className="h-9 w-9 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] flex items-center justify-center shrink-0 transition-colors"
                             title="랜덤 시드"
                           >
-                            <Dices className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6]" />
+                            <Dices className="w-4 h-4 text-[var(--kora-accent)]" />
                           </button>
                         </div>
                       </div>
@@ -7891,7 +7832,7 @@ export const App: React.FC = () => {
                         onClick={() => void handleToggleVideoSpecWarning(!videoSpecWarningEnabled)}
                         className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
                           !videoSpecWarningEnabled
-                            ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                            ? 'bg-[var(--kora-accent)]'
                             : 'bg-slate-300 dark:bg-white/20'
                         }`}
                       >
@@ -8017,7 +7958,7 @@ export const App: React.FC = () => {
                     onClick={() =>
                       void window.rona?.models.openModelHub({ tab: 'manage', mode: 'lora' })
                     }
-                    className="h-8 px-2.5 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-[#0EA5E9] dark:text-[#F472B6] text-[12px] font-semibold flex items-center gap-1 transition-colors"
+                    className="h-8 px-2.5 rounded-xl border border-[var(--kora-accent-border)] bg-[#FFFFFF] dark:bg-[#0F1117] text-[var(--kora-accent-text)] text-[12px] font-semibold flex items-center gap-1 transition-colors"
                   >
                     <Layers className="w-3.5 h-3.5" />
                     <span>모델 허브</span>
@@ -8025,7 +7966,7 @@ export const App: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setLoraPickerOpen((v) => !v)}
-                    className="h-8 px-2.5 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[12px] font-semibold flex items-center gap-1 transition-colors"
+                    className="h-8 px-2.5 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-[12px] font-semibold flex items-center gap-1 transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>추가</span>
@@ -8035,7 +7976,7 @@ export const App: React.FC = () => {
 
               {/* Collapsible Vault & Manual LoRA Picker */}
               {loraPickerOpen && (
-                <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[#29B6F6]/40 dark:border-[#F472B6]/40 p-3 space-y-2.5">
+                <div className="rounded-xl bg-[#FFFFFF] dark:bg-[#0F1117] border border-[var(--kora-accent-border)] p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[12px] font-bold">
                       {isServerMode ? '연결된 서버 LoRA에서 선택하여 추가' : '로컬 보관함 LoRA에서 선택하여 추가'}
@@ -8046,7 +7987,7 @@ export const App: React.FC = () => {
                         onClick={() =>
                           void window.rona?.models.openModelHub({ tab: 'manage', mode: 'lora' })
                         }
-                        className="text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
+                        className="text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline"
                       >
                         새 LoRA 파일 등록/다운로드 →
                       </button>
@@ -8108,8 +8049,8 @@ export const App: React.FC = () => {
                             }
                             className={`w-full text-left rounded-xl px-2.5 py-2 border flex items-center justify-between gap-2 transition-colors ${
                               alreadyAdded
-                                ? 'bg-[#29B6F6]/10 border-[#29B6F6]/35 dark:bg-[#F472B6]/10 dark:border-[#F472B6]/35 opacity-75 cursor-default'
-                                : 'bg-[#F4F9FD] dark:bg-[#181B24] border-slate-200 dark:border-white/10 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
+                                ? 'bg-[var(--kora-accent-soft)] border-[var(--kora-accent-border)] opacity-75 cursor-default'
+                                : 'bg-[#F4F9FD] dark:bg-[#181B24] border-slate-200 dark:border-white/10 hover:border-[var(--kora-accent)]'
                             }`}
                           >
                             <div className="min-w-0 space-y-0.5">
@@ -8121,7 +8062,7 @@ export const App: React.FC = () => {
                                 <span
                                   className={`px-1.5 py-0.5 rounded text-[12px] font-semibold ${
                                     fMeta?.baseModel
-                                      ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                                       : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
                                   }`}
                                 >
@@ -8132,7 +8073,7 @@ export const App: React.FC = () => {
                                     className={`px-1.5 py-0.5 rounded text-[12px] font-mono font-bold uppercase ${
                                       fVariant === 'sft'
                                         ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
-                                        : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
+                                        : 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                                     }`}
                                   >
                                     {fVariant}
@@ -8142,7 +8083,7 @@ export const App: React.FC = () => {
                                   {(lf.sizeBytes / (1024 * 1024)).toFixed(1)} MB
                                 </span>
                                 {typeof recStrength === 'number' && (
-                                  <span className="text-[12px] font-mono text-[#0EA5E9] dark:text-[#E879F9]">
+                                  <span className="text-[12px] font-mono text-[var(--kora-accent-text)]">
                                     추천 {recStrength}
                                   </span>
                                 )}
@@ -8151,8 +8092,8 @@ export const App: React.FC = () => {
                             <span
                               className={`px-2 py-1 rounded-lg text-[12px] font-semibold shrink-0 ${
                                 alreadyAdded
-                                  ? 'text-[#0EA5E9] dark:text-[#F472B6]'
-                                  : 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                                  ? 'text-[var(--kora-accent-text)]'
+                                  : 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                               }`}
                             >
                               {alreadyAdded ? '추가됨' : '추가'}
@@ -8214,7 +8155,7 @@ export const App: React.FC = () => {
                         setNewLoraInput('');
                         setNewLoraWeightInput('1.0');
                       }}
-                      className="h-8 px-2.5 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-semibold shrink-0 transition-colors"
+                      className="h-8 px-2.5 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-xs font-semibold shrink-0 transition-colors"
                     >
                       추가
                     </button>
@@ -8269,7 +8210,7 @@ export const App: React.FC = () => {
                     return (
                       <div key={loraKey} className="space-y-1">
                         {dropPos === 'top' && (
-                          <div className="h-1 rounded-full bg-[#29B6F6] dark:bg-[#F472B6] shadow-sm" />
+                          <div className="h-1 rounded-full bg-[var(--kora-accent)] shadow-sm" />
                         )}
                         <div
                           ref={(el) => loraDragReorder.registerItemRef(idx, el)}
@@ -8284,9 +8225,9 @@ export const App: React.FC = () => {
                           }
                           className={`rounded-xl border p-2.5 space-y-2 transition-colors ${
                             isDragging
-                              ? 'relative z-30 scale-[1.02] shadow-xl ring-2 ring-[#29B6F6]/70 dark:ring-[#F472B6]/70 border-[#29B6F6] dark:border-[#F472B6] bg-[#FFFFFF] dark:bg-[#202431] select-none'
+                              ? 'relative z-30 scale-[1.02] shadow-xl ring-2 ring-[var(--kora-accent-soft)] border-[var(--kora-accent)] bg-[#FFFFFF] dark:bg-[#202431] select-none'
                               : enabled
-                                ? 'bg-[#FFFFFF] dark:bg-[#0F1117] border-[#29B6F6]/45 dark:border-[#F472B6]/45'
+                                ? 'bg-[#FFFFFF] dark:bg-[#0F1117] border-[var(--kora-accent-border)]'
                                 : 'bg-[#FFFFFF]/65 dark:bg-[#0F1117]/65 border-slate-200/70 dark:border-white/10 opacity-75'
                           }`}
                         >
@@ -8309,7 +8250,7 @@ export const App: React.FC = () => {
                               }}
                               className={`w-10 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
                                 enabled
-                                  ? 'bg-[#29B6F6] dark:bg-[#F472B6]'
+                                  ? 'bg-[var(--kora-accent)]'
                                   : 'bg-slate-300 dark:bg-white/20'
                               }`}
                             >
@@ -8322,7 +8263,7 @@ export const App: React.FC = () => {
                             <span
                               className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono font-bold shrink-0 ${
                                 enabled
-                                  ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                  ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                                   : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
                               }`}
                             >
@@ -8351,7 +8292,7 @@ export const App: React.FC = () => {
                                 <span
                                   className={`inline-block px-1.5 py-0.5 rounded text-[12px] font-semibold ${
                                     meta?.baseModel
-                                      ? 'bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                                      ? 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                                       : 'bg-slate-500/12 text-slate-500 dark:text-slate-400'
                                   }`}
                                 >
@@ -8362,7 +8303,7 @@ export const App: React.FC = () => {
                                     className={`inline-block px-1.5 py-0.5 rounded text-[12px] font-mono font-bold uppercase ${
                                       loraVariant === 'sft'
                                         ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
-                                        : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
+                                        : 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                                     }`}
                                   >
                                     {loraVariant}
@@ -8403,7 +8344,7 @@ export const App: React.FC = () => {
                                 updateActiveLoras(next);
                               }}
                               aria-label={`${displayName} 강도 0.5 감소`}
-                              className="w-7 h-7 rounded-lg border border-slate-200 dark:border-white/12 bg-[#F4F9FD] dark:bg-[#181B24] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center justify-center text-xs font-bold shrink-0 transition-colors"
+                              className="w-7 h-7 rounded-lg border border-slate-200 dark:border-white/12 bg-[#F4F9FD] dark:bg-[#181B24] hover:border-[var(--kora-accent)] flex items-center justify-center text-xs font-bold shrink-0 transition-colors"
                             >
                               -
                             </button>
@@ -8447,7 +8388,7 @@ export const App: React.FC = () => {
                                 updateActiveLoras(next);
                               }}
                               aria-label={`${displayName} 강도 0.5 증가`}
-                              className="w-7 h-7 rounded-lg border border-slate-200 dark:border-white/12 bg-[#F4F9FD] dark:bg-[#181B24] hover:border-[#29B6F6] dark:hover:border-[#F472B6] flex items-center justify-center text-xs font-bold shrink-0 transition-colors"
+                              className="w-7 h-7 rounded-lg border border-slate-200 dark:border-white/12 bg-[#F4F9FD] dark:bg-[#181B24] hover:border-[var(--kora-accent)] flex items-center justify-center text-xs font-bold shrink-0 transition-colors"
                             >
                               +
                             </button>
@@ -8495,8 +8436,8 @@ export const App: React.FC = () => {
                                     }}
                                     className={`px-1.5 py-0.5 rounded-md text-[12px] font-mono font-semibold border transition-colors ${
                                       Math.abs(effectiveWeight - recStrength) < 0.001
-                                        ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
-                                        : 'border-[#29B6F6]/40 text-[#0EA5E9] dark:border-[#F472B6]/40 dark:text-[#F472B6]'
+                                        ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                                        : 'border-[var(--kora-accent-border)] text-[var(--kora-accent-text)]'
                                     }`}
                                     title="탭하여 추천 강도 적용"
                                   >
@@ -8508,7 +8449,7 @@ export const App: React.FC = () => {
                                     href={sourceUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-0.5 text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:underline"
+                                    className="inline-flex items-center gap-0.5 text-[12px] font-semibold text-[var(--kora-accent-text)] hover:underline"
                                     title="원본 모델 페이지 열기"
                                   >
                                     <ExternalLink className="w-2.5 h-2.5" />
@@ -8534,7 +8475,7 @@ export const App: React.FC = () => {
                                       persistCurrentModelPromptState({ prompt: nextPrompt });
                                       schedulePromptSave(nextPrompt);
                                     }}
-                                    className="h-6 px-2 rounded-lg border border-[#29B6F6]/40 dark:border-[#F472B6]/40 text-[12px] font-semibold text-[#0EA5E9] dark:text-[#F472B6] hover:bg-[#29B6F6]/10 dark:hover:bg-[#F472B6]/10 transition-colors"
+                                    className="h-6 px-2 rounded-lg border border-[var(--kora-accent-border)] text-[12px] font-semibold text-[var(--kora-accent-text)] hover:bg-[var(--kora-accent-soft)] transition-colors"
                                   >
                                     전체 삽입
                                   </button>
@@ -8557,7 +8498,7 @@ export const App: React.FC = () => {
                                     setEditLoraSourceUrl(meta?.sourceUrl || '');
                                     setEditLoraNotes(meta?.notes || '');
                                   }}
-                                  className="h-6 px-2 rounded-lg border border-slate-200 dark:border-white/12 text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6] inline-flex items-center gap-1 transition-colors"
+                                  className="h-6 px-2 rounded-lg border border-slate-200 dark:border-white/12 text-[12px] font-semibold text-slate-600 dark:text-slate-300 hover:border-[var(--kora-accent)] inline-flex items-center gap-1 transition-colors"
                                 >
                                   <Edit3 className="w-2.5 h-2.5" />
                                   트리거/정보 편집
@@ -8589,8 +8530,8 @@ export const App: React.FC = () => {
                                       }}
                                       className={`px-2 py-0.5 rounded-lg text-[12px] font-mono border transition-colors ${
                                         active
-                                          ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714] font-semibold'
-                                          : 'bg-[#F4F9FD] dark:bg-[#181B24] border-slate-200 dark:border-white/12 text-[#1E293B] dark:text-[#F1F5F9] hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
+                                          ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)] font-semibold'
+                                          : 'bg-[#F4F9FD] dark:bg-[#181B24] border-slate-200 dark:border-white/12 text-[#1E293B] dark:text-[#F1F5F9] hover:border-[var(--kora-accent)]'
                                       }`}
                                       title={
                                         active
@@ -8619,7 +8560,7 @@ export const App: React.FC = () => {
                             )}
 
                             {isEditingMeta && (
-                              <div className="rounded-xl bg-[#F4F9FD] dark:bg-[#181B24] border border-[#29B6F6]/40 dark:border-[#F472B6]/40 p-2.5 space-y-2">
+                              <div className="rounded-xl bg-[#F4F9FD] dark:bg-[#181B24] border border-[var(--kora-accent-border)] p-2.5 space-y-2">
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                                   <div>
                                     <label className="block text-[12px] font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -8661,7 +8602,7 @@ export const App: React.FC = () => {
                                               ? opt.id === 'sft'
                                                 ? 'bg-amber-500 border-amber-500 text-white'
                                                 : opt.id === 'base'
-                                                  ? 'bg-sky-500 border-sky-500 text-white'
+                                                  ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                                                   : 'bg-slate-700 border-slate-700 text-white dark:bg-white/20 dark:border-white/30'
                                               : 'border-slate-200 dark:border-white/12 text-slate-600 dark:text-slate-300'
                                           }`}
@@ -8745,7 +8686,7 @@ export const App: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => void handleSaveLoraEditorMeta(l, idx, meta)}
-                                    className="h-7 px-2.5 rounded-lg bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-[12px] font-semibold transition-colors"
+                                    className="h-7 px-2.5 rounded-lg bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-[12px] font-semibold transition-colors"
                                   >
                                     저장
                                   </button>
@@ -8755,7 +8696,7 @@ export const App: React.FC = () => {
                           </div>
                         </div>
                         {dropPos === 'bottom' && (
-                          <div className="h-1 rounded-full bg-[#29B6F6] dark:bg-[#F472B6] shadow-sm" />
+                          <div className="h-1 rounded-full bg-[var(--kora-accent)] shadow-sm" />
                         )}
                       </div>
                     );
@@ -8790,9 +8731,9 @@ export const App: React.FC = () => {
                       })
                     )
                   }
-                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
+                  className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-xs font-semibold flex items-center justify-center gap-1 transition-colors"
                 >
-                  <RefreshCw className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+                  <RefreshCw className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                   <span>엔진 점검</span>
                 </button>
                 <button
@@ -8818,7 +8759,7 @@ export const App: React.FC = () => {
 
             {/* 2-Segment Device Source Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              {(isDesktopHost || serverIntegrationEnabled) && (
+              {!isDesktopHost && serverIntegrationEnabled && (
                 <div className="shrink-0">{renderBackendSourceToggle('engine')}</div>
               )}
               <span className="text-[12px] text-slate-500 dark:text-slate-400 truncate">
@@ -8826,15 +8767,11 @@ export const App: React.FC = () => {
                   ? isServerConnected
                     ? `PC GPU 사용 중 · ${serverStatus?.gpu?.deviceName || 'NVIDIA GPU'}`
                     : '로컬 엔진 연결 확인 중'
-                  : isDesktopMobileActive
+                  : isServerMode
                     ? isServerConnected
-                      ? `모바일 노드 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
-                      : '모바일 노드 미연결 · 홈 > 로컬 엔진 · 기기 연동'
-                    : isServerMode
-                      ? isServerConnected
-                        ? `PC 서버 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
-                        : 'PC 서버 미연결 · 홈 > 서버 · 기기 연동'
-                      : `기기 보관함 사용 중 · 모델 ${(studio?.models || []).length}개`}
+                      ? `PC 서버 사용 중 · ${serverStatus?.gpu?.deviceName || '연결됨'}`
+                      : 'PC 서버 미연결 · 홈 > 서버 · 기기 연동'
+                    : `기기 보관함 사용 중 · 모델 ${(studio?.models || []).length}개`}
               </span>
             </div>
 
@@ -8850,9 +8787,7 @@ export const App: React.FC = () => {
                     b.id === 'server'
                       ? isDesktopCudaActive
                         ? 'PC GPU'
-                        : isDesktopMobileActive
-                          ? '모바일 기기'
-                          : 'PC 서버'
+                        : 'PC 서버'
                       : b.id === 'sd'
                         ? '이 기기'
                         : b.name;
@@ -8860,9 +8795,7 @@ export const App: React.FC = () => {
                     b.id === 'server'
                       ? isDesktopCudaActive
                         ? '로컬 PC GPU'
-                        : isDesktopMobileActive
-                          ? '연결된 모바일 노드'
-                          : '연결된 PC GPU'
+                        : '연결된 PC GPU'
                       : b.kind === 'local'
                         ? '온디바이스 네이티브'
                         : '외부 API';
@@ -8873,7 +8806,7 @@ export const App: React.FC = () => {
                       onClick={() => void commitParamPatch({ imageBackend: b.id })}
                       className={`p-3 rounded-xl border text-left transition-colors ${
                         effectiveImageBackend === b.id
-                          ? 'border-[#29B6F6] bg-[#29B6F6]/12 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
+                          ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                           : 'border-slate-200 dark:border-white/10 bg-[#FFFFFF] dark:bg-[#0F1117]'
                       }`}
                     >
@@ -8915,8 +8848,8 @@ export const App: React.FC = () => {
                         }}
                         className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           active
-                            ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
-                            : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
+                            ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                            : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300 hover:border-[var(--kora-accent)]'
                         }`}
                       >
                         <span className="truncate">{sp.shortLabel || sp.value}</span>
@@ -8951,8 +8884,8 @@ export const App: React.FC = () => {
                         }}
                         className={`h-8 w-full px-1.5 rounded-xl text-[12px] font-mono font-semibold border flex items-center justify-center whitespace-nowrap min-w-0 transition-colors ${
                           active
-                            ? 'bg-[#29B6F6] border-[#29B6F6] text-white dark:bg-[#F472B6] dark:border-[#F472B6] dark:text-[#1F0714]'
-                            : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300 hover:border-[#29B6F6] dark:hover:border-[#F472B6]'
+                            ? 'bg-[var(--kora-accent)] border-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
+                            : 'border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] text-slate-600 dark:text-slate-300 hover:border-[var(--kora-accent)]'
                         }`}
                       >
                         <span className="truncate">{sc.shortLabel || sc.value}</span>
@@ -9194,14 +9127,14 @@ export const App: React.FC = () => {
             <div className="flex items-start justify-between gap-2 min-w-0">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <Sparkles className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                  <Sparkles className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
                   <h2 className="text-sm font-bold truncate">업스케일러</h2>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-words">
                   Auto Upscale에 사용할 ESRGAN 모델, 기본 배율 및 타일 크기를 설정합니다.
                 </p>
               </div>
-              <span className="px-2 py-0.5 rounded-lg text-[12px] font-mono font-semibold shrink-0 whitespace-nowrap bg-[#29B6F6]/12 text-[#0284C7] dark:bg-[#F472B6]/15 dark:text-[#F472B6]">
+              <span className="px-2 py-0.5 rounded-lg text-[12px] font-mono font-semibold shrink-0 whitespace-nowrap bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]">
                 {isServerMode
                   ? !isServerConnected
                     ? '연결 안 됨'
@@ -9296,7 +9229,7 @@ export const App: React.FC = () => {
                         }}
                         className={`px-3 py-1 rounded-lg text-[12px] font-bold transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                             : 'text-slate-600 dark:text-slate-300'
                         }`}
                       >
@@ -9332,7 +9265,7 @@ export const App: React.FC = () => {
                         }}
                         className={`px-2.5 py-1 rounded-lg text-[12px] font-mono font-semibold transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                             : 'text-slate-600 dark:text-slate-300'
                         }`}
                       >
@@ -9359,14 +9292,14 @@ export const App: React.FC = () => {
                         disabled={Boolean(upscalerActionBusy)}
                         data-testid={`engine-upscaler-rec-${rec.id}`}
                         onClick={() => void handleInstallRecommendedUpscaler(rec.id, rec.name)}
-                        className="rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#141821] hover:border-[#29B6F6] dark:hover:border-[#F472B6] px-3 py-2 text-left transition-colors disabled:opacity-60 min-w-0"
+                        className="rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#141821] hover:border-[var(--kora-accent)] px-3 py-2 text-left transition-colors disabled:opacity-60 min-w-0"
                       >
                         <div className="flex items-center justify-between gap-1.5 min-w-0">
                           <span className="text-[12px] font-bold truncate">{rec.name}</span>
                           {busy ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--kora-accent)] shrink-0" />
                           ) : (
-                            <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                            <Download className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                           )}
                         </div>
                         <span className="text-[12px] text-slate-500 dark:text-slate-400 block truncate mt-0.5">
@@ -9384,9 +9317,9 @@ export const App: React.FC = () => {
                 type="button"
                 data-testid="engine-upscaler-hub-btn"
                 onClick={handleOpenUpscalerHub}
-                className="h-9 px-2 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[12px] sm:text-[12px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors"
+                className="h-9 px-2 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-[12px] sm:text-[12px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors"
               >
-                <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                <Download className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                 <span className="truncate">모델 허브에서 Upscaler 받기</span>
               </button>
               <button
@@ -9394,9 +9327,9 @@ export const App: React.FC = () => {
                 disabled={Boolean(upscalerActionBusy)}
                 data-testid="engine-upscaler-pick-btn"
                 onClick={() => void handlePickLocalUpscaler()}
-                className="h-9 px-2 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-[12px] sm:text-[12px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors disabled:opacity-60"
+                className="h-9 px-2 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-[12px] sm:text-[12px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors disabled:opacity-60"
               >
-                <Plus className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                <Plus className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
                 <span className="truncate">로컬 파일 등록</span>
               </button>
             </div>
@@ -9451,7 +9384,7 @@ export const App: React.FC = () => {
                     key={m.id}
                     className={`rounded-xl border p-3 flex items-center justify-between gap-2 transition-colors ${
                       isSel
-                        ? 'border-[#29B6F6] bg-[#29B6F6]/10 dark:border-[#F472B6] dark:bg-[#F472B6]/12'
+                        ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)]'
                         : 'border-slate-200 dark:border-white/10 bg-[#F4F9FD] dark:bg-[#181B24]'
                     }`}
                   >
@@ -9470,7 +9403,7 @@ export const App: React.FC = () => {
                             className={`px-1.5 py-0.2 rounded text-[12px] font-mono font-bold uppercase ${
                               mVariant === 'sft'
                                 ? 'bg-amber-500/18 text-amber-700 dark:text-amber-300'
-                                : 'bg-sky-500/18 text-sky-700 dark:text-sky-300'
+                                : 'bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                             }`}
                           >
                             {mVariant}
@@ -9482,17 +9415,17 @@ export const App: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => void handleOpenModelConfig(m.id)}
-                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-slate-500 dark:text-slate-300 flex items-center justify-center transition-colors"
+                        className="h-8 w-8 rounded-lg border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[var(--kora-accent)] text-slate-500 dark:text-slate-300 flex items-center justify-center transition-colors"
                         title="모델 설정"
                       >
-                        <Sliders className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+                        <Sliders className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleSelectSdModel(m.id)}
                         className={`h-8 px-3 rounded-lg text-xs font-semibold flex items-center gap-1 transition-colors ${
                           isSel
-                            ? 'bg-[#29B6F6] text-white dark:bg-[#F472B6] dark:text-[#1F0714]'
+                            ? 'bg-[var(--kora-accent)] text-[var(--kora-accent-ink)]'
                             : 'border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117]'
                         }`}
                       >
@@ -9526,7 +9459,7 @@ export const App: React.FC = () => {
                     onClick={() => setAddingModelKind(k)}
                     className={`h-9 rounded-xl border font-semibold transition-colors ${
                       addingModelKind === k
-                        ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/15 dark:text-[#F472B6]'
+                        ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                         : 'border-slate-200 dark:border-white/10 bg-[#F4F9FD] dark:bg-[#181B24]'
                     }`}
                   >
@@ -9626,7 +9559,7 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleSaveNewSdModel()}
-                className="w-full h-10 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] font-bold transition-colors"
+                className="w-full h-10 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] font-bold transition-colors"
               >
                 모델 등록 및 활성화
               </button>
@@ -9649,7 +9582,7 @@ export const App: React.FC = () => {
           >
             <div className="px-4 py-3.5 border-b border-slate-200/80 dark:border-white/10 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
-                <Search className="w-4 h-4 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+                <Search className="w-4 h-4 text-[var(--kora-accent)] shrink-0" />
                 <h2 className="text-sm font-bold truncate">이미지 검색</h2>
               </div>
               <button
@@ -9680,7 +9613,7 @@ export const App: React.FC = () => {
                 <button
                   type="submit"
                   disabled={imageSearchBusy}
-                  className="h-10 px-4 rounded-xl bg-[#29B6F6] hover:bg-[#38BDF8] text-white dark:bg-[#F472B6] dark:hover:bg-[#E879F9] dark:text-[#1F0714] text-xs font-bold shrink-0 disabled:opacity-50 flex items-center gap-1.5 transition-colors"
+                  className="h-10 px-4 rounded-xl bg-[var(--kora-accent)] hover:bg-[var(--kora-accent-hover)] text-[var(--kora-accent-ink)] text-xs font-bold shrink-0 disabled:opacity-50 flex items-center gap-1.5 transition-colors"
                 >
                   {imageSearchBusy ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -9713,7 +9646,7 @@ export const App: React.FC = () => {
                         });
                         setImageSearchOpen(false);
                       }}
-                      className="group relative aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-white/12 hover:border-[#29B6F6] dark:hover:border-[#F472B6] bg-[#F4F9FD] dark:bg-[#0F1117] transition-colors"
+                      className="group relative aspect-square rounded-xl overflow-hidden border border-slate-200 dark:border-white/12 hover:border-[var(--kora-accent)] bg-[#F4F9FD] dark:bg-[#0F1117] transition-colors"
                     >
                       <img
                         src={hit.item.thumbnailDataUrl || hit.item.dataUrl}
@@ -9742,7 +9675,7 @@ export const App: React.FC = () => {
                 }}
                 className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 text-xs font-semibold flex items-center gap-1.5"
               >
-                <Images className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6]" />
+                <Images className="w-3.5 h-3.5 text-[var(--kora-accent)]" />
                 <span>전체 갤러리 열기</span>
               </button>
               <button

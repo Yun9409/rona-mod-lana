@@ -17,7 +17,7 @@
 :root {
   /* Arona Light Theme — Synchronized with RONA-AI Host */
   color-scheme: light;
-  accent-color: #0284c7;
+  accent-color: #29b6f6;
   --kora-text: #0f172a;
   --kora-text-secondary: #334155;
   --kora-text-muted: #64748b;
@@ -30,17 +30,17 @@
   --kora-surface-modal: #ffffff;
   --kora-border: rgba(15, 23, 42, 0.09);
   --kora-border-strong: rgba(15, 23, 42, 0.16);
-  --kora-border-hover: rgba(2, 132, 199, 0.45);
+  --kora-border-hover: rgba(41, 182, 246, 0.48);
   --kora-hairline-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.72);
   --kora-matte-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 
-  --kora-accent: #0369a1;
-  --kora-accent-hover: #075985;
-  --kora-accent-border: #0284c7;
-  --kora-accent-secondary: #0284c7;
+  --kora-accent: #29b6f6;
+  --kora-accent-hover: #0ea5e9;
+  --kora-accent-border: rgba(41, 182, 246, 0.42);
+  --kora-accent-secondary: #0ea5e9;
   --kora-accent-ink: #ffffff;
   --kora-accent-text: #0369a1;
-  --kora-accent-soft: rgba(2, 132, 199, 0.14);
+  --kora-accent-soft: rgba(41, 182, 246, 0.14);
   --kora-tonal-bg: #e0f2fe;
   --kora-tonal-text: #0369a1;
   --kora-danger: #be123c;
@@ -52,13 +52,13 @@
   --lana-modal-bg: var(--kora-surface-modal);
   --lana-text: var(--kora-text);
   --lana-border: var(--kora-border);
-  --lana-track-bg: rgba(2, 132, 199, 0.22);
+  --lana-track-bg: rgba(41, 182, 246, 0.22);
 }
 
 :root:not(.dark)[data-palette="plana"] {
   /* Plana Light Theme — Synchronized with RONA-AI Host */
   color-scheme: light;
-  accent-color: #db2777;
+  accent-color: #ec4899;
   --kora-text: #0f172a;
   --kora-text-secondary: #334155;
   --kora-text-muted: #64748b;
@@ -71,18 +71,18 @@
   --kora-surface-modal: #ffffff;
   --kora-border: rgba(15, 23, 42, 0.09);
   --kora-border-strong: rgba(15, 23, 42, 0.16);
-  --kora-border-hover: rgba(219, 39, 119, 0.45);
-  --kora-accent: #be185d;
-  --kora-accent-hover: #9d174d;
-  --kora-accent-border: #db2777;
+  --kora-border-hover: rgba(236, 72, 153, 0.44);
+  --kora-accent: #ec4899;
+  --kora-accent-hover: #db2777;
+  --kora-accent-border: rgba(236, 72, 153, 0.42);
   --kora-accent-secondary: #db2777;
   --kora-accent-ink: #ffffff;
   --kora-accent-text: #be185d;
-  --kora-accent-soft: rgba(219, 39, 119, 0.14);
+  --kora-accent-soft: rgba(236, 72, 153, 0.14);
   --kora-tonal-bg: #fce7f3;
   --kora-tonal-text: #9d174d;
   --kora-danger: #be123c;
-  --lana-track-bg: rgba(219, 39, 119, 0.22);
+  --lana-track-bg: rgba(236, 72, 153, 0.22);
 }
 
 .dark {
@@ -227,6 +227,13 @@ select {
   background-color: var(--kora-surface-2);
   color: var(--kora-text);
   border: 1px solid var(--kora-border-strong);
+  transition: border-color 140ms var(--ease-out), box-shadow 140ms var(--ease-out);
+}
+
+.kora-input:focus {
+  outline: none;
+  border-color: var(--kora-accent);
+  box-shadow: 0 0 0 2px var(--kora-accent-soft);
 }
 
 .tabular-nums {
@@ -281,6 +288,28 @@ select option,
 select optgroup {
   background-color: var(--kora-surface-modal);
   color: var(--kora-text);
+}
+
+input[type="range"].studio-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  accent-color: var(--kora-accent);
+  height: 4px;
+  border-radius: 9999px;
+  background: var(--kora-accent-soft);
+  outline: none;
+}
+
+input[type="range"].studio-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--kora-accent);
+  cursor: pointer;
+  border: 2px solid var(--kora-accent-ink);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.24);
 }
 
 input[type="range"].lana-range-slider {

@@ -315,7 +315,7 @@ export const VideoFramingLivePreview: React.FC<VideoFramingPreviewProps> = ({
   return (
     <div className="space-y-2 min-w-0">
       <div className="flex items-center justify-between gap-2 text-[12px] min-w-0">
-        <span className="font-semibold text-[#0EA5E9] dark:text-[#F472B6] truncate">
+        <span className="font-semibold text-[var(--kora-accent-text)] truncate">
           실시간 구도 미리보기 · {modeBadge}
         </span>
         <span className="font-mono text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
@@ -519,7 +519,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
       data-testid="video-framing-control"
       className={`rounded-xl border bg-[#FFFFFF] dark:bg-[#0F1117] p-3 space-y-3 min-w-0 transition-colors ${
         dragOver
-          ? 'border-[#29B6F6] dark:border-[#F472B6] ring-2 ring-[#29B6F6]/25 dark:ring-[#F472B6]/25'
+          ? 'border-[var(--kora-accent)] ring-2 ring-[var(--kora-accent-soft)]'
           : 'border-slate-200/80 dark:border-white/10'
       }`}
     >
@@ -546,17 +546,17 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
         <button
           type="button"
           onClick={onPickFromGallery}
-          className="h-9 px-3 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#F4F9FD] dark:bg-[#181B24] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors"
+          className="h-9 px-3 rounded-xl border border-[var(--kora-accent-border)] bg-[#F4F9FD] dark:bg-[#181B24] hover:border-[var(--kora-accent)] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors"
         >
-          <ImageIcon className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+          <ImageIcon className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
           <span className="truncate">{imageDataUrl ? '갤러리에서 변경' : '갤러리에서 선택'}</span>
         </button>
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#F4F9FD] dark:bg-[#181B24] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors"
+          className="h-9 px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#F4F9FD] dark:bg-[#181B24] hover:border-[var(--kora-accent)] text-xs font-semibold flex items-center justify-center gap-1.5 min-w-0 transition-colors"
         >
-          <Upload className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+          <Upload className="w-3.5 h-3.5 text-[var(--kora-accent)] shrink-0" />
           <span className="truncate">기기 파일 열기</span>
         </button>
         <input
@@ -591,7 +591,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                   onClick={() => handleSelectFitMode(id)}
                   className={`h-9 px-2 rounded-xl border text-[12px] font-semibold flex items-center justify-center gap-1 min-w-0 transition-colors ${
                     active
-                      ? 'border-[#29B6F6] bg-[#29B6F6]/15 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/18 dark:text-[#F472B6]'
+                      ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                       : 'border-slate-200 dark:border-white/12 bg-[#F4F9FD] dark:bg-[#181B24] text-slate-600 dark:text-slate-300'
                   }`}
                 >
@@ -621,7 +621,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                       onClick={() => onChangeFraming({ ...framing, padColor: opt.id })}
                       className={`h-8 px-2 rounded-lg border text-[12px] font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                         active
-                          ? 'border-[#29B6F6] bg-[#29B6F6]/14 text-[#0EA5E9] dark:border-[#F472B6] dark:bg-[#F472B6]/16 dark:text-[#F472B6]'
+                          ? 'border-[var(--kora-accent)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)]'
                           : 'border-slate-200 dark:border-white/12 text-slate-600 dark:text-slate-300'
                       }`}
                     >
@@ -646,7 +646,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
                 <button
                   type="button"
                   onClick={() => onChangeFraming({ ...framing, panX: 0, panY: 0, zoom: 1 })}
-                  className="h-7 px-2 rounded-lg border border-slate-200 dark:border-white/12 text-[12px] font-semibold inline-flex items-center gap-1 hover:border-[#29B6F6] dark:hover:border-[#F472B6]"
+                  className="h-7 px-2 rounded-lg border border-slate-200 dark:border-white/12 text-[12px] font-semibold inline-flex items-center gap-1 hover:border-[var(--kora-accent)]"
                 >
                   <RotateCcw className="w-3 h-3" />
                   초기화
@@ -721,7 +721,7 @@ export const VideoFramingControl: React.FC<VideoFramingControlProps> = ({
           )}
 
           {framing.fitMode === 'match_source' && (
-            <div className="rounded-lg bg-[#29B6F6]/10 dark:bg-[#F472B6]/10 border border-[#29B6F6]/30 dark:border-[#F472B6]/30 px-3 py-2 text-[12px] flex items-center justify-between gap-2 min-w-0">
+            <div className="rounded-lg bg-[var(--kora-accent-soft)] border border-[var(--kora-accent-border)] px-3 py-2 text-[12px] flex items-center justify-between gap-2 min-w-0">
               <span className="min-w-0 break-words">
                 {reverseCropAuto
                   ? `내부 추론 ${internalWidth ?? 512}×${internalHeight ?? 320} → 역크롭 출력 ${outputWidth}×${outputHeight} (${formatRatioBadge(outputWidth, outputHeight)})로 참조 이미지 비율을 유지합니다.`
