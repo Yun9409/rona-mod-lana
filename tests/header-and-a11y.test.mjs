@@ -104,13 +104,33 @@ describe('Lana Studio header layout, accessibility labels, LoRA-only tab & unifi
     assert.ok(composerSrc.includes('aria-label="프리셋 긍정 접두사"'));
     assert.ok(composerSrc.includes('aria-label="프리셋 부정 접두사"'));
 
-    // Fixed "사용 안 함" chip, edit/delete buttons, empty guidance, no suffix input
+    // Fixed "사용 안 함" chip, uniform row-major grid, flat divider section, 2-step delete & no suffix input
     assert.ok(composerSrc.includes('data-testid="prefix-preset-none-chip"'));
     assert.ok(composerSrc.includes('사용 안 함'));
     assert.ok(composerSrc.includes('data-testid="prefix-preset-empty-hint"'));
-    assert.ok(composerSrc.includes('프리셋 수정'));
-    assert.ok(composerSrc.includes('프리셋 삭제'));
+    assert.ok(
+      composerSrc.includes(
+        'className="border-t border-[var(--kora-border)] pt-3.5 space-y-3"'
+      ),
+      'prefix-preset-section must be a flat divider inside the outer card (no nested box)'
+    );
+    assert.equal(
+      composerSrc.includes('rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)]'),
+      false,
+      'Nested 2nd/3rd layer preset card container must be removed'
+    );
+    assert.ok(
+      composerSrc.includes('className="grid grid-cols-3 sm:grid-cols-4 gap-2" data-testid="prefix-preset-bar"'),
+      'prefix-preset-bar must use uniform row-major grid-cols-3 sm:grid-cols-4'
+    );
+    assert.ok(composerSrc.includes('선택 프리셋 수정'));
+    assert.ok(composerSrc.includes('선택 프리셋 삭제'));
+    assert.ok(composerSrc.includes('deleteConfirmId'));
+    assert.ok(composerSrc.includes('정말 삭제할까요?'));
+    assert.ok(composerSrc.includes('삭제 확인'));
     assert.ok(composerSrc.includes('수정 저장'));
+    assert.ok(composerSrc.includes('touch-target w-11 h-11 min-w-[44px] min-h-[44px]'));
+    assert.equal(composerSrc.includes('min-h-[36px]'), false, 'No sub-42px buttons in LanaPromptComposer');
     assert.equal(composerSrc.includes('접미'), false);
     assert.equal(composerSrc.includes('promptSuffix'), false);
 
@@ -129,10 +149,10 @@ describe('Lana Studio header layout, accessibility labels, LoRA-only tab & unifi
     assert.ok(appSrc.includes('aria-label="네이티브 가속 엔진"'));
   });
 
-  it('bumps manifest.json and package.json to v1.1.55', () => {
+  it('bumps manifest.json and package.json to v1.1.56', () => {
     const manifest = JSON.parse(readNorm('manifest.json'));
     const pkg = JSON.parse(readNorm('package.json'));
-    assert.equal(manifest.version, '1.1.55');
-    assert.equal(pkg.version, '1.1.55');
+    assert.equal(manifest.version, '1.1.56');
+    assert.equal(pkg.version, '1.1.56');
   });
 });

@@ -73,6 +73,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
       externalNegativePrefixText
     );
     const [presetEditor, setPresetEditor] = useState<PrefixPresetEditorState | null>(null);
+    const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
     const [tagSuggestions, setTagSuggestions] = useState<RonaTagSuggestion[]>([]);
     const [refining, setRefining] = useState(false);
 
@@ -85,6 +86,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
         setPromptPrefixId(externalPrefixId);
         setPromptPrefixText(externalPrefixText);
         setPromptNegativePrefixText(externalNegativePrefixText);
+        setDeleteConfirmId(null);
       }
     }, [
       syncVersion,
@@ -209,6 +211,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
     ]);
 
     const handleClearPrefixes = useCallback(() => {
+      setDeleteConfirmId(null);
       setPromptPrefixId('');
       setPromptPrefixText('');
       setPromptNegativePrefixText('');
@@ -243,6 +246,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
         if (!res) return;
         const nextNegPrefix = res.created.negativePrefix || '';
         onPersistPrefixPresets(res.nextPresets);
+        setDeleteConfirmId(null);
         setPromptPrefixId(res.created.id);
         setPromptPrefixText(res.created.prefix);
         setPromptNegativePrefixText(nextNegPrefix);
@@ -315,20 +319,87 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
       onCommitPromptField,
     ]);
 
+    const handleConfirmDeletePreset = useCallback(
+      (targetId: string) => {
+        const nextList = deletePrefixPreset(prefixPresets, targetId);
+        onPersistPrefixPresets(nextList);
+        setDeleteConfirmId(null);
+        if (presetEditor?.id === targetId) {
+          setPresetEditor(null);
+        }
+        if (promptPrefixId === targetId) {
+          const nextId =
+            promptPrefixText.trim() || promptNegativePrefixText.trim() ? 'custom' : '';
+          setPromptPrefixId(nextId);
+          onCommitPromptField(
+            {
+              prompt,
+              negativePrompt,
+              promptPrefixId: nextId,
+              promptPrefixText,
+              promptNegativePrefixText,
+            },
+            {
+              promptPrefixId: nextId,
+              promptPrefixText,
+              promptNegativePrefixText,
+            }
+          );
+        }
+      },
+      [
+        prefixPresets,
+        presetEditor,
+        promptPrefixId,
+        promptPrefixText,
+        promptNegativePrefixText,
+        prompt,
+        negativePrompt,
+        onPersistPrefixPresets,
+        onCommitPromptField,
+      ]
+    );
+
     const isNoneActive =
       !promptPrefixText.trim() && !promptNegativePrefixText.trim();
     const hasAnyPrefixInput =
       promptPrefixText.length > 0 || promptNegativePrefixText.length > 0;
 
+    const activeUserPreset = useMemo(() => {
+      if (isNoneActive) return null;
+      if (promptPrefixId) {
+        const byId = prefixPresets.find((p) => p.id === promptPrefixId);
+        if (byId) return byId;
+      }
+      const curPos = promptPrefixText.trim();
+      const curNeg = promptNegativePrefixText.trim();
+      return (
+        prefixPresets.find((p) => {
+          const pPos = p.prefix.trim();
+          const pNeg = (p.negativePrefix || '').trim();
+          return (Boolean(pPos) || Boolean(pNeg)) && pPos === curPos && pNeg === curNeg;
+        }) || null
+      );
+    }, [isNoneActive, prefixPresets, promptPrefixId, promptPrefixText, promptNegativePrefixText]);
+
+    const chipBaseCls =
+      'w-full min-h-[42px] px-2.5 rounded-xl border text-[13px] font-medium truncate whitespace-nowrap transition-colors kora-press';
+    const chipActiveCls =
+      'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold';
+    const chipInactiveCls =
+      'border-[var(--kora-border)] bg-[var(--kora-surface-1)] text-[var(--kora-text-secondary)] hover:border-[var(--kora-border-hover)]';
+
     return (
       <section className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
-        <div className="flex items-center justify-between gap-2">
-          <label className="text-[13px] font-bold text-[var(--kora-text)]">긍정 프롬프트</label>
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          <label className="text-[13px] font-bold text-[var(--kora-text)] truncate">
+            긍정 프롬프트
+          </label>
           <button
             type="button"
             disabled={refining}
             onClick={() => void handleAiRefinePrompt()}
-            className="min-h-[36px] px-3 rounded-xl bg-[var(--kora-accent-soft)] hover:brightness-95 text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]/40 text-[12px] font-semibold flex items-center gap-1.5 disabled:opacity-50 transition-colors whitespace-nowrap kora-press"
+            className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-accent-soft)] hover:brightness-95 text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]/40 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50 transition-colors whitespace-nowrap kora-press"
           >
             {refining ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -374,13 +445,13 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
         />
 
         {visibleTagSuggestions.length > 0 && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {visibleTagSuggestions.map((s) => (
               <button
                 key={s.tag}
                 type="button"
                 onClick={() => handleApplyTagSuggestion(s.tag)}
-                className="min-h-[36px] w-full min-w-0 px-2.5 rounded-xl bg-[var(--kora-accent-soft)] hover:brightness-95 border border-[var(--kora-accent-border)]/35 text-[12px] flex items-center justify-between gap-1.5 transition-colors"
+                className="min-h-[42px] w-full min-w-0 px-2.5 rounded-xl bg-[var(--kora-accent-soft)] hover:brightness-95 border border-[var(--kora-accent-border)]/35 text-[12px] flex items-center justify-between gap-1.5 transition-colors kora-press"
               >
                 <span className="font-mono font-semibold text-[var(--kora-accent-text)] truncate">
                   {s.tag}
@@ -439,32 +510,51 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
           )}
         </div>
 
-        {/* 통합 프롬프트 접두사 프리셋 영역 */}
+        {/* 통합 프롬프트 접두사 프리셋 구분 섹션 (중첩 박스 제거) */}
         <div
           data-testid="prefix-preset-section"
-          className="rounded-2xl border border-[var(--kora-border)] bg-[var(--kora-surface-2)] p-3.5 space-y-3"
+          className="border-t border-[var(--kora-border)] pt-3.5 space-y-3"
         >
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-            <span className="text-[13px] font-semibold text-[var(--kora-text)]">
-              프롬프트 접두사 프리셋
-            </span>
-            <span className="text-[12px] text-[var(--kora-text-muted)]">
-              긍정·부정 접두사가 위쪽 프롬프트 앞에 각각 결합됩니다
-            </span>
+          <div className="flex items-center justify-between gap-2 min-w-0">
+            <div className="min-w-0">
+              <span className="text-[13px] font-semibold text-[var(--kora-text)] block truncate">
+                프롬프트 접두사 프리셋
+              </span>
+              <span className="text-[12px] text-[var(--kora-text-muted)] block">
+                긍정·부정 접두사가 위쪽 프롬프트 앞에 각각 결합됩니다
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="prefix-preset-add-toggle"
+              onClick={() => {
+                setDeleteConfirmId(null);
+                setPresetEditor((prev) =>
+                  prev?.mode === 'add'
+                    ? null
+                    : {
+                        mode: 'add',
+                        label: '',
+                        prefix: promptPrefixText,
+                        negativePrefix: promptNegativePrefixText,
+                      }
+                );
+              }}
+              className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[13px] font-semibold text-[var(--kora-accent-text)] border-[var(--kora-accent-border)]/45 inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap kora-press"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>프리셋 저장</span>
+            </button>
           </div>
 
-          {/* 칩 바: 고정 '사용 안 함' + 사용자 저장 프리셋 칩 */}
-          <div className="flex flex-wrap items-center gap-2" data-testid="prefix-preset-bar">
+          {/* 균등 그리드 칩 바: 고정 '사용 안 함' + 사용자 저장 프리셋 칩 */}
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2" data-testid="prefix-preset-bar">
             <button
               type="button"
               data-testid="prefix-preset-none-chip"
               aria-pressed={isNoneActive}
               onClick={handleClearPrefixes}
-              className={`min-h-[42px] px-3.5 rounded-xl border text-[13px] whitespace-nowrap transition-colors kora-press ${
-                isNoneActive
-                  ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
-                  : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)] text-[var(--kora-text-secondary)] hover:border-[var(--kora-border-hover)]'
-              }`}
+              className={`${chipBaseCls} ${isNoneActive ? chipActiveCls : chipInactiveCls}`}
             >
               사용 안 함
             </button>
@@ -472,118 +562,51 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
             {prefixPresets.map((preset) => {
               const presetPos = preset.prefix.trim();
               const presetNeg = (preset.negativePrefix || '').trim();
-              const isActive =
-                (Boolean(promptPrefixId) && promptPrefixId === preset.id) ||
-                ((Boolean(presetPos) || Boolean(presetNeg)) &&
-                  promptPrefixText.trim() === presetPos &&
-                  promptNegativePrefixText.trim() === presetNeg);
+              const isActive = activeUserPreset?.id === preset.id;
 
               return (
-                <div
+                <button
                   key={preset.id}
+                  type="button"
                   data-testid={`prefix-preset-chip-${preset.id}`}
-                  className={`inline-flex items-center min-h-[42px] rounded-xl border text-[13px] transition-colors max-w-full ${
-                    isActive
-                      ? 'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold'
-                      : 'border-[var(--kora-border)] bg-[var(--kora-surface-1)] text-[var(--kora-text)] hover:border-[var(--kora-border-hover)]'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    data-testid={`prefix-preset-toggle-${preset.id}`}
-                    aria-pressed={isActive}
-                    onClick={() => {
-                      if (isActive) {
-                        handleClearPrefixes();
-                        return;
-                      }
-                      const nextNeg = preset.negativePrefix || '';
-                      setPromptPrefixId(preset.id);
-                      setPromptPrefixText(preset.prefix);
-                      setPromptNegativePrefixText(nextNeg);
-                      onCommitPromptField(
-                        {
-                          prompt,
-                          negativePrompt,
-                          promptPrefixId: preset.id,
-                          promptPrefixText: preset.prefix,
-                          promptNegativePrefixText: nextNeg,
-                        },
-                        {
-                          promptPrefixId: preset.id,
-                          promptPrefixText: preset.prefix,
-                          promptNegativePrefixText: nextNeg,
-                        }
-                      );
-                    }}
-                    className="min-h-[42px] px-3 text-left truncate max-w-[180px] whitespace-nowrap"
-                    title={
-                      [
-                        presetPos ? `긍정: ${presetPos}` : '',
-                        presetNeg ? `부정: ${presetNeg}` : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · ') || preset.label
+                  aria-pressed={isActive}
+                  onClick={() => {
+                    setDeleteConfirmId(null);
+                    if (isActive) {
+                      handleClearPrefixes();
+                      return;
                     }
-                  >
-                    {preset.label}
-                  </button>
-                  <button
-                    type="button"
-                    data-testid={`prefix-preset-edit-${preset.id}`}
-                    title="프리셋 수정"
-                    aria-label={`${preset.label} 프리셋 수정`}
-                    onClick={() => {
-                      setPresetEditor({
-                        mode: 'edit',
-                        id: preset.id,
-                        label: preset.label,
-                        prefix: preset.prefix,
-                        negativePrefix: preset.negativePrefix || '',
-                      });
-                    }}
-                    className="min-h-[42px] min-w-[36px] px-1.5 shrink-0 flex items-center justify-center text-[var(--kora-text-muted)] hover:text-[var(--kora-accent-text)] transition-colors"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    data-testid={`prefix-preset-delete-${preset.id}`}
-                    title="프리셋 삭제"
-                    aria-label={`${preset.label} 프리셋 삭제`}
-                    onClick={() => {
-                      const nextList = deletePrefixPreset(prefixPresets, preset.id);
-                      onPersistPrefixPresets(nextList);
-                      if (presetEditor?.id === preset.id) {
-                        setPresetEditor(null);
+                    const nextNeg = preset.negativePrefix || '';
+                    setPromptPrefixId(preset.id);
+                    setPromptPrefixText(preset.prefix);
+                    setPromptNegativePrefixText(nextNeg);
+                    onCommitPromptField(
+                      {
+                        prompt,
+                        negativePrompt,
+                        promptPrefixId: preset.id,
+                        promptPrefixText: preset.prefix,
+                        promptNegativePrefixText: nextNeg,
+                      },
+                      {
+                        promptPrefixId: preset.id,
+                        promptPrefixText: preset.prefix,
+                        promptNegativePrefixText: nextNeg,
                       }
-                      if (promptPrefixId === preset.id) {
-                        const nextId =
-                          promptPrefixText.trim() || promptNegativePrefixText.trim()
-                            ? 'custom'
-                            : '';
-                        setPromptPrefixId(nextId);
-                        onCommitPromptField(
-                          {
-                            prompt,
-                            negativePrompt,
-                            promptPrefixId: nextId,
-                            promptPrefixText,
-                            promptNegativePrefixText,
-                          },
-                          {
-                            promptPrefixId: nextId,
-                            promptPrefixText,
-                            promptNegativePrefixText,
-                          }
-                        );
-                      }
-                    }}
-                    className="min-h-[42px] min-w-[36px] px-1.5 pr-2 shrink-0 flex items-center justify-center text-[var(--kora-text-muted)] hover:text-[var(--kora-danger)] transition-colors"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                    );
+                  }}
+                  title={
+                    [
+                      presetPos ? `긍정: ${presetPos}` : '',
+                      presetNeg ? `부정: ${presetNeg}` : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || preset.label
+                  }
+                  className={`${chipBaseCls} ${isActive ? chipActiveCls : chipInactiveCls}`}
+                >
+                  {preset.label}
+                </button>
               );
             })}
           </div>
@@ -595,6 +618,74 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
             >
               저장된 프리셋이 없습니다. + 프리셋 저장으로 자주 쓰는 긍정·부정 접두사를 추가하세요.
             </p>
+          )}
+
+          {/* 선택 프리셋 관리 바 및 2단계 삭제 확인 */}
+          {activeUserPreset && (
+            deleteConfirmId === activeUserPreset.id ? (
+              <div
+                data-testid="prefix-preset-delete-confirm"
+                className="rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/10 p-3 space-y-2.5"
+              >
+                <p className="text-[12px] font-semibold text-[var(--kora-danger)]">
+                  정말 삭제할까요? · {activeUserPreset.label}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="prefix-preset-delete-cancel"
+                    onClick={() => setDeleteConfirmId(null)}
+                    className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[13px] font-semibold whitespace-nowrap kora-press"
+                  >
+                    취소
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="prefix-preset-delete-confirm-btn"
+                    onClick={() => handleConfirmDeletePreset(activeUserPreset.id)}
+                    className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/50 bg-[var(--kora-danger)]/18 hover:bg-[var(--kora-danger)]/26 text-[var(--kora-danger)] text-[13px] font-semibold whitespace-nowrap transition-colors kora-press"
+                  >
+                    삭제 확인
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div
+                data-testid="prefix-preset-selected-actions"
+                className="grid grid-cols-2 gap-2"
+              >
+                <button
+                  type="button"
+                  data-testid="prefix-preset-edit-selected"
+                  onClick={() => {
+                    setDeleteConfirmId(null);
+                    setPresetEditor({
+                      mode: 'edit',
+                      id: activeUserPreset.id,
+                      label: activeUserPreset.label,
+                      prefix: activeUserPreset.prefix,
+                      negativePrefix: activeUserPreset.negativePrefix || '',
+                    });
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[13px] font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap kora-press"
+                >
+                  <Edit3 className="w-3.5 h-3.5 shrink-0" />
+                  <span>선택 프리셋 수정</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="prefix-preset-delete-selected"
+                  onClick={() => {
+                    setPresetEditor(null);
+                    setDeleteConfirmId(activeUserPreset.id);
+                  }}
+                  className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/10 hover:bg-[var(--kora-danger)]/18 text-[var(--kora-danger)] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors kora-press"
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>선택 프리셋 삭제</span>
+                </button>
+              </div>
+            )
           )}
 
           {/* 분리된 긍정 접두사 / 부정 접두사 입력창 */}
@@ -611,6 +702,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   const nextId = resolveMatchingPrefixPresetId(nextVal, promptNegativePrefixText);
+                  setDeleteConfirmId(null);
                   setPromptPrefixText(nextVal);
                   setPromptPrefixId(nextId);
                   onDraftChange(
@@ -661,6 +753,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                 onChange={(e) => {
                   const nextVal = e.target.value;
                   const nextId = resolveMatchingPrefixPresetId(promptPrefixText, nextVal);
+                  setDeleteConfirmId(null);
                   setPromptNegativePrefixText(nextVal);
                   setPromptPrefixId(nextId);
                   onDraftChange(
@@ -700,46 +793,25 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
             </div>
           </div>
 
-          {/* 균등 높이 액션 버튼 바 */}
-          <div className={hasAnyPrefixInput ? 'grid grid-cols-2 gap-2' : 'flex'}>
-            <button
-              type="button"
-              data-testid="prefix-preset-add-toggle"
-              onClick={() => {
-                setPresetEditor((prev) =>
-                  prev?.mode === 'add'
-                    ? null
-                    : {
-                        mode: 'add',
-                        label: '',
-                        prefix: promptPrefixText,
-                        negativePrefix: promptNegativePrefixText,
-                      }
-                );
-              }}
-              className="flex-1 min-h-[42px] px-3.5 rounded-xl bg-[var(--kora-accent-soft)] hover:brightness-95 text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]/40 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap kora-press"
-            >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
-              <span>프리셋 저장</span>
-            </button>
-
-            {hasAnyPrefixInput && (
+          {/* 고정 폭 접두사 비우기 액션 바 (타 버튼 폭 변형 없음) */}
+          {hasAnyPrefixInput && (
+            <div className="grid grid-cols-1" data-testid="prefix-preset-clear-row">
               <button
                 type="button"
                 data-testid="prefix-preset-clear-btn"
                 onClick={handleClearPrefixes}
                 className="min-h-[42px] px-3.5 rounded-xl kora-btn-glass text-[13px] font-semibold text-[var(--kora-text-secondary)] hover:text-[var(--kora-danger)] hover:border-[var(--kora-danger)]/45 inline-flex items-center justify-center transition-colors whitespace-nowrap kora-press"
               >
-                비우기
+                접두사 비우기
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
-          {/* 인라인 프리셋 추가·수정 폼 */}
+          {/* 인라인 프리셋 추가·수정 폼 (2중 구조, 3중 중첩 없음) */}
           {presetEditor && (
             <div
               data-testid="prefix-preset-save-form"
-              className="rounded-xl border border-[var(--kora-accent-border)]/40 bg-[var(--kora-surface-1)] p-3 space-y-2.5"
+              className="rounded-xl border border-[var(--kora-accent-border)]/40 bg-[var(--kora-surface-2)]/60 p-3 space-y-2.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[13px] font-semibold text-[var(--kora-accent-text)]">
@@ -748,7 +820,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                 <button
                   type="button"
                   onClick={() => setPresetEditor(null)}
-                  className="min-h-[36px] min-w-[36px] rounded-lg text-[var(--kora-text-muted)] hover:text-[var(--kora-text)] flex items-center justify-center transition-colors"
+                  className="touch-target w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl text-[var(--kora-text-muted)] hover:text-[var(--kora-text)] flex items-center justify-center transition-colors kora-press"
                   aria-label="취소"
                 >
                   <X className="w-4 h-4" />
