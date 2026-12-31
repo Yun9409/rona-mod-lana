@@ -220,6 +220,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
 
         <textarea
           rows={4}
+          aria-label="긍정 프롬프트"
           value={prompt}
           onChange={(e) => {
             const nextVal = e.target.value;
@@ -275,6 +276,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
           </label>
           <textarea
             rows={2}
+            aria-label="부정 프롬프트"
             value={negativePrompt}
             onChange={(e) => {
               const nextVal = e.target.value;
@@ -397,6 +399,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
           <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5">
             <input
               type="text"
+              aria-label="프롬프트 접두사"
               value={promptPrefixText}
               placeholder="예: masterpiece, best quality — 비워 두면 접두사 없이 생성"
               onChange={(e) => {
@@ -480,6 +483,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
             >
               <input
                 type="text"
+                aria-label="새 접두사 이름"
                 value={prefixPresetDraftLabel}
                 onChange={(e) => setPrefixPresetDraftLabel(e.target.value)}
                 onKeyDown={(e) => {

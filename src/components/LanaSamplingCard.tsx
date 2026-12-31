@@ -257,6 +257,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
           <div>
             <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">샘플러</label>
             <select
+              aria-label="샘플러"
               value={sampler}
               onChange={(e) => onChangeSampler(e.target.value)}
               className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
@@ -271,6 +272,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
           <div>
             <label className="text-[12px] text-slate-500 dark:text-slate-400 block mb-1">스케줄러</label>
             <select
+              aria-label="스케줄러"
               value={scheduler}
               onChange={(e) => onChangeScheduler(e.target.value)}
               className={`w-full h-9 px-2.5 ${inputSurfaceCls}`}
@@ -655,6 +657,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
               <span className="text-[12px] text-[var(--kora-text-muted)] tabular-nums">Denoise {Number(denoise).toFixed(2)}</span>
               <input
                 type="range"
+                aria-label="img2img Denoise 강도"
                 min={0.1}
                 max={1}
                 step={0.05}

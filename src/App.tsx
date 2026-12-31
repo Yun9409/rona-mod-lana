@@ -5636,6 +5636,7 @@ export const App: React.FC = () => {
             )}
           </div>
           <select
+            aria-label="PC 서버 메인 모델 선택"
             data-testid="server-main-model-select"
             value={studio?.serverSelectedModelId || ''}
             onChange={(e) => void handleSelectServerSdModel(e.target.value)}
@@ -5809,6 +5810,7 @@ export const App: React.FC = () => {
           <span className="text-[12px] font-semibold text-slate-500 dark:text-slate-400">LoRA 추가</span>
           <div className="flex items-center gap-1.5 min-w-0">
             <select
+              aria-label="PC 서버 LoRA 선택"
               data-testid="server-lora-select"
               value={serverLoraPick}
               onChange={(e) => setServerLoraPick(e.target.value)}
@@ -5938,9 +5940,9 @@ export const App: React.FC = () => {
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 space-y-4">
         {/* Lana Ribbon Header (Title icon strictly preserved) */}
         <header
-          className={`${cardSurfaceCls} min-h-14 px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5`}
+          className={`${cardSurfaceCls} min-h-14 px-4 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-2.5`}
         >
-          <div className="flex items-center justify-between gap-2.5 min-w-0 w-full sm:w-auto sm:flex-1">
+          <div className="flex items-center justify-between gap-2.5 min-w-0 w-full md:w-auto md:flex-1">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
               <LanaRibbonMark />
               <div className="min-w-0 flex-1">
@@ -6040,9 +6042,9 @@ export const App: React.FC = () => {
             )}
           </div>
 
-          <div className="flex items-center gap-1.5 w-full sm:w-auto min-w-0 shrink-0">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full md:w-auto min-w-0 shrink-0">
             {activeStudioMode === 'video' ? (
-              <div className="relative flex items-center min-w-0 flex-1 sm:flex-initial sm:max-w-[210px]">
+              <div className="relative flex items-center min-w-0 w-full sm:flex-1 md:flex-initial md:max-w-[210px]">
                 <Film className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0 pointer-events-none absolute left-2.5" />
                 <select
                   aria-label="영상 모델 선택"
@@ -6063,7 +6065,7 @@ export const App: React.FC = () => {
                         : null
                     );
                   }}
-                  className="w-full h-9 pl-7 pr-7 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold text-slate-900 dark:text-slate-100 truncate appearance-none cursor-pointer disabled:opacity-80 transition-colors"
+                  className="w-full min-h-[44px] pl-7 pr-7 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold text-slate-900 dark:text-slate-100 truncate appearance-none cursor-pointer disabled:opacity-80 transition-colors"
                 >
                   {activeVideoModels.map((opt) => (
                     <option key={opt.id} value={opt.id}>
@@ -6081,7 +6083,7 @@ export const App: React.FC = () => {
                 onClick={() => {
                   if (!generating) setModelPickerOpen(true);
                 }}
-                className={`h-9 px-2.5 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 min-w-0 flex-1 sm:flex-initial sm:max-w-[200px] transition-colors ${
+                className={`min-h-[44px] px-3 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 min-w-0 w-full sm:flex-1 md:flex-initial md:max-w-[200px] transition-colors ${
                   generating ? 'opacity-80 cursor-default' : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6]'
                 }`}
               >
@@ -6120,13 +6122,21 @@ export const App: React.FC = () => {
             ) : null}
 
             {!(activeStudioMode === 'video' ? videoSubmitting : generating) && (
-              <>
+              <div
+                data-testid="header-studio-actions"
+                className={
+                  activeStudioMode === 'image'
+                    ? 'grid grid-cols-3 gap-2 w-full md:w-auto'
+                    : 'grid grid-cols-2 gap-2 w-full md:w-auto'
+                }
+              >
                 {activeStudioMode === 'image' && (
                   <button
                     type="button"
                     onClick={() => void handleOpenModelConfig()}
-                    className="h-9 px-2.5 rounded-xl border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 whitespace-nowrap transition-colors"
+                    className="min-h-[44px] px-2 sm:px-3 rounded-xl border border-[#29B6F6]/40 dark:border-[#F472B6]/40 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#0EA5E9] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors"
                     title="모델 설정"
+                    aria-label="모델 설정"
                   >
                     <Sliders className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
                     <span>모델 설정</span>
@@ -6142,12 +6152,12 @@ export const App: React.FC = () => {
                         : { tab: 'huggingface', mode: 'image' }
                     )
                   }
-                  className="h-9 w-9 sm:w-auto sm:px-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 transition-colors"
+                  className="min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors"
                   title="모델 허브 열기"
                   aria-label="모델 허브"
                 >
                   <Download className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-                  <span className="hidden sm:inline">허브</span>
+                  <span>모델 허브</span>
                 </button>
 
                 <button
@@ -6156,25 +6166,14 @@ export const App: React.FC = () => {
                     setImageSearchOpen(true);
                     setImageSearchHint('');
                   }}
-                  className="h-9 w-9 sm:w-auto sm:px-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 transition-colors"
+                  className="min-h-[44px] px-2 sm:px-3 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 sm:gap-1.5 whitespace-nowrap transition-colors"
                   title="이미지 검색"
                   aria-label="이미지 검색"
                 >
                   <Search className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-                  <span className="hidden sm:inline">검색</span>
+                  <span>이미지 검색</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => void window.rona?.gallery.open()}
-                  className="h-9 w-9 sm:w-auto sm:px-2.5 rounded-xl border border-slate-200 dark:border-white/12 bg-[#FFFFFF] dark:bg-[#0F1117] hover:border-[#29B6F6] dark:hover:border-[#F472B6] text-xs font-semibold flex items-center justify-center gap-1 shrink-0 transition-colors"
-                  title="통합 갤러리 열기"
-                  aria-label="갤러리"
-                >
-                  <Images className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-                  <span className="hidden sm:inline">갤러리</span>
-                </button>
-              </>
+              </div>
             )}
           </div>
         </header>
@@ -9030,6 +9029,7 @@ export const App: React.FC = () => {
                 <label className="font-semibold block">네이티브 가속 엔진</label>
                 {showCudaBackendUi ? (
                   <select
+                    aria-label="네이티브 가속 엔진"
                     value={
                       ['cuda', 'vulkan', 'cpu'].includes((studio?.backendAccelerator || '').toLowerCase())
                         ? studio?.backendAccelerator
@@ -9046,6 +9046,7 @@ export const App: React.FC = () => {
                   </select>
                 ) : (
                   <select
+                    aria-label="네이티브 가속 엔진"
                     value={studio?.backendAccelerator || 'auto'}
                     onChange={(e) => void commitParamPatch({ backendAccelerator: e.target.value })}
                     className={`w-full h-10 px-3 ${inputSurfaceCls}`}
