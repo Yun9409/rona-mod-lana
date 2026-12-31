@@ -1,0 +1,232 @@
+/* =====================================================================
+ * RONA Lana Studio — Shared 12-Motion Tokens, Skeletons & Reduced Motion
+ * ===================================================================== */
+
+:root {
+  --rona-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --rona-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.kora-press,
+.rona-spring-press {
+  transition:
+    transform 220ms var(--rona-ease-spring),
+    background-color 160ms var(--rona-ease-out),
+    border-color 160ms var(--rona-ease-out),
+    color 160ms var(--rona-ease-out);
+}
+
+.kora-press:active:not(:disabled),
+.rona-spring-press:active:not(:disabled) {
+  transform: scale3d(0.96, 0.96, 1);
+}
+
+@keyframes koraSkeletonSweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.kora-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--kora-surface-2);
+}
+
+.kora-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.36) 48%,
+    var(--kora-accent-soft) 56%,
+    transparent 100%
+  );
+  animation: koraSkeletonSweep 1.35s var(--rona-ease-out) infinite;
+  pointer-events: none;
+}
+
+.dark .kora-skeleton::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.08) 48%,
+    var(--kora-accent-soft) 58%,
+    transparent 100%
+  );
+}
+
+.rona-blur-up-img {
+  opacity: 0.15;
+  filter: blur(8px);
+  transform: scale3d(1.02, 1.02, 1);
+  transition:
+    opacity 350ms var(--rona-ease-out),
+    filter 350ms var(--rona-ease-out),
+    transform 350ms var(--rona-ease-out);
+}
+
+.rona-blur-up-img-loaded {
+  opacity: 1;
+  filter: blur(0px);
+  transform: scale3d(1, 1, 1);
+}
+
+@keyframes ronaMarqueePingPong {
+  0%,
+  14% {
+    transform: translate3d(0, 0, 0);
+  }
+  44%,
+  56% {
+    transform: translate3d(calc(-1 * var(--rona-marquee-dist, 0px)), 0, 0);
+  }
+  86%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.rona-marquee-fade {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 10px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 10px,
+    #000 calc(100% - 10px),
+    transparent 100%
+  );
+}
+
+.rona-marquee-container[data-marquee-active="true"] .rona-marquee-track {
+  animation: ronaMarqueePingPong var(--rona-marquee-dur, 7s) ease-in-out infinite;
+  will-change: transform;
+}
+
+.rona-sliding-pill {
+  transition:
+    transform 280ms var(--rona-ease-spring),
+    width 240ms var(--rona-ease-out);
+  will-change: transform;
+}
+
+@keyframes ronaStaggerReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale3d(0.985, 0.985, 1);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale3d(1, 1, 1);
+  }
+}
+
+.rona-stagger-item {
+  animation: ronaStaggerReveal 280ms var(--rona-ease-out) both;
+  animation-delay: calc(min(var(--rona-stagger-idx, 0), 7) * 25ms);
+}
+
+.rona-scroll-fade-x {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 14px,
+    #000 calc(100% - 14px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 14px,
+    #000 calc(100% - 14px),
+    transparent 100%
+  );
+}
+
+.rona-progress-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.rona-progress-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  transform: translate3d(-100%, 0, 0);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 100%
+  );
+  animation: koraSkeletonSweep 1.25s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes ronaCheckDraw {
+  from {
+    stroke-dashoffset: 24;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes ronaCheckPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 7px rgba(16, 185, 129, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+.rona-checkmark-path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 0;
+  animation: ronaCheckDraw 300ms var(--rona-ease-out) both;
+}
+
+.rona-checkmark-ring {
+  animation: ronaCheckPulse 620ms var(--rona-ease-out) 1 both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .rona-blur-up-img {
+    opacity: 1 !important;
+    filter: none !important;
+    transform: none !important;
+  }
+
+  .kora-skeleton::after,
+  .rona-progress-shimmer::after,
+  .rona-marquee-track,
+  .rona-stagger-item,
+  .rona-checkmark-path,
+  .rona-checkmark-ring {
+    animation: none !important;
+  }
+}

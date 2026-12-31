@@ -196,23 +196,31 @@ select {
 .kora-btn-primary {
   background-color: var(--kora-accent);
   color: var(--kora-accent-ink);
-  transition: background-color 140ms var(--ease-out), transform 120ms var(--ease-out);
+  transition: background-color 160ms var(--rona-ease-out, var(--ease-out)), transform 200ms var(--rona-ease-spring, var(--ease-out));
 }
 
 .kora-btn-primary:hover:not(:disabled) {
   background-color: var(--kora-accent-hover);
 }
 
+.kora-btn-primary:active:not(:disabled) {
+  transform: scale3d(0.965, 0.965, 1);
+}
+
 .kora-btn-glass {
   background-color: var(--kora-surface-2);
   border: 1px solid var(--kora-border);
   color: var(--kora-text);
-  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), transform 120ms var(--ease-out);
+  transition: background-color 160ms var(--rona-ease-out, var(--ease-out)), border-color 160ms var(--rona-ease-out, var(--ease-out)), transform 200ms var(--rona-ease-spring, var(--ease-out));
 }
 
 .kora-btn-glass:hover:not(:disabled) {
   background-color: var(--kora-surface-3);
   border-color: var(--kora-border-strong);
+}
+
+.kora-btn-glass:active:not(:disabled) {
+  transform: scale3d(0.965, 0.965, 1);
 }
 
 .kora-input {
@@ -229,7 +237,7 @@ select {
   background-color: var(--kora-surface-1);
   border: 1px solid var(--kora-border);
   box-shadow: var(--kora-hairline-highlight), var(--kora-matte-shadow);
-  transition: background-color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+  transition: background-color 180ms var(--rona-ease-out, var(--ease-out)), border-color 180ms var(--rona-ease-out, var(--ease-out));
 }
 
 .kora-glass-tile {

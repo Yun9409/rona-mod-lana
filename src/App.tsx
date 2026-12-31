@@ -53,6 +53,16 @@ import type {
 } from './rona-sdk';
 import { NumericInput, normalizeNumericDraftInput } from './components/NumericInput';
 import {
+  AnimatedCheckmark,
+  BlurUpImage,
+  CountUpNumber,
+  MarqueeText,
+  SkeletonRowList,
+  SlidingSegmentedTrack,
+  TypewriterText,
+} from './components/MotionPrimitives';
+import { triggerSuccessHaptic } from './utils/haptics';
+import {
   resolveLocalTaeDecodeState,
   resolveResultSeedBarState,
 } from './utils/seedControl';
@@ -507,7 +517,15 @@ const LiveElapsedText: React.FC<{
     typeof reportedElapsedMs === 'number' && reportedElapsedMs > wallMs
       ? reportedElapsedMs
       : wallMs;
-  return <>{`총 ${(effectiveMs / 1000).toFixed(1)}초`}</>;
+  return (
+    <CountUpNumber
+      value={effectiveMs / 1000}
+      decimals={1}
+      prefix="총 "
+      suffix="초"
+      durationMs={320}
+    />
+  );
 });
 
 const LanaRibbonMark: React.FC<{ className?: string }> = ({ className = 'w-8 h-8' }) => (
@@ -945,15 +963,21 @@ const LanaSdLogViewer: React.FC<{
                 </div>
               )}
               {mode === 'last' && lastRun?.path && <div className="opacity-70 break-all">{lastRun.path}</div>}
-              <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-slate-900/[0.05] dark:bg-black/30 p-2 text-[12px] leading-snug">
-                {mode === 'live'
-                  ? snap?.fullLogs || snap?.recentLogs || (window.rona?.models.getSdLogs ? '로그 대기 중...' : '호스트 앱을 업데이트해야 로그를 볼 수 있습니다')
-                  : lastRun
-                    ? lastRun.exists
+              {mode === 'last' && !lastRun ? (
+                <div role="status" aria-label="직전 로그 불러오는 중" className="space-y-1.5 rounded-lg bg-slate-900/[0.05] dark:bg-black/30 p-2.5">
+                  <div className="kora-skeleton h-3 w-3/4 rounded-md" />
+                  <div className="kora-skeleton h-3 w-full rounded-md" />
+                  <div className="kora-skeleton h-3 w-5/6 rounded-md" />
+                </div>
+              ) : (
+                <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-slate-900/[0.05] dark:bg-black/30 p-2 text-[12px] leading-snug">
+                  {mode === 'live'
+                    ? snap?.fullLogs || snap?.recentLogs || (window.rona?.models.getSdLogs ? '로그 대기 중...' : '호스트 앱을 업데이트해야 로그를 볼 수 있습니다')
+                    : lastRun?.exists
                       ? lastRun.content
-                      : '저장된 직전 로그가 없습니다'
-                    : '불러오는 중...'}
-              </pre>
+                      : '저장된 직전 로그가 없습니다'}
+                </pre>
+              )}
             </div>
           )}
         </div>
@@ -1753,6 +1777,7 @@ export const App: React.FC = () => {
                   }
                 } else {
                   setGenRunStatus('done');
+                  triggerSuccessHaptic(14);
                 }
                 return;
               }
@@ -4032,6 +4057,7 @@ export const App: React.FC = () => {
             kind: 'info',
             text: `${resolvedDone}장 연속 생성이 완료되었습니다.`,
           });
+          triggerSuccessHaptic(14);
         }
       }
       const st = await window.rona.models.getStatus();
@@ -5197,6 +5223,7 @@ export const App: React.FC = () => {
           text: doneText,
         });
         void window.rona?.ui.toast(doneText, { tone: 'success' });
+        triggerSuccessHaptic(14);
       } else {
         nextVideoRunStatus = res.status === 'cancelled' ? 'cancelled' : res.ok ? 'done' : 'error';
         setVideoStatusNotice({
@@ -5381,93 +5408,59 @@ export const App: React.FC = () => {
 
   const renderBackendSourceToggle = (testIdPrefix: string, compact = false) => {
     if (!isDesktopHost && !serverIntegrationEnabled) return null;
-    const trackCls = compact
-      ? 'kora-segmented-track inline-flex items-center gap-1 p-1 rounded-xl shrink-0 whitespace-nowrap'
-      : 'kora-segmented-track inline-flex items-center gap-1 p-1 rounded-xl shrink-0 whitespace-nowrap';
-    const btnSizeCls = compact ? 'h-8 px-2.5' : 'h-9 px-3';
     if (isDesktopHost) {
       return (
-        <div
-          role="tablist"
-          aria-label="실행 기기 전환"
-          data-testid={`${testIdPrefix}-backend-toggle`}
-          className={trackCls}
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={isDesktopCudaActive}
-            disabled={generating}
-            data-testid={`${testIdPrefix}-toggle-pc-cuda`}
-            onClick={() => void handleSwitchDesktopTarget('local_cuda')}
-            className={`${btnSizeCls} rounded-[8px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60 ${
-              isDesktopCudaActive
-                ? 'kora-segmented-thumb text-[var(--kora-text)]'
-                : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
-            }`}
-          >
-            <Server className="w-3.5 h-3.5 shrink-0" />
-            <span>PC GPU</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={isDesktopMobileActive}
-            disabled={generating}
-            data-testid={`${testIdPrefix}-toggle-mobile-node`}
-            onClick={() => void handleSwitchDesktopTarget('mobile_node')}
-            className={`${btnSizeCls} rounded-[8px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60 ${
-              isDesktopMobileActive
-                ? 'kora-segmented-thumb text-[var(--kora-text)]'
-                : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
-            }`}
-          >
-            <Cpu className="w-3.5 h-3.5 shrink-0" />
-            <span>모바일 기기</span>
-          </button>
-        </div>
+        <SlidingSegmentedTrack<'local_cuda' | 'mobile_node'>
+          value={isDesktopMobileActive ? 'mobile_node' : 'local_cuda'}
+          onChange={(next) => void handleSwitchDesktopTarget(next)}
+          ariaLabel="실행 기기 전환"
+          testId={`${testIdPrefix}-backend-toggle`}
+          size={compact ? 'sm' : 'md'}
+          fullWidth={false}
+          options={[
+            {
+              value: 'local_cuda',
+              label: 'PC GPU',
+              icon: <Server className="w-3.5 h-3.5 shrink-0" />,
+              disabled: generating,
+              testId: `${testIdPrefix}-toggle-pc-cuda`,
+            },
+            {
+              value: 'mobile_node',
+              label: '모바일 기기',
+              icon: <Cpu className="w-3.5 h-3.5 shrink-0" />,
+              disabled: generating,
+              testId: `${testIdPrefix}-toggle-mobile-node`,
+            },
+          ]}
+        />
       );
     }
     return (
-      <div
-        role="tablist"
-        aria-label="실행 대상 전환"
-        data-testid={`${testIdPrefix}-backend-toggle`}
-        className={trackCls}
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={!isServerMode}
-          disabled={generating}
-          data-testid={`${testIdPrefix}-toggle-local`}
-          onClick={() => void handleSwitchBackendSource('sd')}
-          className={`${btnSizeCls} rounded-[8px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60 ${
-            !isServerMode
-              ? 'kora-segmented-thumb text-[var(--kora-text)]'
-              : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
-          }`}
-        >
-          <Cpu className="w-3.5 h-3.5 shrink-0" />
-          <span>이 기기</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={isServerMode}
-          disabled={generating}
-          data-testid={`${testIdPrefix}-toggle-server`}
-          onClick={() => void handleSwitchBackendSource('server')}
-          className={`${btnSizeCls} rounded-[8px] text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap transition-colors disabled:opacity-60 ${
-            isServerMode
-              ? 'kora-segmented-thumb text-[var(--kora-text)]'
-              : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)]'
-          }`}
-        >
-          <Server className="w-3.5 h-3.5 shrink-0" />
-          <span>PC 서버</span>
-        </button>
-      </div>
+      <SlidingSegmentedTrack<'sd' | 'server'>
+        value={isServerMode ? 'server' : 'sd'}
+        onChange={(next) => void handleSwitchBackendSource(next)}
+        ariaLabel="실행 대상 전환"
+        testId={`${testIdPrefix}-backend-toggle`}
+        size={compact ? 'sm' : 'md'}
+        fullWidth={false}
+        options={[
+          {
+            value: 'sd',
+            label: '이 기기',
+            icon: <Cpu className="w-3.5 h-3.5 shrink-0" />,
+            disabled: generating,
+            testId: `${testIdPrefix}-toggle-local`,
+          },
+          {
+            value: 'server',
+            label: 'PC 서버',
+            icon: <Server className="w-3.5 h-3.5 shrink-0" />,
+            disabled: generating,
+            testId: `${testIdPrefix}-toggle-server`,
+          },
+        ]}
+      />
     );
   };
 
@@ -5561,10 +5554,7 @@ export const App: React.FC = () => {
               <span className="truncate">{activeGeneratingPhaseLabel}</span>
             </div>
           ) : loadingServerModels ? (
-            <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-2">
-              <Loader2 className="w-4 h-4 animate-spin shrink-0 text-[#29B6F6] dark:text-[#F472B6]" />
-              <span>모델 목록을 불러오는 중...</span>
-            </div>
+            <SkeletonRowList rows={3} label="모델 목록 불러오는 중" className="py-1" />
           ) : (
             renderServerDisconnectedBanner('server-models-disconnected')
           )}
@@ -5780,7 +5770,7 @@ export const App: React.FC = () => {
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <span className="text-[12px] font-mono font-semibold tabular-nums text-violet-700 dark:text-violet-200">
-                  {pcConvertJob.percent}%
+                  <CountUpNumber value={pcConvertJob.percent} suffix="%" />
                 </span>
                 <button
                   type="button"
@@ -5794,13 +5784,13 @@ export const App: React.FC = () => {
             </div>
             <div className="w-full h-2 rounded-full bg-slate-200 dark:bg-[#1E2430] overflow-hidden">
               <div
-                className="h-full bg-violet-500 transition-[width] duration-200"
+                className="rona-progress-shimmer h-full bg-violet-500 transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                 style={{ width: `${Math.max(4, pcConvertJob.percent)}%` }}
               />
             </div>
             {pcConvertJob.message && (
               <p className="text-[12px] font-mono text-slate-600 dark:text-slate-300 break-words">
-                {pcConvertJob.message}
+                <TypewriterText text={pcConvertJob.message} />
               </p>
             )}
           </div>
@@ -6088,12 +6078,16 @@ export const App: React.FC = () => {
                 }`}
               >
                 <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-                <span className="min-w-0 flex-1 text-left truncate">
-                  {isServerMode
-                    ? serverSelectedMain?.displayName || 'PC 서버 모델 선택'
-                    : effectiveImageBackend !== 'sd'
-                    ? effectiveImageBackend.toUpperCase()
-                    : selectedModel?.name || '모델 선택'}
+                <span className="min-w-0 flex-1 text-left">
+                  <MarqueeText
+                    text={
+                      isServerMode
+                        ? serverSelectedMain?.displayName || 'PC 서버 모델 선택'
+                        : effectiveImageBackend !== 'sd'
+                          ? effectiveImageBackend.toUpperCase()
+                          : selectedModel?.name || '모델 선택'
+                    }
+                  />
                 </span>
                 {effectiveImageBackend === 'sd' &&
                   selectedModel &&
@@ -6179,36 +6173,32 @@ export const App: React.FC = () => {
         </header>
 
         {/* 3-Tab Studio Switcher */}
-        <div className="kora-segmented-track grid grid-cols-3 gap-1 p-1 rounded-xl">
-          {(
-            [
-              { id: 'generate', label: '생성', icon: Sparkles },
-              {
-                id: 'presets_lora',
-                label:
-                  activeLoras.length > 0
-                    ? `프리셋·LoRA ${enabledLoraCount}/${activeLoras.length}`
-                    : '프리셋 · LoRA',
-                icon: Layers,
-              },
-              { id: 'engine', label: '엔진 · 설정', icon: Sliders },
-            ] as const
-          ).map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => switchStudioTab(id)}
-              className={`h-9 px-2 rounded-[8px] text-xs flex items-center justify-center gap-1.5 min-w-0 tabular-nums transition-colors ${
-                tab === id
-                  ? 'kora-segmented-thumb text-[var(--kora-text)] font-semibold'
-                  : 'text-[var(--kora-text-secondary)] hover:text-[var(--kora-text)] font-medium'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-              <span className="truncate">{label}</span>
-            </button>
-          ))}
-        </div>
+        <SlidingSegmentedTrack<StudioTab>
+          value={tab}
+          onChange={(next) => switchStudioTab(next)}
+          ariaLabel="Lana 스튜디오 탭"
+          fullWidth
+          options={[
+            {
+              value: 'generate',
+              label: '생성',
+              icon: <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
+            },
+            {
+              value: 'presets_lora',
+              label:
+                activeLoras.length > 0
+                  ? `프리셋·LoRA ${enabledLoraCount}/${activeLoras.length}`
+                  : '프리셋 · LoRA',
+              icon: <Layers className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
+            },
+            {
+              value: 'engine',
+              label: '엔진 · 설정',
+              icon: <Sliders className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />,
+            },
+          ]}
+        />
 
         {notice && (
           <div
@@ -6218,7 +6208,10 @@ export const App: React.FC = () => {
                 : 'bg-[#29B6F6]/12 border-[#29B6F6]/35 text-[#0EA5E9] dark:bg-[#F472B6]/14 dark:border-[#F472B6]/35 dark:text-[#F472B6]'
             }`}
           >
-            <span className="min-w-0 flex-1 break-words">{notice.text}</span>
+            <div className="min-w-0 flex-1 flex items-center gap-2">
+              {notice.kind !== 'error' && <AnimatedCheckmark size={16} />}
+              <span className="min-w-0 flex-1 break-words">{notice.text}</span>
+            </div>
             <div className="flex items-center gap-1.5 shrink-0">
               {notice.kind === 'error' && (
                 <button
@@ -6415,10 +6408,10 @@ export const App: React.FC = () => {
                 {isServerMode ? (
                   isServerConnected ? (
                     <div className="flex items-center justify-between gap-2 text-[12px] text-slate-500 dark:text-slate-400 min-w-0">
-                      <span className="truncate">
-                        {serverStatus?.gpu?.deviceName || '연결된 서버'} · 모델 {serverMainModels.length} · VAE{' '}
-                        {serverVaeModels.length} · 인코더 {serverEncoderModels.length} · LoRA {serverLoraModels.length} · 업스케일러{' '}
-                        {serverUpscalerNames.length}
+                      <span className="min-w-0 flex-1">
+                        <MarqueeText
+                          text={`${serverSelectedMain?.displayName ? `${serverSelectedMain.displayName} · ` : ''}${serverStatus?.gpu?.deviceName || '연결된 서버'} · 모델 ${serverMainModels.length} · VAE ${serverVaeModels.length} · 인코더 ${serverEncoderModels.length} · LoRA ${serverLoraModels.length} · 업스케일러 ${serverUpscalerNames.length}`}
+                        />
                       </span>
                       <button
                         type="button"
@@ -6439,10 +6432,7 @@ export const App: React.FC = () => {
                       <span className="truncate">{activeGeneratingPhaseLabel}</span>
                     </div>
                   ) : loadingServerModels ? (
-                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 py-1">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#29B6F6] dark:text-[#F472B6]" />
-                      <span>서버 목록 불러오는 중...</span>
-                    </div>
+                    <SkeletonRowList rows={2} label="서버 목록 불러오는 중" className="py-1" />
                   ) : (
                     renderServerDisconnectedBanner('generate-server-disconnected')
                   )
@@ -6586,11 +6576,13 @@ export const App: React.FC = () => {
                                   : 'font-semibold text-[#0EA5E9] dark:text-[#F472B6]'
                               }`}
                             >
-                              {videoProgress?.phase || '영상 생성 중…'}
+                              <MarqueeText>
+                                <TypewriterText text={videoProgress?.phase || '영상 생성 중…'} />
+                              </MarqueeText>
                             </span>
                             {typeof videoProgress?.totalChunks !== 'number' && (
                               <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
-                                <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
+                                <CountUpNumber value={Math.round(videoProgress?.percent ?? 5)} suffix="%" />
                                 <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
                                   <LiveElapsedText
                                     active={videoSubmitting}
@@ -6603,7 +6595,7 @@ export const App: React.FC = () => {
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                             <div
-                              className="h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-200"
+                              className="rona-progress-shimmer h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                               style={{ width: `${Math.min(99, Math.max(4, Math.round(videoProgress?.percent ?? 5)))}%` }}
                             />
                           </div>
@@ -6692,11 +6684,13 @@ export const App: React.FC = () => {
                                   : 'font-semibold text-[#0EA5E9] dark:text-[#F472B6]'
                               }`}
                             >
-                              {videoProgress?.phase || '영상 생성 중…'}
+                              <MarqueeText>
+                                <TypewriterText text={videoProgress?.phase || '영상 생성 중…'} />
+                              </MarqueeText>
                             </span>
                             {typeof videoProgress?.totalChunks !== 'number' && (
                               <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
-                                <span>{`${Math.round(videoProgress?.percent ?? 5)}%`}</span>
+                                <CountUpNumber value={Math.round(videoProgress?.percent ?? 5)} suffix="%" />
                                 <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
                                   <LiveElapsedText
                                     active={videoSubmitting}
@@ -6709,7 +6703,7 @@ export const App: React.FC = () => {
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                             <div
-                              className="h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-200"
+                              className="rona-progress-shimmer h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                               style={{ width: `${Math.min(99, Math.max(4, Math.round(videoProgress?.percent ?? 5)))}%` }}
                             />
                           </div>
@@ -6810,10 +6804,14 @@ export const App: React.FC = () => {
                                   {batchProgress.current} / {batchProgress.total}장 생성 중
                                 </span>
                               )}
-                              <span className="truncate">{liveProg.phaseLabel}</span>
+                              <MarqueeText className="min-w-0 flex-1">
+                                <TypewriterText text={liveProg.phaseLabel} />
+                              </MarqueeText>
                             </span>
                             <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
-                              <span>{`${liveProg.percent}% · ${liveProg.stageBadge}`}</span>
+                              <span>
+                                <CountUpNumber value={liveProg.percent} suffix="%" /> · {liveProg.stageBadge}
+                              </span>
                               <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/20 text-[#38BDF8] dark:bg-[#F472B6]/20 dark:text-[#F472B6] font-bold">
                                 <LiveElapsedText
                                   active={generating}
@@ -6825,7 +6823,7 @@ export const App: React.FC = () => {
                           </div>
                           <div className="h-1.5 rounded-full bg-white/15 overflow-hidden">
                             <div
-                              className="h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-200"
+                              className="rona-progress-shimmer h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                               style={{ width: `${Math.min(100, Math.max(0, liveProg.percent))}%` }}
                             />
                           </div>
@@ -6883,10 +6881,14 @@ export const App: React.FC = () => {
                                   {batchProgress.current} / {batchProgress.total}장 생성 중
                                 </span>
                               )}
-                              <span className="truncate">{liveProg.phaseLabel}</span>
+                              <MarqueeText className="min-w-0 flex-1">
+                                <TypewriterText text={liveProg.phaseLabel} />
+                              </MarqueeText>
                             </span>
                             <span className="shrink-0 whitespace-nowrap flex items-center gap-1.5">
-                              <span>{`${liveProg.percent}% · ${liveProg.stageBadge}`}</span>
+                              <span>
+                                <CountUpNumber value={liveProg.percent} suffix="%" /> · {liveProg.stageBadge}
+                              </span>
                               <span className="px-1.5 py-0.5 rounded-md bg-[#29B6F6]/15 text-[#0EA5E9] dark:bg-[#F472B6]/15 dark:text-[#F472B6] font-bold">
                                 <LiveElapsedText
                                   active={generating}
@@ -6898,7 +6900,7 @@ export const App: React.FC = () => {
                           </div>
                           <div className="h-1.5 rounded-full bg-slate-200 dark:bg-white/10 overflow-hidden">
                             <div
-                              className="h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-200"
+                              className="rona-progress-shimmer h-full bg-[#29B6F6] dark:bg-[#F472B6] transition-[width] duration-500 ease-[var(--rona-ease-out)]"
                               style={{ width: `${Math.min(100, Math.max(0, liveProg.percent))}%` }}
                             />
                           </div>
@@ -6913,7 +6915,7 @@ export const App: React.FC = () => {
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2 text-[12px]">
                       <span className="font-semibold text-slate-500 dark:text-slate-400">
-                        최근 생성 {recentResults.length}장
+                        최근 생성 <CountUpNumber value={recentResults.length} suffix="장" />
                       </span>
                       <button
                         type="button"
@@ -6923,7 +6925,7 @@ export const App: React.FC = () => {
                         갤러리 전체 보기
                       </button>
                     </div>
-                    <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                    <div className="rona-scroll-fade-x flex items-center gap-2 overflow-x-auto pb-1">
                       {recentResults.map((item, idx) => {
                         const isSelected = latestResult?.dataUrl === item.dataUrl;
                         return (
@@ -6931,16 +6933,17 @@ export const App: React.FC = () => {
                             key={item.id}
                             type="button"
                             onClick={() => setLatestResult(item)}
-                            className={`relative w-14 h-16 rounded-lg overflow-hidden shrink-0 border transition-[border-color,opacity] bg-[var(--kora-bg)] ${
+                            className={`rona-spring-press relative w-14 h-16 rounded-lg overflow-hidden shrink-0 border transition-[border-color,opacity] bg-[var(--kora-bg)] ${
                               isSelected
                                 ? 'border-[#29B6F6] dark:border-[#F472B6] ring-2 ring-[#29B6F6]/30 dark:ring-[#F472B6]/30'
                                 : 'border-slate-200/80 dark:border-white/10 opacity-85 hover:opacity-100'
                             }`}
                             title={`시드 ${item.seed}`}
                           >
-                            <img
+                            <BlurUpImage
                               src={item.dataUrl}
                               alt={`생성 이미지 ${recentResults.length - idx}`}
+                              containerClassName="w-full h-full"
                               className="w-full h-full object-cover"
                             />
                             <span className="absolute bottom-0.5 right-0.5 px-1 rounded bg-black/70 text-[12px] font-mono text-white tabular-nums">
