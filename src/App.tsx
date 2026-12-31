@@ -6065,54 +6065,6 @@ export const App: React.FC = () => {
                 </select>
                 <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0 pointer-events-none absolute right-2.5" />
               </div>
-            ) : tab !== 'generate' ? (
-              <button
-                type="button"
-                disabled={generating}
-                data-testid="header-image-model-btn"
-                onClick={() => {
-                  if (!generating) setModelPickerOpen(true);
-                }}
-                className={`min-h-[44px] px-3 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 min-w-0 w-full sm:flex-1 md:flex-initial md:max-w-[200px] transition-colors ${
-                  generating ? 'opacity-80 cursor-default' : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6]'
-                }`}
-              >
-                <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
-                <span className="min-w-0 flex-1 text-left">
-                  <MarqueeText
-                    text={
-                      isServerMode
-                        ? serverSelectedMain?.displayName || 'PC 서버 모델 선택'
-                        : effectiveImageBackend !== 'sd'
-                          ? effectiveImageBackend.toUpperCase()
-                          : selectedModel?.name || '모델 선택'
-                    }
-                  />
-                </span>
-                {effectiveImageBackend === 'sd' &&
-                  selectedModel &&
-                  (() => {
-                    const sv =
-                      normalizeModelVariantTag(selectedModel.modelVariant) ||
-                      inferModelVariantTag({
-                        name: selectedModel.name,
-                        filePath: selectedModel.ditModelPath || selectedModel.checkpointPath,
-                        tags: selectedModel.tags,
-                      });
-                    return sv ? (
-                      <span
-                        className={`px-1 py-0.2 rounded text-[12px] font-mono font-bold uppercase shrink-0 ${
-                          sv === 'sft'
-                            ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                            : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
-                        }`}
-                      >
-                        {sv}
-                      </span>
-                    ) : null;
-                  })()}
-                {!generating && <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />}
-              </button>
             ) : null}
 
             {!(activeStudioMode === 'video' ? videoSubmitting : generating) && (
@@ -6199,6 +6151,61 @@ export const App: React.FC = () => {
             },
           ]}
         />
+
+        {activeStudioMode === 'image' && tab !== 'generate' && (
+          <div
+            data-testid="tab-body-image-model-bar"
+            className="flex items-center justify-between gap-2 min-w-0"
+          >
+            <button
+              type="button"
+              disabled={generating}
+              data-testid="header-image-model-btn"
+              onClick={() => {
+                if (!generating) setModelPickerOpen(true);
+              }}
+              className={`min-h-[44px] px-3 rounded-xl border border-[#29B6F6]/45 dark:border-[#F472B6]/45 bg-[#FFFFFF] dark:bg-[#0F1117] text-xs font-semibold flex items-center gap-1.5 min-w-0 w-full sm:w-auto sm:min-w-[220px] sm:max-w-md transition-colors ${
+                generating ? 'opacity-80 cursor-default' : 'hover:border-[#0EA5E9] dark:hover:border-[#F472B6]'
+              }`}
+            >
+              <Cpu className="w-3.5 h-3.5 text-[#29B6F6] dark:text-[#F472B6] shrink-0" />
+              <span className="min-w-0 flex-1 text-left">
+                <MarqueeText
+                  text={
+                    isServerMode
+                      ? serverSelectedMain?.displayName || 'PC 서버 모델 선택'
+                      : effectiveImageBackend !== 'sd'
+                        ? effectiveImageBackend.toUpperCase()
+                        : selectedModel?.name || '모델 선택'
+                  }
+                />
+              </span>
+              {effectiveImageBackend === 'sd' &&
+                selectedModel &&
+                (() => {
+                  const sv =
+                    normalizeModelVariantTag(selectedModel.modelVariant) ||
+                    inferModelVariantTag({
+                      name: selectedModel.name,
+                      filePath: selectedModel.ditModelPath || selectedModel.checkpointPath,
+                      tags: selectedModel.tags,
+                    });
+                  return sv ? (
+                    <span
+                      className={`px-1 py-0.2 rounded text-[12px] font-mono font-bold uppercase shrink-0 ${
+                        sv === 'sft'
+                          ? 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                          : 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+                      }`}
+                    >
+                      {sv}
+                    </span>
+                  ) : null;
+                })()}
+              {!generating && <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />}
+            </button>
+          </div>
+        )}
 
         {notice && (
           <div
