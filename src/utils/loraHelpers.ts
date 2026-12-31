@@ -535,7 +535,7 @@ export function evaluateServerOntologyGuidance(input: {
   if (turboLoras.length > 0) {
     const turboPreset = turboLoras[0].preset;
     if (turboPreset) {
-      mergedPreset = { ...(mergedPreset || {}), ...turboPreset };
+      mergedPreset = { ...mergedPreset, ...turboPreset };
     }
     const recSteps = turboPreset?.steps ?? 8;
     const cfgRange = turboPreset?.cfg_range

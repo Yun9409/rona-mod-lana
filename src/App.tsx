@@ -1334,7 +1334,7 @@ export const App: React.FC = () => {
       const modelKey = (explicitModelKey || resolveActiveModelSettingsKey(studioRef.current)).trim();
       const merged = {
         ...latestPromptValuesRef.current,
-        ...(override || {}),
+        ...override,
       };
       latestPromptValuesRef.current = merged;
       const now = Date.now();
@@ -4945,7 +4945,7 @@ export const App: React.FC = () => {
         const next = {
           ...prev,
           [key]: {
-            ...(prev[key] || {}),
+            ...prev[key],
             ...patch,
           },
         };

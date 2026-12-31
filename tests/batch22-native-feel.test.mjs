@@ -29,10 +29,10 @@ describe('Batch 22: Lana Studio native-feel CSS polish & v1.1.51 bump', () => {
     assert.match(css, /\.kora-glass-modal,[\s\S]*overscroll-behavior:\s*contain;/);
   });
 
-  it('2) Keeps package.json and manifest.json version synced (>= 1.1.51, current 1.1.52)', () => {
+  it('2) Keeps package.json and manifest.json version synced (>= 1.1.51, current 1.1.53)', () => {
     const pkg = JSON.parse(readNorm('package.json'));
     const manifest = JSON.parse(readNorm('manifest.json'));
-    assert.equal(pkg.version, '1.1.52');
-    assert.equal(manifest.version, '1.1.52');
+    assert.equal(pkg.version, '1.1.53');
+    assert.equal(manifest.version, '1.1.53');
   });
 });
