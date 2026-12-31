@@ -107,7 +107,7 @@
 
   --kora-accent: #38bdf8;
   --kora-accent-hover: #7dd3fc;
-  --kora-accent-border: #38bdf8;
+  --kora-accent-border: rgba(56, 189, 248, 0.35);
   --kora-accent-secondary: #7dd3fc;
   --kora-accent-ink: #090d16;
   --kora-accent-text: #7dd3fc;
@@ -144,7 +144,7 @@
   --kora-border-hover: rgba(244, 114, 182, 0.44);
   --kora-accent: #f472b6;
   --kora-accent-hover: #f9a8d4;
-  --kora-accent-border: #f472b6;
+  --kora-accent-border: rgba(244, 114, 182, 0.38);
   --kora-accent-secondary: #f9a8d4;
   --kora-accent-ink: #1a0914;
   --kora-accent-text: #f9a8d4;

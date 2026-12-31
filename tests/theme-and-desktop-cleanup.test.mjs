@@ -18,9 +18,16 @@ describe('Lana 4-theme accent unification & desktop mobile_node removal', () => 
     assert.match(css, /--kora-accent:\s*#29b6f6;/);
     assert.match(css, /--kora-accent:\s*#ec4899;/);
     assert.match(css, /--kora-accent:\s*#38bdf8;/);
+    assert.match(css, /--kora-accent-border:\s*rgba\(56,\s*189,\s*248,\s*0\.35\);/);
     assert.match(css, /--kora-accent:\s*#f472b6;/);
+    assert.match(css, /--kora-accent-border:\s*rgba\(244,\s*114,\s*182,\s*0\.38\);/);
     assert.match(css, /\.kora-input:focus/);
     assert.match(css, /input\[type="range"\]\.lana-range-slider/);
+
+    const pkg = JSON.parse(readNorm('package.json'));
+    const lock = JSON.parse(readNorm('package-lock.json'));
+    assert.equal(lock.version, pkg.version);
+    assert.equal(lock.packages[''].version, pkg.version);
   });
 
   it('removes desktop mobile_node switcher/copy and hardcoded #29B6F6 / #F472B6 / violet / sky controls', () => {
