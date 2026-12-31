@@ -362,8 +362,6 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
 
     const isNoneActive =
       !promptPrefixText.trim() && !promptNegativePrefixText.trim();
-    const hasAnyPrefixInput =
-      promptPrefixText.length > 0 || promptNegativePrefixText.length > 0;
 
     const activeUserPreset = useMemo(() => {
       if (isNoneActive) return null;
@@ -383,7 +381,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
     }, [isNoneActive, prefixPresets, promptPrefixId, promptPrefixText, promptNegativePrefixText]);
 
     const chipBaseCls =
-      'w-full min-h-[42px] px-2.5 rounded-xl border text-[13px] font-medium truncate whitespace-nowrap transition-colors kora-press';
+      'h-8 w-full px-2.5 rounded-xl border text-[12px] font-semibold truncate whitespace-nowrap transition-colors kora-press';
     const chipActiveCls =
       'border-[var(--kora-accent-border)] bg-[var(--kora-accent-soft)] text-[var(--kora-accent-text)] font-semibold';
     const chipInactiveCls =
@@ -399,12 +397,12 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
             type="button"
             disabled={refining}
             onClick={() => void handleAiRefinePrompt()}
-            className="min-h-[42px] px-3 rounded-xl bg-[var(--kora-accent-soft)] hover:brightness-95 text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]/40 text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50 transition-colors whitespace-nowrap kora-press"
+            className="h-8 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] hover:brightness-95 text-[var(--kora-accent-text)] border border-[var(--kora-accent-border)]/40 text-[12px] font-semibold inline-flex items-center justify-center gap-1 shrink-0 disabled:opacity-50 transition-colors whitespace-nowrap kora-press"
           >
             {refining ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-3 h-3 animate-spin" />
             ) : (
-              <Wand2 className="w-3.5 h-3.5" />
+              <Wand2 className="w-3 h-3" />
             )}
             <span>AI 태그 정제</span>
           </button>
@@ -445,13 +443,13 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
         />
 
         {visibleTagSuggestions.length > 0 && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
             {visibleTagSuggestions.map((s) => (
               <button
                 key={s.tag}
                 type="button"
                 onClick={() => handleApplyTagSuggestion(s.tag)}
-                className="min-h-[42px] w-full min-w-0 px-2.5 rounded-xl bg-[var(--kora-accent-soft)] hover:brightness-95 border border-[var(--kora-accent-border)]/35 text-[12px] flex items-center justify-between gap-1.5 transition-colors kora-press"
+                className="h-8 w-full min-w-0 px-2.5 rounded-lg bg-[var(--kora-accent-soft)] hover:brightness-95 border border-[var(--kora-accent-border)]/35 text-[12px] flex items-center justify-between gap-1.5 transition-colors kora-press"
               >
                 <span className="font-mono font-semibold text-[var(--kora-accent-text)] truncate">
                   {s.tag}
@@ -510,20 +508,15 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
           )}
         </div>
 
-        {/* 통합 프롬프트 접두사 프리셋 구분 섹션 (중첩 박스 제거) */}
+        {/* 통합 프롬프트 접두사 프리셋 구분 섹션 (LanaSamplingCard 비례 통일) */}
         <div
           data-testid="prefix-preset-section"
-          className="border-t border-[var(--kora-border)] pt-3.5 space-y-3"
+          className="border-t border-[var(--kora-border)] pt-3 space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2 min-w-0">
-            <div className="min-w-0">
-              <span className="text-[13px] font-semibold text-[var(--kora-text)] block truncate">
-                프롬프트 접두사 프리셋
-              </span>
-              <span className="text-[12px] text-[var(--kora-text-muted)] block">
-                긍정·부정 접두사가 위쪽 프롬프트 앞에 각각 결합됩니다
-              </span>
-            </div>
+            <span className="text-[12px] font-semibold text-[var(--kora-text-secondary)] truncate">
+              프롬프트 접두사 프리셋
+            </span>
             <button
               type="button"
               data-testid="prefix-preset-add-toggle"
@@ -540,15 +533,15 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                       }
                 );
               }}
-              className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[13px] font-semibold text-[var(--kora-accent-text)] border-[var(--kora-accent-border)]/45 inline-flex items-center justify-center gap-1.5 shrink-0 whitespace-nowrap kora-press"
+              className="h-8 px-2.5 rounded-lg kora-btn-glass text-[12px] font-semibold text-[var(--kora-accent-text)] border-[var(--kora-accent-border)]/45 inline-flex items-center justify-center gap-1 shrink-0 whitespace-nowrap kora-press"
             >
-              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <Plus className="w-3 h-3 shrink-0" />
               <span>프리셋 저장</span>
             </button>
           </div>
 
           {/* 균등 그리드 칩 바: 고정 '사용 안 함' + 사용자 저장 프리셋 칩 */}
-          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2" data-testid="prefix-preset-bar">
+          <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5" data-testid="prefix-preset-bar">
             <button
               type="button"
               data-testid="prefix-preset-none-chip"
@@ -625,17 +618,17 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
             deleteConfirmId === activeUserPreset.id ? (
               <div
                 data-testid="prefix-preset-delete-confirm"
-                className="rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/10 p-3 space-y-2.5"
+                className="rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/10 p-2.5 space-y-2"
               >
                 <p className="text-[12px] font-semibold text-[var(--kora-danger)]">
                   정말 삭제할까요? · {activeUserPreset.label}
                 </p>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-1.5">
                   <button
                     type="button"
                     data-testid="prefix-preset-delete-cancel"
                     onClick={() => setDeleteConfirmId(null)}
-                    className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[13px] font-semibold whitespace-nowrap kora-press"
+                    className="h-8 px-2.5 rounded-lg kora-btn-glass text-[12px] font-semibold whitespace-nowrap kora-press"
                   >
                     취소
                   </button>
@@ -643,7 +636,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                     type="button"
                     data-testid="prefix-preset-delete-confirm-btn"
                     onClick={() => handleConfirmDeletePreset(activeUserPreset.id)}
-                    className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/50 bg-[var(--kora-danger)]/18 hover:bg-[var(--kora-danger)]/26 text-[var(--kora-danger)] text-[13px] font-semibold whitespace-nowrap transition-colors kora-press"
+                    className="h-8 px-2.5 rounded-lg border border-[var(--kora-danger)]/50 bg-[var(--kora-danger)]/18 hover:bg-[var(--kora-danger)]/26 text-[var(--kora-danger)] text-[12px] font-semibold whitespace-nowrap transition-colors kora-press"
                   >
                     삭제 확인
                   </button>
@@ -652,7 +645,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
             ) : (
               <div
                 data-testid="prefix-preset-selected-actions"
-                className="grid grid-cols-2 gap-2"
+                className="grid grid-cols-2 gap-1.5"
               >
                 <button
                   type="button"
@@ -667,10 +660,10 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                       negativePrefix: activeUserPreset.negativePrefix || '',
                     });
                   }}
-                  className="min-h-[42px] px-3 rounded-xl kora-btn-glass text-[13px] font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1.5 whitespace-nowrap kora-press"
+                  className="h-8 px-2.5 rounded-lg kora-btn-glass text-[12px] font-semibold text-[var(--kora-text)] inline-flex items-center justify-center gap-1 whitespace-nowrap kora-press"
                 >
-                  <Edit3 className="w-3.5 h-3.5 shrink-0" />
-                  <span>선택 프리셋 수정</span>
+                  <Edit3 className="w-3 h-3 shrink-0" />
+                  <span>수정</span>
                 </button>
                 <button
                   type="button"
@@ -679,17 +672,17 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                     setPresetEditor(null);
                     setDeleteConfirmId(activeUserPreset.id);
                   }}
-                  className="min-h-[42px] px-3 rounded-xl border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/10 hover:bg-[var(--kora-danger)]/18 text-[var(--kora-danger)] text-[13px] font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors kora-press"
+                  className="h-8 px-2.5 rounded-lg border border-[var(--kora-danger)]/40 bg-[var(--kora-danger)]/10 hover:bg-[var(--kora-danger)]/18 text-[var(--kora-danger)] text-[12px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors kora-press"
                 >
-                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>선택 프리셋 삭제</span>
+                  <Trash2 className="w-3 h-3 shrink-0" />
+                  <span>삭제</span>
                 </button>
               </div>
             )
           )}
 
           {/* 분리된 긍정 접두사 / 부정 접두사 입력창 */}
-          <div className="space-y-2.5">
+          <div className="space-y-2">
             <div className="space-y-1">
               <label className="text-[12px] font-semibold text-[var(--kora-text-secondary)] block">
                 긍정 접두사
@@ -737,7 +730,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                     }
                   );
                 }}
-                className="kora-input w-full min-h-[44px] px-3.5 rounded-xl text-[13px] font-mono focus:outline-none focus:border-[var(--kora-accent-border)] transition-colors"
+                className="kora-input w-full h-9 px-3 rounded-xl text-[12px] font-mono focus:outline-none focus:border-[var(--kora-accent-border)] transition-colors"
               />
             </div>
 
@@ -788,42 +781,28 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                     }
                   );
                 }}
-                className="kora-input w-full min-h-[44px] px-3.5 rounded-xl text-[13px] font-mono focus:outline-none focus:border-[var(--kora-accent-border)] transition-colors"
+                className="kora-input w-full h-9 px-3 rounded-xl text-[12px] font-mono focus:outline-none focus:border-[var(--kora-accent-border)] transition-colors"
               />
             </div>
           </div>
-
-          {/* 고정 폭 접두사 비우기 액션 바 (타 버튼 폭 변형 없음) */}
-          {hasAnyPrefixInput && (
-            <div className="grid grid-cols-1" data-testid="prefix-preset-clear-row">
-              <button
-                type="button"
-                data-testid="prefix-preset-clear-btn"
-                onClick={handleClearPrefixes}
-                className="min-h-[42px] px-3.5 rounded-xl kora-btn-glass text-[13px] font-semibold text-[var(--kora-text-secondary)] hover:text-[var(--kora-danger)] hover:border-[var(--kora-danger)]/45 inline-flex items-center justify-center transition-colors whitespace-nowrap kora-press"
-              >
-                접두사 비우기
-              </button>
-            </div>
-          )}
 
           {/* 인라인 프리셋 추가·수정 폼 (2중 구조, 3중 중첩 없음) */}
           {presetEditor && (
             <div
               data-testid="prefix-preset-save-form"
-              className="rounded-xl border border-[var(--kora-accent-border)]/40 bg-[var(--kora-surface-2)]/60 p-3 space-y-2.5"
+              className="rounded-xl border border-[var(--kora-accent-border)]/40 bg-[var(--kora-surface-2)]/60 p-3 space-y-2"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[13px] font-semibold text-[var(--kora-accent-text)]">
+                <span className="text-[12px] font-semibold text-[var(--kora-accent-text)]">
                   {presetEditor.mode === 'edit' ? '프리셋 수정' : '새 프리셋 저장'}
                 </span>
                 <button
                   type="button"
                   onClick={() => setPresetEditor(null)}
-                  className="touch-target w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl text-[var(--kora-text-muted)] hover:text-[var(--kora-text)] flex items-center justify-center transition-colors kora-press"
+                  className="h-8 w-8 rounded-lg text-[var(--kora-text-muted)] hover:text-[var(--kora-text)] flex items-center justify-center transition-colors kora-press"
                   aria-label="취소"
                 >
-                  <X className="w-4 h-4" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
 
@@ -845,7 +824,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                     }
                   }}
                   placeholder="프리셋 이름 · 예: 2D 애니, 실사 인물"
-                  className="kora-input w-full min-h-[44px] px-3.5 rounded-xl text-[13px] focus:outline-none focus:border-[var(--kora-accent-border)] transition-colors"
+                  className="kora-input w-full h-9 px-3 rounded-xl text-[12px] focus:outline-none focus:border-[var(--kora-accent-border)] transition-colors"
                 />
 
                 <input
@@ -858,7 +837,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                     )
                   }
                   placeholder="긍정 접두사 · 예: masterpiece, best quality"
-                  className="kora-input w-full min-h-[44px] px-3.5 rounded-xl text-[13px] font-mono focus:outline-none focus:border-[var(--kora-accent-border)] transition-colors"
+                  className="kora-input w-full h-9 px-3 rounded-xl text-[12px] font-mono focus:outline-none focus:border-[var(--kora-accent-border)] transition-colors"
                 />
 
                 <input
@@ -871,15 +850,15 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                     )
                   }
                   placeholder="부정 접두사 · 예: lowres, worst quality"
-                  className="kora-input w-full min-h-[44px] px-3.5 rounded-xl text-[13px] font-mono focus:outline-none focus:border-[var(--kora-accent-border)] transition-colors"
+                  className="kora-input w-full h-9 px-3 rounded-xl text-[12px] font-mono focus:outline-none focus:border-[var(--kora-accent-border)] transition-colors"
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <div className="grid grid-cols-2 gap-1.5 pt-0.5">
                 <button
                   type="button"
                   onClick={() => setPresetEditor(null)}
-                  className="min-h-[42px] px-3.5 rounded-xl kora-btn-glass text-[13px] font-semibold whitespace-nowrap kora-press"
+                  className="h-9 px-3 rounded-xl kora-btn-glass text-[12px] font-semibold whitespace-nowrap kora-press"
                 >
                   취소
                 </button>
@@ -888,7 +867,7 @@ export const LanaPromptComposer: React.FC<LanaPromptComposerProps> = React.memo(
                   data-testid="prefix-preset-form-submit"
                   disabled={!presetEditor.label.trim()}
                   onClick={handleSubmitPresetEditor}
-                  className="min-h-[42px] px-3.5 rounded-xl kora-btn-primary text-[13px] font-semibold whitespace-nowrap disabled:opacity-50 kora-press"
+                  className="h-9 px-3 rounded-xl kora-btn-primary text-[12px] font-semibold whitespace-nowrap disabled:opacity-50 kora-press"
                 >
                   {presetEditor.mode === 'edit' ? '수정 저장' : '저장'}
                 </button>
