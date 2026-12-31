@@ -75,7 +75,7 @@ describe('Batch 20: Lana Studio 12-motion primitives, eased shimmer progress bar
     const pkg = JSON.parse(readNorm('package.json'));
     const manifest = JSON.parse(readNorm('manifest.json'));
     assert.equal(pkg.version, manifest.version);
-    assert.equal(pkg.version, '1.1.53');
+    assert.equal(pkg.version, '1.1.54');
 
     const appSrc = readNorm('src/App.tsx');
     const presetsSrc = readNorm('src/components/LanaPromptPresetsCard.tsx');

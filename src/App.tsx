@@ -5926,7 +5926,7 @@ export const App: React.FC = () => {
   const cardSurfaceCls = 'kora-surface rounded-[22px]';
 
   return (
-    <div className="min-h-full bg-[var(--kora-bg)] text-[var(--kora-text)] overflow-y-auto">
+    <div className="h-full bg-[var(--kora-bg)] text-[var(--kora-text)] overflow-y-auto overflow-x-hidden">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 py-4 space-y-4">
         {/* Lana Ribbon Header (Title icon strictly preserved) */}
         <header

@@ -74,10 +74,10 @@ describe('Batch 19: Lana Studio header card layout & accessibility labels', () =
     assert.ok(appSrc.includes('aria-label="네이티브 가속 엔진"'));
   });
 
-  it('bumps manifest.json and package.json to v1.1.53', () => {
+  it('bumps manifest.json and package.json to v1.1.54', () => {
     const manifest = JSON.parse(readNorm('manifest.json'));
     const pkg = JSON.parse(readNorm('package.json'));
-    assert.equal(manifest.version, '1.1.53');
-    assert.equal(pkg.version, '1.1.53');
+    assert.equal(manifest.version, '1.1.54');
+    assert.equal(pkg.version, '1.1.54');
   });
 });
