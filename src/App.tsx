@@ -6228,6 +6228,7 @@ export const App: React.FC = () => {
               )}
               <button
                 type="button"
+                aria-label="알림 닫기"
                 onClick={() => {
                   setNotice(null);
                   setStudioDiagViewerOpen(false);
@@ -7231,7 +7232,7 @@ export const App: React.FC = () => {
                           부정 프롬프트
                         </label>
                         {selectedVideoVerifiedPreset.fixedCfg && (
-                          <span className="text-[12px] text-slate-400 dark:text-slate-500">
+                          <span className="text-[12px] text-slate-600 dark:text-slate-300">
                             증류 모델 미사용
                           </span>
                         )}
@@ -7863,7 +7864,7 @@ export const App: React.FC = () => {
                           className={`w-full h-9 px-2.5 placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
                         {selectedVideoVerifiedPreset.fixedSteps && (
-                          <span className="text-[12px] text-slate-400 dark:text-slate-500 block mt-0.5 leading-tight">
+                          <span className="text-[12px] text-slate-600 dark:text-slate-300 block mt-0.5 leading-tight">
                             고정 3단계 · 단계당 1회 추론
                           </span>
                         )}
@@ -7891,7 +7892,7 @@ export const App: React.FC = () => {
                           className={`w-full h-9 px-2.5 placeholder:text-slate-400 dark:placeholder:text-slate-500 disabled:opacity-55 ${inputSurfaceCls}`}
                         />
                         {selectedVideoVerifiedPreset.fixedCfg && (
-                          <span className="text-[12px] text-slate-400 dark:text-slate-500 block mt-0.5 leading-tight">
+                          <span className="text-[12px] text-slate-600 dark:text-slate-300 block mt-0.5 leading-tight">
                             CFG 1.0 고정
                           </span>
                         )}
@@ -8398,7 +8399,7 @@ export const App: React.FC = () => {
                                 className={`block text-xs font-mono font-semibold truncate ${
                                   enabled
                                     ? 'text-[#1E293B] dark:text-[#F1F5F9]'
-                                    : 'text-slate-400 dark:text-slate-500'
+                                    : 'text-slate-600 dark:text-slate-300'
                                 }`}
                                 title={l.path || displayName}
                               >
@@ -8407,7 +8408,7 @@ export const App: React.FC = () => {
                               {l.path &&
                                 normalizeModelMatchKey(displayName) !==
                                   normalizeModelMatchKey(vaultLf?.name || l.path) && (
-                                  <span className="block text-[12px] font-mono text-slate-400 truncate">
+                                  <span className="block text-[12px] font-mono text-slate-600 dark:text-slate-300 truncate">
                                     {vaultLf?.name || l.path.split(/[\\/]/).pop()}
                                   </span>
                                 )}
@@ -8670,7 +8671,7 @@ export const App: React.FC = () => {
                               </div>
                             ) : (
                               !isEditingMeta && (
-                                <p className="text-[12px] text-slate-400 dark:text-slate-500">
+                                <p className="text-[12px] text-slate-600 dark:text-slate-300">
                                   저장된 트리거워드가 없습니다. [트리거/정보 편집]으로 직접 등록할 수 있습니다.
                                 </p>
                               )
@@ -9477,7 +9478,12 @@ export const App: React.FC = () => {
               <h2 className="text-base font-bold truncate">
                 {isServerMode ? 'Lana 서버 모델 선택' : 'Lana 로컬 SD 모델 선택 · 등록'}
               </h2>
-              <button type="button" onClick={() => setModelPickerOpen(false)} className="shrink-0">
+              <button
+                type="button"
+                aria-label="모델 목록 닫기"
+                onClick={() => setModelPickerOpen(false)}
+                className="shrink-0"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>

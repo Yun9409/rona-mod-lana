@@ -41,7 +41,7 @@ const LanaPromptPresetsCard: React.FC<LanaPromptPresetsCardProps> = React.memo(
       <section data-testid="lana-prompt-presets-card" className={`${cardSurfaceCls} p-4 space-y-3.5 shadow-sm`}>
         <div>
           <h2 className="text-sm font-bold">프롬프트 프리셋</h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+          <p className="text-xs text-slate-600 dark:text-slate-300">
             화풍·품질 접두/접미 태그와 네거티브 프롬프트를 원탭으로 적용·해제하거나 저장합니다. (Lana · 에셋 스튜디오 · 채팅 장면 생성 공통 적용)
           </p>
         </div>
@@ -140,8 +140,9 @@ const LanaPromptPresetsCard: React.FC<LanaPromptPresetsCardProps> = React.memo(
                     {!p.builtin && (
                       <button
                         type="button"
+                        aria-label={`${p.name} 프리셋 삭제`}
                         onClick={() => onDeletePreset(p.id)}
-                        className="h-8 w-8 rounded-lg text-slate-400 hover:text-[#FB7185] flex items-center justify-center"
+                        className="h-8 w-8 rounded-lg text-slate-600 dark:text-slate-300 hover:text-[#FB7185] flex items-center justify-center"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -149,17 +150,17 @@ const LanaPromptPresetsCard: React.FC<LanaPromptPresetsCardProps> = React.memo(
                   </div>
                 </div>
                 {p.prefix && (
-                  <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 line-clamp-2">
+                  <p className="text-[12px] font-mono text-slate-600 dark:text-slate-300 line-clamp-2">
                     접두: {p.prefix}
                   </p>
                 )}
                 {p.suffix && (
-                  <p className="text-[12px] font-mono text-slate-500 dark:text-slate-400 line-clamp-1">
+                  <p className="text-[12px] font-mono text-slate-600 dark:text-slate-300 line-clamp-1">
                     접미: {p.suffix}
                   </p>
                 )}
                 {p.negative && (
-                  <p className="text-[12px] font-mono text-slate-400 dark:text-slate-500 line-clamp-1">
+                  <p className="text-[12px] font-mono text-slate-600 dark:text-slate-300 line-clamp-1">
                     네거티브: {p.negative}
                   </p>
                 )}

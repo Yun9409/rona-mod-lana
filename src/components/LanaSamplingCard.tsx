@@ -432,7 +432,7 @@ export const LanaSamplingCard: React.FC<LanaSamplingCardProps> = React.memo(
                     <span className="text-slate-500 dark:text-slate-400">2단계 스텝</span>
                     <span
                       data-testid="generate-hires-steps-hint"
-                      className="text-[12px] text-slate-400 dark:text-slate-500"
+                      className="text-[12px] text-slate-600 dark:text-slate-300"
                     >
                       {hiresFixSteps === 0
                         ? `자동 · ${resolvedHiresStepPreview}스텝`
