@@ -71,11 +71,11 @@ describe('Batch 20: Lana Studio 12-motion primitives, eased shimmer progress bar
     assert.ok(appSrc.includes('<SkeletonRowList'));
   });
 
-  it('4) Bumps package.json and manifest.json to v1.1.50 and resolves modal button-name & contrast warnings', () => {
+  it('4) Keeps package.json and manifest.json version synced (>= 1.1.50) and resolves modal button-name & contrast warnings', () => {
     const pkg = JSON.parse(readNorm('package.json'));
     const manifest = JSON.parse(readNorm('manifest.json'));
-    assert.equal(pkg.version, '1.1.50');
-    assert.equal(manifest.version, '1.1.50');
+    assert.equal(pkg.version, manifest.version);
+    assert.equal(pkg.version, '1.1.51');
 
     const appSrc = readNorm('src/App.tsx');
     const presetsSrc = readNorm('src/components/LanaPromptPresetsCard.tsx');
